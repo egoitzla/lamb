@@ -17,6 +17,14 @@ export const serverUrlItem = storage.defineItem<string>('local:serverUrl', {
   fallback: DEFAULT_SERVER_URL,
 });
 
+/**
+ * Role picked on the role screen, asked only once: with a role, a logged-out user
+ * goes straight to the login screen. Only teachers can go on for now.
+ */
+export const roleItem = storage.defineItem<'teacher' | null>('local:role', {
+  fallback: null,
+});
+
 /** Language picked in the header; null follows the browser language. */
 export const localeItem = storage.defineItem<Locale | null>('local:locale', {
   fallback: null,

@@ -37,22 +37,58 @@
   });
 </script>
 
-<div
+<!-- The design's pill: green when the user is a teacher, grey otherwise. -->
+<p
   class={[
-    'rounded-md p-3 text-sm',
+    'flex items-center gap-2 rounded-2xl px-3.5 py-2 text-left text-sm font-medium',
     verdict?.status === 'teacher'
       ? 'bg-success-bg text-success-fg'
-      : 'border border-line bg-surface text-fg-soft',
+      : 'bg-neutral-bg text-neutral-fg',
   ]}
   role="status"
 >
-  {#if verdict === null}
-    {t('teacher.checking')}
-  {:else if verdict.status === 'teacher'}
-    {t('teacher.yes')}
-  {:else if verdict.status === 'not-teacher'}
-    {t('teacher.no')}
-  {:else}
-    {t(UNKNOWN_MESSAGES[verdict.reason])}
+  {#if verdict?.status === 'teacher'}
+    <svg
+      class="shrink-0"
+      width="16"
+      height="16"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="2.5"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M5 12l5 5 9-10" />
+    </svg>
+  {:else if verdict}
+    <svg
+      class="shrink-0"
+      width="16"
+      height="16"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="2"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 11v5" />
+      <path d="M12 7.5v.5" />
+    </svg>
   {/if}
-</div>
+  <span>
+    {#if verdict === null}
+      {t('teacher.checking')}
+    {:else if verdict.status === 'teacher'}
+      {t('teacher.yes')}
+    {:else if verdict.status === 'not-teacher'}
+      {t('teacher.no')}
+    {:else}
+      {t(UNKNOWN_MESSAGES[verdict.reason])}
+    {/if}
+  </span>
+</p>

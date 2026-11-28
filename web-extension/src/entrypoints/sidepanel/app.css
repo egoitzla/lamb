@@ -32,6 +32,19 @@
   --color-danger-fg: #b91c1c;
   --color-neutral-bg: #f3f4f6;
   --color-neutral-fg: #374151;
+
+  /* Teacher role card, its icon tile and the account avatar. */
+  --color-brand-soft: #eef5fb;
+  --color-brand-line: #cfe2f3;
+  --color-brand-tile: #ffffff;
+  --color-brand-tile-fg: #2271b3;
+  --color-avatar-bg: #e8f1f9;
+  --color-avatar-fg: #173f64;
+  /* "Learning Assistants Manager and Builder" under the logo. */
+  --color-tagline: #173f64;
+  /* Options that are not available yet (student role). */
+  --color-disabled-bg: #f9fafb;
+  --color-disabled-tile: #ffffff;
 }
 
 .dark {
@@ -56,6 +69,16 @@
   --color-danger-fg: #fca5a5;
   --color-neutral-bg: #16181c;
   --color-neutral-fg: #d1d5db;
+
+  --color-brand-soft: #0c1a28;
+  --color-brand-line: #15293f;
+  --color-brand-tile: #15293f;
+  --color-brand-tile-fg: #bcd9f2;
+  --color-avatar-bg: #15293f;
+  --color-avatar-fg: #bcd9f2;
+  --color-tagline: #8cbce6;
+  --color-disabled-bg: #121417;
+  --color-disabled-tile: #1c1f24;
 }
 
 @layer base {

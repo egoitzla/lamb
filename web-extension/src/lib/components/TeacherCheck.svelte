@@ -11,7 +11,8 @@
   const UNKNOWN_MESSAGES: Record<UnknownReason, string> = {
     'not-a-course': 'Not a Moodle course page',
     'page-unreadable': 'Cannot read this page',
-    'edit-mode-off': 'Turn editing mode on to confirm you are a teacher here',
+    'edit-mode-off': 'Turn edit mode on to confirm you are a teacher here',
+    'no-edit-switch': 'No editing access detected in this course',
     'check-failed': 'Could not check this course',
     'no-strategy': 'Could not check this course',
   };

@@ -11,7 +11,7 @@ export interface PageContext {
 }
 
 /** Identifies the strategy that produced a verdict. Add an id here for each new strategy. */
-export type StrategyId = 'dom-edit-mode';
+export type StrategyId = 'dom-edit-switch';
 
 /** Why a verdict is `unknown`. */
 export type UnknownReason =
@@ -19,8 +19,10 @@ export type UnknownReason =
   | 'not-a-course'
   /** The page could not be inspected (restricted page, missing host permission…). */
   | 'page-unreadable'
-  /** Editing mode is off: the user may still be a teacher. */
+  /** The edit mode switch is there but off: the user may still be a teacher. */
   | 'edit-mode-off'
+  /** No edit mode switch: the user cannot edit the course, or the theme has no switch. */
+  | 'no-edit-switch'
   /** A strategy failed while checking. */
   | 'check-failed'
   /** No strategy was available for this page. */

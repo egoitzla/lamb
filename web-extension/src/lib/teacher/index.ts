@@ -8,11 +8,11 @@
  */
 import { readActivePageContext } from './context';
 import { TeacherResolver } from './resolver';
-import { domEditModeStrategy } from './strategies/dom-edit-mode';
+import { domEditSwitchStrategy } from './strategies/dom-edit-switch';
 import type { TeacherVerdict } from './types';
 
 /** Registered strategies, most reliable first. */
-const resolver = new TeacherResolver([domEditModeStrategy]);
+const resolver = new TeacherResolver([domEditSwitchStrategy]);
 
 /** Verdict for the page in the active tab. */
 export async function checkActiveTab(): Promise<TeacherVerdict> {

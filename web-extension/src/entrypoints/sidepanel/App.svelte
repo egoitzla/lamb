@@ -5,6 +5,7 @@
   import TeacherCheck from '@/lib/components/TeacherCheck.svelte';
   import LoginForm from '@/lib/components/LoginForm.svelte';
   import UserCard from '@/lib/components/UserCard.svelte';
+  import { t } from '@/lib/i18n/index.svelte';
 
   auth.init();
 </script>
@@ -13,7 +14,7 @@
   <AppHeader />
 
   {#if auth.status === 'loading'}
-    <p class="text-sm text-subtle">Loading…</p>
+    <p class="text-sm text-subtle">{t('app.loading')}</p>
   {:else if auth.session}
     <UserCard session={auth.session} />
     <TeacherCheck />

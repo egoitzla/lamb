@@ -2,6 +2,7 @@
   import { assistantDisplayName, fetchAssistants } from '../api/assistants';
   import { SessionExpiredError } from '../api/errors';
   import { auth } from '../auth.svelte';
+  import { t } from '../i18n/index.svelte';
   import type { LambAssistant, LambSession } from '../types';
 
   let { session }: { session: LambSession } = $props();
@@ -27,7 +28,7 @@
         await auth.logout(e.message);
         return;
       }
-      error = e instanceof Error ? e.message : 'Could not load your assistants.';
+      error = e instanceof Error ? e.message : t('assistants.loadFailed');
     } finally {
       loading = false;
     }
@@ -39,7 +40,7 @@
 <section class="flex flex-col gap-2">
   <div class="flex items-center justify-between">
     <h2 class="text-sm font-semibold text-fg">
-      My assistants
+      {t('assistants.title')}
       {#if total > 0}<span class="font-normal text-subtle">({total})</span>{/if}
     </h2>
     <button
@@ -48,7 +49,7 @@
       disabled={loading}
       onclick={() => load(true)}
     >
-      Refresh
+      {t('assistants.refresh')}
     </button>
   </div>
 
@@ -72,11 +73,11 @@
               </span>
               {#if assistant.published}
                 <span class="shrink-0 rounded-full bg-success-bg px-2 py-0.5 text-xs text-success-fg">
-                  Published
+                  {t('assistants.published')}
                 </span>
               {:else}
                 <span class="shrink-0 rounded-full bg-neutral-bg px-2 py-0.5 text-xs text-neutral-fg">
-                  Draft
+                  {t('assistants.draft')}
                 </span>
               {/if}
             </span>
@@ -88,18 +89,18 @@
       {/each}
     </ul>
   {:else if !loading && !error}
-    <p class="text-sm text-subtle">You have not created any assistants yet.</p>
+    <p class="text-sm text-subtle">{t('assistants.empty')}</p>
   {/if}
 
   {#if loading}
-    <p class="text-sm text-subtle">Loading assistants…</p>
+    <p class="text-sm text-subtle">{t('assistants.loading')}</p>
   {:else if hasMore}
     <button
       class="rounded-md border border-line-strong px-3 py-2 text-sm font-medium text-fg-soft hover:bg-surface-hover"
       type="button"
       onclick={() => load()}
     >
-      Load more
+      {t('assistants.loadMore')}
     </button>
   {/if}
 </section>

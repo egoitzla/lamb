@@ -3,6 +3,7 @@
  * Mirrors frontend/svelte-app/src/lib/services/assistantService.js.
  */
 import { lambJson } from './http';
+import { t } from '../i18n/index.svelte';
 import type { LambAssistantPage } from '../types';
 
 /** Page size used by the side panel; the endpoint accepts up to 100. */
@@ -18,7 +19,7 @@ export function fetchAssistants(
   const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
   return lambJson<LambAssistantPage>(`${serverUrl}/creator/assistant/get_assistants?${params}`, {
     token,
-    errorMessage: 'Could not load your assistants.',
+    errorMessage: t('assistants.loadFailed'),
   });
 }
 

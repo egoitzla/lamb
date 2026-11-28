@@ -3,6 +3,7 @@
  */
 import { storage } from '#imports';
 import { DEFAULT_SERVER_URL } from './config';
+import type { Locale } from './i18n/index.svelte';
 import type { Theme } from './theme.svelte';
 import type { LambSession } from './types';
 
@@ -14,6 +15,11 @@ export const sessionItem = storage.defineItem<LambSession | null>('local:session
 /** Last server URL used, kept after logout so the form is prefilled. */
 export const serverUrlItem = storage.defineItem<string>('local:serverUrl', {
   fallback: DEFAULT_SERVER_URL,
+});
+
+/** Language picked in the header; null follows the browser language. */
+export const localeItem = storage.defineItem<Locale | null>('local:locale', {
+  fallback: null,
 });
 
 /** Theme picked with the toggle; null follows the system setting. */

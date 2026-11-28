@@ -1,5 +1,6 @@
 <script lang="ts">
   import { auth } from '../auth.svelte';
+  import { t } from '../i18n/index.svelte';
   import type { LambSession } from '../types';
 
   let { session }: { session: LambSession } = $props();
@@ -12,12 +13,12 @@
   </div>
 
   <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
-    <dt class="text-subtle">Server</dt>
+    <dt class="text-subtle">{t('user.server')}</dt>
     <dd class="truncate text-fg">{session.serverUrl}</dd>
-    <dt class="text-subtle">Type</dt>
+    <dt class="text-subtle">{t('user.type')}</dt>
     <dd class="text-fg">{session.user.user_type}</dd>
     {#if session.user.organization_role}
-      <dt class="text-subtle">Org role</dt>
+      <dt class="text-subtle">{t('user.orgRole')}</dt>
       <dd class="text-fg">{session.user.organization_role}</dd>
     {/if}
   </dl>
@@ -29,14 +30,14 @@
       target="_blank"
       rel="noreferrer"
     >
-      Open LAMB
+      {t('user.openLamb')}
     </a>
     <button
       class="flex-1 rounded-md bg-fg px-3 py-2 text-sm font-semibold text-page hover:bg-fg-soft"
       type="button"
       onclick={() => auth.logout()}
     >
-      Log out
+      {t('user.logout')}
     </button>
   </div>
 </div>

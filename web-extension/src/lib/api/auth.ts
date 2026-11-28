@@ -3,6 +3,7 @@
  * Mirrors frontend/svelte-app/src/lib/services/authService.js.
  */
 import { lambRequest } from './http';
+import { t } from '../i18n/index.svelte';
 import type { LambSession, LambUser } from '../types';
 
 /**
@@ -21,7 +22,7 @@ export async function login(
 
   const { token, ...user } = await lambRequest<LambUser & { token: string }>(
     `${serverUrl}/creator/login`,
-    { method: 'POST', body, errorMessage: 'Login failed.' },
+    { method: 'POST', body, errorMessage: t('login.failed') },
   );
   return { serverUrl, token, user };
 }
@@ -30,6 +31,6 @@ export async function login(
 export function fetchMe(serverUrl: string, token: string): Promise<LambUser> {
   return lambRequest<LambUser>(`${serverUrl}/creator/me`, {
     token,
-    errorMessage: 'Could not load your profile.',
+    errorMessage: t('errors.profileFailed'),
   });
 }

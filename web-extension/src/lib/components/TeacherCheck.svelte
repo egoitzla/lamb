@@ -1,5 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import type { MessageKey } from '../i18n/en';
+  import { t } from '../i18n/index.svelte';
   import {
     checkActiveTab,
     watchActivePage,
@@ -8,13 +10,13 @@
   } from '../teacher';
 
   /** Shown when the check cannot tell. */
-  const UNKNOWN_MESSAGES: Record<UnknownReason, string> = {
-    'not-a-course': 'Not a Moodle course page',
-    'page-unreadable': 'Cannot read this page',
-    'edit-mode-off': 'Turn edit mode on to confirm you are a teacher here',
-    'no-edit-switch': 'No editing access detected in this course',
-    'check-failed': 'Could not check this course',
-    'no-strategy': 'Could not check this course',
+  const UNKNOWN_MESSAGES: Record<UnknownReason, MessageKey> = {
+    'not-a-course': 'teacher.notACourse',
+    'page-unreadable': 'teacher.pageUnreadable',
+    'edit-mode-off': 'teacher.editModeOff',
+    'no-edit-switch': 'teacher.noEditSwitch',
+    'check-failed': 'teacher.checkFailed',
+    'no-strategy': 'teacher.checkFailed',
   };
 
   let verdict = $state.raw<TeacherVerdict | null>(null);
@@ -45,12 +47,12 @@
   role="status"
 >
   {#if verdict === null}
-    Checking Moodle…
+    {t('teacher.checking')}
   {:else if verdict.status === 'teacher'}
-    Teacher in this Moodle course
+    {t('teacher.yes')}
   {:else if verdict.status === 'not-teacher'}
-    Not a teacher in this Moodle course
+    {t('teacher.no')}
   {:else}
-    {UNKNOWN_MESSAGES[verdict.reason]}
+    {t(UNKNOWN_MESSAGES[verdict.reason])}
   {/if}
 </div>

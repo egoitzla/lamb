@@ -1,5 +1,6 @@
 <script lang="ts">
   import { auth } from '../auth.svelte';
+  import { t } from '../i18n/index.svelte';
 
   let serverUrl = $state(auth.serverUrl);
   let email = $state('');
@@ -14,7 +15,7 @@
     try {
       await auth.login(serverUrl, email, password);
     } catch (e) {
-      error = e instanceof Error ? e.message : 'Login failed.';
+      error = e instanceof Error ? e.message : t('login.failed');
     } finally {
       submitting = false;
     }
@@ -27,7 +28,7 @@
   {/if}
 
   <label class="flex flex-col gap-1 text-sm font-medium text-fg-soft">
-    Server
+    {t('login.server')}
     <input
       class="rounded-md border border-line-strong bg-surface px-3 py-2 font-normal text-fg focus:border-accent focus:outline-none"
       type="url"
@@ -38,7 +39,7 @@
   </label>
 
   <label class="flex flex-col gap-1 text-sm font-medium text-fg-soft">
-    Email
+    {t('login.email')}
     <input
       class="rounded-md border border-line-strong bg-surface px-3 py-2 font-normal text-fg focus:border-accent focus:outline-none"
       type="email"
@@ -49,7 +50,7 @@
   </label>
 
   <label class="flex flex-col gap-1 text-sm font-medium text-fg-soft">
-    Password
+    {t('login.password')}
     <input
       class="rounded-md border border-line-strong bg-surface px-3 py-2 font-normal text-fg focus:border-accent focus:outline-none"
       type="password"
@@ -68,6 +69,6 @@
     type="submit"
     disabled={submitting}
   >
-    {submitting ? 'Logging in…' : 'Log in'}
+    {submitting ? t('login.submitting') : t('login.submit')}
   </button>
 </form>

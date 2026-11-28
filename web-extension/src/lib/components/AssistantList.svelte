@@ -38,12 +38,12 @@
 
 <section class="flex flex-col gap-2">
   <div class="flex items-center justify-between">
-    <h2 class="text-sm font-semibold text-gray-900">
+    <h2 class="text-sm font-semibold text-fg">
       My assistants
-      {#if total > 0}<span class="font-normal text-gray-500">({total})</span>{/if}
+      {#if total > 0}<span class="font-normal text-subtle">({total})</span>{/if}
     </h2>
     <button
-      class="text-xs text-blue-600 hover:underline disabled:opacity-50"
+      class="text-xs text-link hover:underline disabled:opacity-50"
       type="button"
       disabled={loading}
       onclick={() => load(true)}
@@ -53,7 +53,7 @@
   </div>
 
   {#if error}
-    <p class="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">{error}</p>
+    <p class="rounded-md bg-danger-bg px-3 py-2 text-sm text-danger-fg" role="alert">{error}</p>
   {/if}
 
   {#if assistants.length > 0}
@@ -61,41 +61,41 @@
       {#each assistants as assistant (assistant.id)}
         <li>
           <a
-            class="flex flex-col gap-1 rounded-md border border-gray-200 px-3 py-2 hover:bg-gray-50"
+            class="flex flex-col gap-1 rounded-md border border-line px-3 py-2 hover:bg-surface-hover"
             href="{session.serverUrl}/assistants?view=detail&id={assistant.id}"
             target="_blank"
             rel="noreferrer"
           >
             <span class="flex items-center justify-between gap-2">
-              <span class="truncate text-sm font-medium text-gray-900">
+              <span class="truncate text-sm font-medium text-fg">
                 {assistantDisplayName(assistant.name)}
               </span>
               {#if assistant.published}
-                <span class="shrink-0 rounded-full bg-green-100 px-2 py-0.5 text-xs text-green-800">
+                <span class="shrink-0 rounded-full bg-success-bg px-2 py-0.5 text-xs text-success-fg">
                   Published
                 </span>
               {:else}
-                <span class="shrink-0 rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-600">
+                <span class="shrink-0 rounded-full bg-neutral-bg px-2 py-0.5 text-xs text-neutral-fg">
                   Draft
                 </span>
               {/if}
             </span>
             {#if assistant.description}
-              <span class="line-clamp-2 text-xs text-gray-600">{assistant.description}</span>
+              <span class="line-clamp-2 text-xs text-muted">{assistant.description}</span>
             {/if}
           </a>
         </li>
       {/each}
     </ul>
   {:else if !loading && !error}
-    <p class="text-sm text-gray-500">You have not created any assistants yet.</p>
+    <p class="text-sm text-subtle">You have not created any assistants yet.</p>
   {/if}
 
   {#if loading}
-    <p class="text-sm text-gray-500">Loading assistants…</p>
+    <p class="text-sm text-subtle">Loading assistants…</p>
   {:else if hasMore}
     <button
-      class="rounded-md border border-gray-300 px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
+      class="rounded-md border border-line-strong px-3 py-2 text-sm font-medium text-fg-soft hover:bg-surface-hover"
       type="button"
       onclick={() => load()}
     >

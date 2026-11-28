@@ -1,5 +1,6 @@
 <script lang="ts">
   import { auth } from '@/lib/auth.svelte';
+  import AppHeader from '@/lib/components/AppHeader.svelte';
   import AssistantList from '@/lib/components/AssistantList.svelte';
   import TeacherCheck from '@/lib/components/TeacherCheck.svelte';
   import LoginForm from '@/lib/components/LoginForm.svelte';
@@ -9,10 +10,10 @@
 </script>
 
 <main class="flex min-h-screen flex-col gap-4 p-4 font-sans">
-  <h1 class="text-lg font-semibold text-gray-900">LAMB</h1>
+  <AppHeader />
 
   {#if auth.status === 'loading'}
-    <p class="text-sm text-gray-500">Loading…</p>
+    <p class="text-sm text-subtle">Loading…</p>
   {:else if auth.session}
     <UserCard session={auth.session} />
     <TeacherCheck />

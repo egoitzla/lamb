@@ -35,7 +35,15 @@
   });
 </script>
 
-<div class="rounded-md border border-gray-200 p-3 text-sm text-gray-800">
+<div
+  class={[
+    'rounded-md p-3 text-sm',
+    verdict?.status === 'teacher'
+      ? 'bg-success-bg text-success-fg'
+      : 'border border-line bg-surface text-fg-soft',
+  ]}
+  role="status"
+>
   {#if verdict === null}
     Checking Moodle…
   {:else if verdict.status === 'teacher'}

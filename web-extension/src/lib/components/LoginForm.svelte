@@ -23,13 +23,13 @@
 
 <form class="flex flex-col gap-3" {onsubmit}>
   {#if auth.notice}
-    <p class="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">{auth.notice}</p>
+    <p class="rounded-md bg-warning-bg px-3 py-2 text-sm text-warning-fg">{auth.notice}</p>
   {/if}
 
-  <label class="flex flex-col gap-1 text-sm font-medium text-gray-700">
+  <label class="flex flex-col gap-1 text-sm font-medium text-fg-soft">
     Server
     <input
-      class="rounded-md border border-gray-300 px-3 py-2 font-normal focus:border-blue-500 focus:outline-none"
+      class="rounded-md border border-line-strong bg-surface px-3 py-2 font-normal text-fg focus:border-accent focus:outline-none"
       type="url"
       required
       placeholder="https://lamb.example.org"
@@ -37,10 +37,10 @@
     />
   </label>
 
-  <label class="flex flex-col gap-1 text-sm font-medium text-gray-700">
+  <label class="flex flex-col gap-1 text-sm font-medium text-fg-soft">
     Email
     <input
-      class="rounded-md border border-gray-300 px-3 py-2 font-normal focus:border-blue-500 focus:outline-none"
+      class="rounded-md border border-line-strong bg-surface px-3 py-2 font-normal text-fg focus:border-accent focus:outline-none"
       type="email"
       required
       autocomplete="username"
@@ -48,10 +48,10 @@
     />
   </label>
 
-  <label class="flex flex-col gap-1 text-sm font-medium text-gray-700">
+  <label class="flex flex-col gap-1 text-sm font-medium text-fg-soft">
     Password
     <input
-      class="rounded-md border border-gray-300 px-3 py-2 font-normal focus:border-blue-500 focus:outline-none"
+      class="rounded-md border border-line-strong bg-surface px-3 py-2 font-normal text-fg focus:border-accent focus:outline-none"
       type="password"
       required
       autocomplete="current-password"
@@ -60,11 +60,11 @@
   </label>
 
   {#if error}
-    <p class="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">{error}</p>
+    <p class="rounded-md bg-danger-bg px-3 py-2 text-sm text-danger-fg" role="alert">{error}</p>
   {/if}
 
   <button
-    class="rounded-md bg-blue-600 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+    class="rounded-md bg-accent px-3 py-2 text-sm font-semibold text-white hover:bg-accent-hover disabled:opacity-50"
     type="submit"
     disabled={submitting}
   >

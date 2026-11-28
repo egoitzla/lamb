@@ -1,1 +1,67 @@
 @import 'tailwindcss';
+
+/* Dark mode follows the `dark` class on <html>, set by lib/theme.svelte.ts. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+ * Colours of the extension design. Components use these names (`bg-page`,
+ * `text-fg`, `border-line`…) instead of raw palette colours, so each theme only
+ * has to change the values below.
+ */
+@theme {
+  --color-page: #ffffff;
+  --color-surface: #ffffff;
+  --color-surface-hover: #f9fafb;
+  --color-line: #e5e7eb;
+  --color-line-strong: #d1d5db;
+
+  --color-fg: #111827;
+  --color-fg-soft: #374151;
+  --color-muted: #4b5563;
+  --color-subtle: #6b7280;
+
+  --color-accent: #2271b3;
+  --color-accent-hover: #195a91;
+  --color-link: #2271b3;
+
+  --color-success-bg: #ecfdf5;
+  --color-success-fg: #065f46;
+  --color-warning-bg: #fffbeb;
+  --color-warning-fg: #92400e;
+  --color-danger-bg: #fef2f2;
+  --color-danger-fg: #b91c1c;
+  --color-neutral-bg: #f3f4f6;
+  --color-neutral-fg: #374151;
+}
+
+.dark {
+  --color-page: #0a0b0d;
+  --color-surface: #16181c;
+  --color-surface-hover: #1c1f24;
+  --color-line: #2a2d33;
+  --color-line-strong: #3a3e45;
+
+  --color-fg: #f9fafb;
+  --color-fg-soft: #e5e7eb;
+  --color-muted: #d1d5db;
+  --color-subtle: #9ca3af;
+
+  --color-link: #8cbce6;
+
+  --color-success-bg: #06211a;
+  --color-success-fg: #6ee7b7;
+  --color-warning-bg: #241c05;
+  --color-warning-fg: #fcd34d;
+  --color-danger-bg: #2a1111;
+  --color-danger-fg: #fca5a5;
+  --color-neutral-bg: #16181c;
+  --color-neutral-fg: #d1d5db;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--color-page);
+    color: var(--color-fg);
+  }
+}

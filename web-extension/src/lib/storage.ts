@@ -3,6 +3,7 @@
  */
 import { storage } from '#imports';
 import { DEFAULT_SERVER_URL } from './config';
+import type { Theme } from './theme.svelte';
 import type { LambSession } from './types';
 
 /** Current session, or null when logged out. */
@@ -13,4 +14,9 @@ export const sessionItem = storage.defineItem<LambSession | null>('local:session
 /** Last server URL used, kept after logout so the form is prefilled. */
 export const serverUrlItem = storage.defineItem<string>('local:serverUrl', {
   fallback: DEFAULT_SERVER_URL,
+});
+
+/** Theme picked with the toggle; null follows the system setting. */
+export const themeItem = storage.defineItem<Theme | null>('local:theme', {
+  fallback: null,
 });

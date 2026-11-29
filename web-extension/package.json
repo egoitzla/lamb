@@ -21,6 +21,10 @@
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.3.2",
     "@tailwindcss/vite": "^4.3.5",
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/jest-dom": "^8.0.0",
+    "@testing-library/svelte": "^5.4.2",
+    "@testing-library/user-event": "^14.6.13",
     "@vitest/coverage-v8": "^5.1.2",
     "@wxt-dev/module-svelte": "^2.0.4",
     "happy-dom": "^21.0.4",

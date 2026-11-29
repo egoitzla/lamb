@@ -1,12 +1,14 @@
 import { svelte } from '@sveltejs/vite-plugin-svelte';
+import { svelteTesting } from '@testing-library/svelte/vite';
 import { defineConfig } from 'vitest/config';
 import { WxtVitest } from 'wxt/testing/vitest-plugin';
 
 // See https://wxt.dev/guide/essentials/unit-testing
 export default defineConfig({
   // WxtVitest: auto-imports, `@/` paths and `browser` backed by fakeBrowser.
-  // svelte: compiles the runes in `*.svelte.ts` modules.
-  plugins: [WxtVitest(), svelte()],
+  // svelte: compiles components and the runes in `*.svelte.ts` modules.
+  // svelteTesting: unmounts the components rendered by each test after it.
+  plugins: [WxtVitest(), svelte(), svelteTesting()],
   resolve: {
     // Use Svelte's client runtime, not its server one.
     conditions: ['browser'],
@@ -30,8 +32,9 @@ export default defineConfig({
     unstubGlobals: true,
     coverage: {
       provider: 'v8',
-      include: ['src/lib/**/*.ts'],
-      exclude: ['src/lib/i18n/{en,es,eu,ca}.ts', 'src/lib/**/types.ts'],
+      // Components and entrypoints too; leave out the texts and type-only files.
+      include: ['src/**/*.{ts,svelte}'],
+      exclude: ['src/lib/i18n/{en,es,eu,ca}.ts', 'src/**/types.ts'],
     },
   },
 });

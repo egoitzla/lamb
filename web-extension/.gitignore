@@ -27,3 +27,8 @@ web-ext.config.ts
 
 # Tests
 coverage
+
+# E2E
+e2e/.env
+test-results
+playwright-report

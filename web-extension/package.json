@@ -16,9 +16,12 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
+    "test:e2e": "wxt build && playwright test -c e2e/playwright.config.ts",
+    "test:e2e:headed": "wxt build && HEADED=1 SLOW_MO=${SLOW_MO:-400} playwright test -c e2e/playwright.config.ts",
     "postinstall": "wxt prepare"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.1",
     "@sveltejs/vite-plugin-svelte": "^7.3.2",
     "@tailwindcss/vite": "^4.3.5",
     "@testing-library/dom": "^10.4.2",
@@ -27,6 +30,7 @@
     "@testing-library/user-event": "^14.6.13",
     "@vitest/coverage-v8": "^5.1.2",
     "@wxt-dev/module-svelte": "^2.0.4",
+    "dotenv": "^17.4.2",
     "happy-dom": "^21.0.4",
     "svelte": "^5.53.7",
     "svelte-check": "^4.4.4",

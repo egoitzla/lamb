@@ -15,7 +15,7 @@ const source: StrategyId = 'dom-edit-switch';
  * Injected into the page, so it must be self-contained (no imports or outer
  * variables). `absent` also covers a disabled switch, which the user cannot use.
  */
-function readEditSwitch(): 'on' | 'off' | 'absent' {
+export function readEditSwitch(): 'on' | 'off' | 'absent' {
   const switches = document.querySelectorAll<HTMLInputElement>(
     '.editmode-switch-form input[type="checkbox"][name="setmode"]',
   );

@@ -28,7 +28,7 @@ const MOODLE_CFG_FIELDS: (keyof MoodleCfg)[] = ['wwwroot', 'courseId', 'siteId']
  * variables). Finds `M.cfg = {…}` in the inline scripts and returns the requested
  * fields, or null if the page has no `M.cfg` (it is not a Moodle page).
  */
-function readCfgFields(fields: string[]): Record<string, unknown> | null {
+export function readCfgFields(fields: string[]): Record<string, unknown> | null {
   for (const script of document.querySelectorAll('script:not([src])')) {
     const text = script.textContent ?? '';
     const match = /M\.cfg\s*=\s*\{/.exec(text);
@@ -63,7 +63,7 @@ function readCfgFields(fields: string[]): Record<string, unknown> | null {
 }
 
 /** Checks the fields have the expected types. */
-function toMoodleCfg(raw: unknown): MoodleCfg | null {
+export function toMoodleCfg(raw: unknown): MoodleCfg | null {
   if (!raw || typeof raw !== 'object') return null;
   const { wwwroot, courseId, siteId } = raw as Record<string, unknown>;
   if (typeof wwwroot !== 'string' || typeof courseId !== 'number' || typeof siteId !== 'number') {

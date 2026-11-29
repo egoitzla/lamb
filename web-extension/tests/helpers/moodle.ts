@@ -8,6 +8,9 @@
  *   other code that also has braces.
  * - The edit mode switch is the `core/editswitch` template.
  */
+import { readdirSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { vi } from 'vitest';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
 
@@ -97,6 +100,27 @@ M.yui.loader = {modules: {}};
 export function loadPage(htmlOrOptions: string | MoodlePageOptions = {}): void {
   const html = typeof htmlOrOptions === 'string' ? htmlOrOptions : moodlePageHtml(htmlOrOptions);
   document.documentElement.innerHTML = html;
+}
+
+// Path ops instead of `new URL()`: under happy-dom, `URL` is the DOM one.
+const FIXTURES_DIR = join(dirname(fileURLToPath(import.meta.url)), '../fixtures/moodle/');
+
+/** Names of the pages captured from a real Moodle (see `tests/fixtures/moodle/README.md`). */
+export function fixtureNames(): string[] {
+  return readdirSync(FIXTURES_DIR)
+    .filter((name) => name.endsWith('.html'))
+    .sort();
+}
+
+/** Raw HTML of a captured page. */
+export function readFixture(name: string): string {
+  return readFileSync(join(FIXTURES_DIR, name), 'utf8');
+}
+
+/** Loads a captured page (a whole document, doctype included) into happy-dom's document. */
+export function loadFixture(name: string): void {
+  const parsed = new DOMParser().parseFromString(readFixture(name), 'text/html');
+  document.documentElement.innerHTML = parsed.head.outerHTML + parsed.body.outerHTML;
 }
 
 /**

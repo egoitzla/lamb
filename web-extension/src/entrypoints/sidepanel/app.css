@@ -45,6 +45,12 @@
   /* Options that are not available yet (student role). */
   --color-disabled-bg: #f9fafb;
   --color-disabled-tile: #ffffff;
+  /* Border of text fields that stand alone (search): at least 3:1 against the page. */
+  --color-field-line: #878e99;
+  /* Segmented control: its track, the selected segment and that segment's border. */
+  --color-track: #f3f4f6;
+  --color-segment: #ffffff;
+  --color-selected-line: #2271b3;
 }
 
 .dark {
@@ -79,6 +85,10 @@
   --color-tagline: #8cbce6;
   --color-disabled-bg: #121417;
   --color-disabled-tile: #1c1f24;
+  --color-field-line: #6b7280;
+  --color-track: #121417;
+  --color-segment: #2a2d33;
+  --color-selected-line: #4a90cf;
 }
 
 @layer base {
@@ -86,5 +96,16 @@
   body {
     background-color: var(--color-page);
     color: var(--color-fg);
+  }
+
+  /* The parts the browser draws (scrollbars, checkboxes, selection) follow the theme too. */
+  html {
+    scrollbar-color: var(--color-line-strong) transparent;
+    accent-color: var(--color-accent);
+  }
+
+  ::selection {
+    background-color: var(--color-avatar-bg);
+    color: var(--color-avatar-fg);
   }
 }

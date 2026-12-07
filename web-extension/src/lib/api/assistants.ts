@@ -4,7 +4,7 @@
  */
 import { lambJson } from './http';
 import { t } from '../i18n/index.svelte';
-import type { LambAssistantPage } from '../types';
+import type { LambAssistant, LambAssistantPage } from '../types';
 
 /** Page size used by the side panel; the endpoint accepts up to 100. */
 export const ASSISTANTS_PAGE_SIZE = 20;
@@ -26,4 +26,25 @@ export function fetchAssistants(
 /** Strips the `<user id>_` prefix LAMB stores in assistant names. */
 export function assistantDisplayName(name: string): string {
   return name.replace(/^\d+_/, '');
+}
+
+/** Every assistant of the token's owner, asked for in pages of the largest size allowed. */
+export async function fetchAllAssistants(
+  serverUrl: string,
+  token: string,
+): Promise<LambAssistant[]> {
+  const assistants: LambAssistant[] = [];
+  for (;;) {
+    const page = await fetchAssistants(serverUrl, token, assistants.length, 100);
+    assistants.push(...page.assistants);
+    if (page.assistants.length === 0 || assistants.length >= page.total_count) return assistants;
+  }
+}
+
+/** Ids of the knowledge bases an assistant answers from. */
+export function ragCollectionIds(assistant: LambAssistant): string[] {
+  return (assistant.RAG_collections ?? '')
+    .split(',')
+    .map((id) => id.trim())
+    .filter(Boolean);
 }

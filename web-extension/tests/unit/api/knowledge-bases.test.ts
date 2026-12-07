@@ -1,0 +1,116 @@
+import { describe, expect, it } from 'vitest';
+import { fetchAllAssistants, ragCollectionIds } from '@/lib/api/assistants';
+import { KbServerOfflineError, LambHttpError, SessionExpiredError } from '@/lib/api/errors';
+import {
+  fetchIngestionStatus,
+  fetchKnowledgeBase,
+  fetchOwnedKnowledgeBases,
+  fetchSharedKnowledgeBases,
+  knowledgeBasesWebUrl,
+  knowledgeBaseWebUrl,
+} from '@/lib/api/knowledge-bases';
+import { t } from '@/lib/i18n/index.svelte';
+import { mockFetch } from '../../helpers/fetch';
+import { ASSISTANT } from '../../helpers/fixtures';
+
+const SERVER = 'http://lamb.test';
+const OFFLINE = {
+  status: 'error',
+  message: 'Knowledge Base server offline',
+  kb_server_available: false,
+};
+
+describe('knowledge base lists', () => {
+  it('marks the user’s own knowledge bases as theirs', async () => {
+    const fetch = mockFetch(200, { knowledge_bases: [{ id: 'a', name: 'x', is_shared: false }] });
+    await expect(fetchOwnedKnowledgeBases(SERVER, 'tok')).resolves.toEqual([
+      { id: 'a', name: 'x', is_shared: false, is_owner: true },
+    ]);
+    expect(fetch).toHaveBeenCalledWith(
+      `${SERVER}/creator/knowledgebases/user`,
+      expect.objectContaining({ headers: { Authorization: 'Bearer tok' } }),
+    );
+  });
+
+  it('marks those shared with the user as someone else’s', async () => {
+    const fetch = mockFetch(200, {
+      knowledge_bases: [{ id: 'b', name: 'y', is_shared: true, is_owner: true }],
+    });
+    const [kb] = await fetchSharedKnowledgeBases(SERVER, 'tok');
+    expect(kb?.is_owner).toBe(false);
+    expect(fetch.mock.calls[0]?.[0]).toBe(`${SERVER}/creator/knowledgebases/shared`);
+  });
+
+  it.each([200, 503])(
+    'reports the KB server as offline when LAMB says so with %i',
+    async (status) => {
+      mockFetch(status, OFFLINE);
+      await expect(fetchOwnedKnowledgeBases(SERVER, 'tok')).rejects.toBeInstanceOf(
+        KbServerOfflineError,
+      );
+    },
+  );
+
+  it('keeps other HTTP errors, with the fallback message', async () => {
+    mockFetch(500, {});
+    const error = await fetchSharedKnowledgeBases(SERVER, 'tok').catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(LambHttpError);
+    expect(error).toMatchObject({ status: 500, message: t('kb.loadFailed') });
+  });
+
+  it('reports an expired session', async () => {
+    mockFetch(401, { detail: 'Invalid token' });
+    await expect(fetchOwnedKnowledgeBases(SERVER, 'tok')).rejects.toBeInstanceOf(
+      SessionExpiredError,
+    );
+  });
+});
+
+describe('one knowledge base', () => {
+  it('encodes the id in the detail and ingestion status URLs', async () => {
+    const fetch = mockFetch(200, { id: 'a b', name: 'x', files: [] });
+    await fetchKnowledgeBase(SERVER, 'tok', 'a b');
+    await fetchIngestionStatus(SERVER, 'tok', 'a b');
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      `${SERVER}/creator/knowledgebases/kb/a%20b`,
+      `${SERVER}/creator/knowledgebases/kb/a%20b/ingestion-status`,
+    ]);
+  });
+
+  it('links to its page and to the list in LAMB', () => {
+    expect(knowledgeBaseWebUrl(SERVER, 'kb 1')).toBe(
+      `${SERVER}/knowledgebases?view=detail&id=kb+1`,
+    );
+    expect(knowledgeBasesWebUrl(SERVER)).toBe(`${SERVER}/knowledgebases`);
+  });
+});
+
+describe('fetchAllAssistants', () => {
+  it('asks for pages of 100 until it has them all', async () => {
+    const page = Array.from({ length: 100 }, (_, i) => ({ ...ASSISTANT, id: i }));
+    const fetch = mockFetch(200, { assistants: page, total_count: 150 });
+    // The mock answers 100 every time: the second page brings the total past 150.
+    await expect(fetchAllAssistants(SERVER, 'tok')).resolves.toHaveLength(200);
+    expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([
+      `${SERVER}/creator/assistant/get_assistants?limit=100&offset=0`,
+      `${SERVER}/creator/assistant/get_assistants?limit=100&offset=100`,
+    ]);
+  });
+
+  it('stops on an empty page', async () => {
+    const fetch = mockFetch(200, { assistants: [], total_count: 3 });
+    await expect(fetchAllAssistants(SERVER, 'tok')).resolves.toEqual([]);
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+});
+
+describe('ragCollectionIds', () => {
+  it.each([
+    ['kb-1, kb-3', ['kb-1', 'kb-3']],
+    [' , kb-1,,', ['kb-1']],
+    ['', []],
+    [null, []],
+  ])('%j → %j', (raw, expected) => {
+    expect(ragCollectionIds({ ...ASSISTANT, RAG_collections: raw })).toEqual(expected);
+  });
+});

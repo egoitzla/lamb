@@ -64,7 +64,10 @@ describe('HomeScreen', () => {
   function renderHome(name: string) {
     // The teacher check asks for the active tab; with none, it is no course.
     vi.spyOn(fakeBrowser.tabs, 'query').mockResolvedValue([] as never);
-    render(HomeScreen, { session: { ...SESSION, user: { ...USER, name } } });
+    const onknowledgebases = vi.fn();
+    const user = userEvent.setup();
+    render(HomeScreen, { session: { ...SESSION, user: { ...USER, name } }, onknowledgebases });
+    return { onknowledgebases, user };
   }
 
   it.each([
@@ -86,5 +89,21 @@ describe('HomeScreen', () => {
       screen.getByRole('button', { name: t('home.account', { name: USER.name }) }),
     ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: t('header.toDark') })).toBeInTheDocument();
+  });
+
+  it('opens the knowledge bases', async () => {
+    const { onknowledgebases, user } = renderHome(USER.name);
+    await user.click(screen.getByRole('button', { name: new RegExp(t('home.kbTitle')) }));
+    expect(onknowledgebases).toHaveBeenCalledOnce();
+  });
+
+  it('shows the assistants as coming soon, and not as a button', () => {
+    renderHome(USER.name);
+    const assistants = screen.getByText(t('home.assistantsTitle')).closest('[aria-disabled]');
+    expect(assistants).toHaveAttribute('aria-disabled', 'true');
+    expect(assistants).toHaveTextContent(t('home.comingSoon'));
+    expect(
+      screen.queryByRole('button', { name: new RegExp(t('home.assistantsTitle')) }),
+    ).not.toBeInTheDocument();
   });
 });

@@ -1,4 +1,4 @@
-import { NetworkError, SessionExpiredError } from './errors';
+import { LambHttpError, NetworkError, SessionExpiredError } from './errors';
 
 export interface LambRequestOptions {
   method?: 'GET' | 'POST';
@@ -42,7 +42,7 @@ export async function lambJson<T>(url: string, options: LambRequestOptions): Pro
   const { response, payload } = await send<T & { detail?: unknown }>(url, options);
   if (!response.ok) {
     const detail = typeof payload.detail === 'string' ? payload.detail : undefined;
-    throw new Error(detail || options.errorMessage);
+    throw new LambHttpError(detail || options.errorMessage, response.status);
   }
   return payload as T;
 }

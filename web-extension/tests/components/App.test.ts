@@ -6,7 +6,7 @@ import App from '@/entrypoints/sidepanel/App.svelte';
 import { t } from '@/lib/i18n/index.svelte';
 import { roleItem, sessionItem } from '@/lib/storage';
 import { mockFetch, mockFetchRoutes } from '../helpers/fetch';
-import { SESSION, USER } from '../helpers/fixtures';
+import { ASSISTANT, OWN_PRIVATE_KB, SESSION, USER } from '../helpers/fixtures';
 
 const heading = (name: string) => screen.findByRole('heading', { name });
 
@@ -100,5 +100,35 @@ describe('App', () => {
     await user.click(screen.getByRole('button', { name: t('home.logout') }));
     await heading(t('login.title'));
     await waitFor(async () => expect(await sessionItem.getValue()).toBeNull());
+  });
+
+  it('goes home → knowledge bases → one of them and back, keeping the search', async () => {
+    await sessionItem.setValue(SESSION);
+    const ok = (body: unknown) => ({ status: 200, body });
+    mockFetchRoutes({
+      '/creator/me': ok({ success: true, data: USER }),
+      '/creator/knowledgebases/user': ok({ knowledge_bases: [OWN_PRIVATE_KB] }),
+      '/creator/knowledgebases/shared': ok({ knowledge_bases: [] }),
+      '/creator/assistant/get_assistants': ok({ assistants: [ASSISTANT], total_count: 1 }),
+      '/creator/knowledgebases/kb/kb-1': ok({ id: 'kb-1', name: OWN_PRIVATE_KB.name, files: [] }),
+    });
+    stubNoActiveTab();
+    const user = userEvent.setup();
+    render(App);
+
+    await heading(t('home.greeting', { name: 'Ada' }));
+    await user.click(screen.getByRole('button', { name: new RegExp(t('home.kbTitle')) }));
+    await heading(t('kb.title'));
+    await user.type(screen.getByRole('searchbox'), 'guia');
+    await user.click(await screen.findByRole('button', { name: new RegExp('Guía docente') }));
+
+    await heading(OWN_PRIVATE_KB.description!);
+    expect(screen.getByText('Tutor_Python')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: t('header.back') }));
+
+    await heading(t('kb.title'));
+    expect(screen.getByRole('searchbox')).toHaveValue('guia');
+    await user.click(screen.getByRole('button', { name: t('header.back') }));
+    await heading(t('home.greeting', { name: 'Ada' }));
   });
 });

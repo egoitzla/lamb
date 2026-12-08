@@ -84,6 +84,7 @@ export const en = {
   'kb.detailLoadFailed': 'Could not load this knowledge base.',
   'kb.usedBy': 'Used by',
   'kb.notUsed': 'None of your assistants uses it yet.',
+  'kb.notFound': 'This knowledge base is not among yours.',
   'kb.usageUnknown': 'Your assistants could not be read.',
   'kb.documents': 'Documents',
   'kb.noDocuments': 'No documents yet.',

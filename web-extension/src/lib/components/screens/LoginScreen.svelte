@@ -2,13 +2,12 @@
   import illustration from '@/assets/lamb-illustration.png';
   import { auth } from '../../auth.svelte';
   import { t } from '../../i18n/index.svelte';
+  import { paths } from '../../navigation/paths';
   import AppFooter from '../AppFooter.svelte';
   import BackButton from '../BackButton.svelte';
   import LanguagePicker from '../LanguagePicker.svelte';
   import ScreenHeader from '../ScreenHeader.svelte';
   import ThemeToggle from '../ThemeToggle.svelte';
-
-  let { onback }: { onback: () => void } = $props();
 
   let serverUrl = $state(auth.serverUrl);
   let email = $state('');
@@ -36,7 +35,7 @@
 
 <ScreenHeader>
   {#snippet start()}
-    <BackButton onclick={onback} />
+    <BackButton to={paths.role} />
   {/snippet}
   {#snippet end()}
     <ThemeToggle />

@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/svelte';
+import { render, screen, waitFor } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { auth } from '@/lib/auth.svelte';
@@ -6,12 +6,12 @@ import LoginScreen from '@/lib/components/screens/LoginScreen.svelte';
 import { DEFAULT_SERVER_URL } from '@/lib/config';
 import { t } from '@/lib/i18n/index.svelte';
 import { mockFetch } from '../helpers/fetch';
+import { currentPath } from '../helpers/session';
 
 function renderLogin() {
-  const onback = vi.fn();
   const user = userEvent.setup();
-  render(LoginScreen, { onback });
-  return { onback, user };
+  render(LoginScreen);
+  return { user };
 }
 
 async function fillAndSubmit(
@@ -143,8 +143,8 @@ describe('LoginScreen', () => {
   });
 
   it('goes back', async () => {
-    const { onback, user } = renderLogin();
+    const { user } = renderLogin();
     await user.click(screen.getByRole('button', { name: t('header.back') }));
-    expect(onback).toHaveBeenCalledOnce();
+    await waitFor(() => expect(currentPath()).toBe('/role'));
   });
 });

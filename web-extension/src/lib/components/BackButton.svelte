@@ -1,7 +1,12 @@
 <script lang="ts">
+  import { replace } from 'svelte-spa-router';
   import { t } from '../i18n/index.svelte';
 
-  let { onclick }: { onclick: () => void } = $props();
+  /**
+   * Goes up to the parent screen at `to`. It replaces the current address rather
+   * than going back in the history, so it also works on a screen opened directly.
+   */
+  let { to }: { to: string } = $props();
 </script>
 
 <button
@@ -9,7 +14,7 @@
   type="button"
   aria-label={t('header.back')}
   title={t('header.back')}
-  {onclick}
+  onclick={() => replace(to)}
 >
   <svg
     width="20"

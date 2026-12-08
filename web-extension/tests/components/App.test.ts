@@ -117,12 +117,13 @@ describe('App', () => {
     render(App);
 
     await heading(t('home.greeting', { name: 'Ada' }));
-    await user.click(screen.getByRole('button', { name: new RegExp(t('home.kbTitle')) }));
+    await user.click(screen.getByRole('link', { name: new RegExp(t('home.kbTitle')) }));
     await heading(t('kb.title'));
     await user.type(screen.getByRole('searchbox'), 'guia');
-    await user.click(await screen.findByRole('button', { name: new RegExp('Guía docente') }));
+    await user.click(await screen.findByRole('link', { name: new RegExp('Guía docente') }));
 
     await heading(OWN_PRIVATE_KB.description!);
+    expect(window.location.hash).toBe('#/knowledge-bases/kb-1');
     expect(screen.getByText('Tutor_Python')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: t('header.back') }));
 
@@ -130,5 +131,24 @@ describe('App', () => {
     expect(screen.getByRole('searchbox')).toHaveValue('guia');
     await user.click(screen.getByRole('button', { name: t('header.back') }));
     await heading(t('home.greeting', { name: 'Ada' }));
+  });
+
+  it('opens a knowledge base from its address, after a reload', async () => {
+    window.location.hash = '#/knowledge-bases/kb-1';
+    await sessionItem.setValue(SESSION);
+    const ok = (body: unknown) => ({ status: 200, body });
+    mockFetchRoutes({
+      '/creator/me': ok({ success: true, data: USER }),
+      '/creator/knowledgebases/user': ok({ knowledge_bases: [OWN_PRIVATE_KB] }),
+      '/creator/knowledgebases/shared': ok({ knowledge_bases: [] }),
+      '/creator/assistant/get_assistants': ok({ assistants: [ASSISTANT], total_count: 1 }),
+      '/creator/knowledgebases/kb/kb-1': ok({ id: 'kb-1', name: OWN_PRIVATE_KB.name, files: [] }),
+    });
+    const user = userEvent.setup();
+    render(App);
+
+    await heading(OWN_PRIVATE_KB.description!);
+    await user.click(screen.getByRole('button', { name: t('header.back') }));
+    await heading(t('kb.title'));
   });
 });

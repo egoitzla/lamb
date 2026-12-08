@@ -1,6 +1,6 @@
-import { render, screen, waitFor, within } from '@testing-library/svelte';
+import { screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import KnowledgeBaseScreen from '@/lib/components/screens/KnowledgeBaseScreen.svelte';
 import KnowledgeBasesScreen from '@/lib/components/screens/KnowledgeBasesScreen.svelte';
 import { t } from '@/lib/i18n/index.svelte';
@@ -9,6 +9,7 @@ import { KnowledgeBasesState } from '@/lib/knowledge-bases/state.svelte';
 import type { LambKnowledgeBase } from '@/lib/types';
 import { mockFetch, mockFetchRoutes } from '../helpers/fetch';
 import { ASSISTANT, OWN_PRIVATE_KB, OWN_SHARED_KB, SESSION, SHARED_KB } from '../helpers/fixtures';
+import { currentPath, renderInSession } from '../helpers/session';
 
 /** A list already loaded with the three fixtures, used by {@link ASSISTANT}. */
 function loadedList(items: LambKnowledgeBase[] = [OWN_PRIVATE_KB, OWN_SHARED_KB, SHARED_KB]) {
@@ -20,13 +21,12 @@ function loadedList(items: LambKnowledgeBase[] = [OWN_PRIVATE_KB, OWN_SHARED_KB,
 }
 
 function renderList(list = loadedList()) {
-  const props = { session: SESSION, list, onback: vi.fn(), onopen: vi.fn() };
   const user = userEvent.setup();
-  render(KnowledgeBasesScreen, props);
-  return { ...props, user };
+  renderInSession(KnowledgeBasesScreen, { knowledgeBases: list });
+  return { list, user };
 }
 
-const rows = () => within(screen.getByRole('list', { name: t('kb.title') })).getAllByRole('button');
+const rows = () => within(screen.getByRole('list', { name: t('kb.title') })).getAllByRole('link');
 const status = () => screen.getByRole('status');
 
 describe('KnowledgeBasesScreen', () => {
@@ -107,10 +107,22 @@ describe('KnowledgeBasesScreen', () => {
     expect(rows()).toHaveLength(1);
   });
 
-  it('opens a knowledge base', async () => {
-    const { user, onopen } = renderList();
-    await user.click(rows()[2]!);
-    expect(onopen).toHaveBeenCalledWith(SHARED_KB);
+  it('links each knowledge base by its id', () => {
+    renderList();
+    expect(rows()[2]).toHaveAttribute('href', `#/knowledge-bases/${SHARED_KB.id}`);
+  });
+
+  it('loads the list when it is opened directly', async () => {
+    mockFetchRoutes({
+      '/creator/knowledgebases/user': { status: 200, body: { knowledge_bases: [OWN_PRIVATE_KB] } },
+      '/creator/knowledgebases/shared': { status: 200, body: { knowledge_bases: [] } },
+      '/creator/assistant/get_assistants': {
+        status: 200,
+        body: { assistants: [], total_count: 0 },
+      },
+    });
+    renderList(new KnowledgeBasesState());
+    await waitFor(() => expect(rows()).toHaveLength(1));
   });
 
   it('hides the "used" filter when the assistants could not be read', () => {
@@ -159,9 +171,9 @@ describe('KnowledgeBasesScreen', () => {
   });
 
   it('goes back', async () => {
-    const { user, onback } = renderList();
+    const { user } = renderList();
     await user.click(screen.getByRole('button', { name: t('header.back') }));
-    expect(onback).toHaveBeenCalledOnce();
+    await waitFor(() => expect(currentPath()).toBe('/'));
   });
 });
 
@@ -175,11 +187,15 @@ describe('KnowledgeBaseScreen', () => {
     ],
   };
 
-  function renderDetail(assistants: (typeof ASSISTANT)[] | null = [ASSISTANT]) {
-    const onback = vi.fn();
+  function renderDetail(
+    assistants: (typeof ASSISTANT)[] | null = [ASSISTANT],
+    list = loadedList(),
+    id = OWN_PRIVATE_KB.id,
+  ) {
+    list.usage = assistants === null ? null : new Map([[OWN_PRIVATE_KB.id, assistants]]);
     const user = userEvent.setup();
-    render(KnowledgeBaseScreen, { session: SESSION, kb: OWN_PRIVATE_KB, assistants, onback });
-    return { onback, user };
+    renderInSession(KnowledgeBaseScreen, { knowledgeBases: list, props: { params: { id } } });
+    return { user };
   }
 
   it('shows the documents, newest first, and how the ingestion goes', async () => {
@@ -247,8 +263,29 @@ describe('KnowledgeBaseScreen', () => {
 
   it('goes back', async () => {
     mockFetch(200, DETAILS);
-    const { user, onback } = renderDetail();
+    const { user } = renderDetail();
     await user.click(screen.getByRole('button', { name: t('header.back') }));
-    expect(onback).toHaveBeenCalledOnce();
+    await waitFor(() => expect(currentPath()).toBe('/knowledge-bases'));
+  });
+
+  it('says when the id is not one of the knowledge bases', () => {
+    renderDetail([ASSISTANT], loadedList(), 'kb-missing');
+    expect(screen.getByRole('alert')).toHaveTextContent(t('kb.notFound'));
+  });
+
+  it('loads the list first when it is opened directly', async () => {
+    mockFetchRoutes({
+      '/creator/knowledgebases/user': { status: 200, body: { knowledge_bases: [OWN_PRIVATE_KB] } },
+      '/creator/knowledgebases/shared': { status: 200, body: { knowledge_bases: [] } },
+      '/creator/assistant/get_assistants': {
+        status: 200,
+        body: { assistants: [ASSISTANT], total_count: 1 },
+      },
+      '/creator/knowledgebases/kb/kb-1': { status: 200, body: DETAILS },
+    });
+    renderInSession(KnowledgeBaseScreen, { props: { params: { id: OWN_PRIVATE_KB.id } } });
+    expect(screen.getByRole('status')).toHaveTextContent(t('app.loading'));
+    expect(await screen.findByText('tema1.pdf')).toBeInTheDocument();
+    expect(screen.getByText('Tutor_Python')).toBeInTheDocument();
   });
 });

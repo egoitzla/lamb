@@ -1,5 +1,5 @@
 import { createRawSnippet } from 'svelte';
-import { render, screen } from '@testing-library/svelte';
+import { render, screen, waitFor } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import AppFooter from '@/lib/components/AppFooter.svelte';
@@ -11,6 +11,7 @@ import ThemeToggle from '@/lib/components/ThemeToggle.svelte';
 import { i18n, LOCALES, t } from '@/lib/i18n/index.svelte';
 import { localeItem, themeItem } from '@/lib/storage';
 import { theme } from '@/lib/theme.svelte';
+import { currentPath } from '../helpers/session';
 
 describe('LanguagePicker', () => {
   it('lists every language by its own name, with the current one selected', () => {
@@ -73,12 +74,12 @@ describe('LambLogo', () => {
 });
 
 describe('BackButton', () => {
-  it('calls back', async () => {
-    const onclick = vi.fn();
+  it('goes to the screen it names, also when opened directly', async () => {
+    window.location.hash = '#/knowledge-bases/kb-1';
     const user = userEvent.setup();
-    render(BackButton, { onclick });
+    render(BackButton, { to: '/knowledge-bases' });
     await user.click(screen.getByRole('button', { name: t('header.back') }));
-    expect(onclick).toHaveBeenCalledOnce();
+    await waitFor(() => expect(currentPath()).toBe('/knowledge-bases'));
   });
 });
 

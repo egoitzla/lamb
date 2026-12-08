@@ -38,4 +38,8 @@ beforeEach(() => {
   auth.notice = null;
   i18n.locale = 'en';
   theme.current = 'light';
+  // Each test starts at no route, as a freshly opened side panel.
+  // The router keeps the address in a store shared by all tests: tell it.
+  window.history.replaceState(null, '', window.location.pathname);
+  window.dispatchEvent(new HashChangeEvent('hashchange'));
 });

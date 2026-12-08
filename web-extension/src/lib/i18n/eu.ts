@@ -83,6 +83,7 @@ export const eu: Messages = {
   'kb.detailLoadFailed': 'Ezin izan da ezagutza-base hau kargatu.',
   'kb.usedBy': 'Erabiltzen dute',
   'kb.notUsed': 'Zure laguntzaileetako batek ere ez du oraindik erabiltzen.',
+  'kb.notFound': 'Ezagutza-base hau ez dago zureen artean.',
   'kb.usageUnknown': 'Ezin izan dira zure laguntzaileak irakurri.',
   'kb.documents': 'Dokumentuak',
   'kb.noDocuments': 'Oraindik ez du dokumenturik.',

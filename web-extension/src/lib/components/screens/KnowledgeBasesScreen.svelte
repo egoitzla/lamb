@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import { knowledgeBasesWebUrl } from '../../api/knowledge-bases';
   import { i18n, t } from '../../i18n/index.svelte';
   import type { MessageKey } from '../../i18n/en';
@@ -7,26 +8,22 @@
     hasActiveFilters,
     type OwnerFilter,
   } from '../../knowledge-bases/filter';
-  import type { KnowledgeBasesState } from '../../knowledge-bases/state.svelte';
-  import type { LambKnowledgeBase, LambSession } from '../../types';
+  import { paths } from '../../navigation/paths';
+  import { getSessionContext } from '../../session/context';
+  import type { LambKnowledgeBase } from '../../types';
   import AccountMenu from '../AccountMenu.svelte';
   import BackButton from '../BackButton.svelte';
   import KnowledgeBaseRow from '../knowledge-bases/KnowledgeBaseRow.svelte';
   import ScreenHeader from '../ScreenHeader.svelte';
   import ThemeToggle from '../ThemeToggle.svelte';
 
-  let {
-    session,
-    list,
-    onback,
-    onopen,
-  }: {
-    session: LambSession;
-    /** Kept and loaded by the app, so the filters survive a visit to a knowledge base. */
-    list: KnowledgeBasesState;
-    onback: () => void;
-    onopen: (kb: LambKnowledgeBase) => void;
-  } = $props();
+  const context = getSessionContext();
+  const session = $derived(context.session);
+  /** Kept by the session, so the filters survive a visit to a knowledge base. */
+  const list = context.knowledgeBases;
+
+  // Loads the list the first time it is shown, also when the screen is opened directly.
+  onMount(() => list.ensureLoaded(session));
 
   const OWNER_OPTIONS: { value: OwnerFilter; label: MessageKey }[] = [
     { value: 'all', label: 'kb.filterAll' },
@@ -78,7 +75,7 @@
 <div class="flex h-screen flex-col">
   <ScreenHeader>
     {#snippet start()}
-      <BackButton onclick={onback} />
+      <BackButton to={paths.home} />
       <h1 class="truncate text-xl leading-tight font-bold text-fg">{t('kb.title')}</h1>
     {/snippet}
     {#snippet end()}
@@ -294,7 +291,7 @@
         <ul class="flex flex-col gap-2" aria-label={t('kb.title')}>
           {#each shown as kb (kb.id)}
             <li>
-              <KnowledgeBaseRow {kb} usageCount={usageCount(kb)} onopen={() => onopen(kb)} />
+              <KnowledgeBaseRow {kb} usageCount={usageCount(kb)} />
             </li>
           {/each}
         </ul>

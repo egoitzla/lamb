@@ -82,6 +82,7 @@ export const es: Messages = {
   'kb.detailLoadFailed': 'No se ha podido cargar esta base de conocimiento.',
   'kb.usedBy': 'La usan',
   'kb.notUsed': 'Todavía no la usa ninguno de tus asistentes.',
+  'kb.notFound': 'Esta base de conocimiento no está entre las tuyas.',
   'kb.usageUnknown': 'No se han podido leer tus asistentes.',
   'kb.documents': 'Documentos',
   'kb.noDocuments': 'Aún no tiene documentos.',

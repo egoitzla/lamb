@@ -1,12 +1,12 @@
 <script lang="ts">
   import illustration from '@/assets/lamb-illustration.png';
+  import { push } from 'svelte-spa-router';
   import { t } from '../../i18n/index.svelte';
+  import { paths } from '../../navigation/paths';
   import AppFooter from '../AppFooter.svelte';
   import LanguagePicker from '../LanguagePicker.svelte';
   import ScreenHeader from '../ScreenHeader.svelte';
   import ThemeToggle from '../ThemeToggle.svelte';
-
-  let { onstart }: { onstart: () => void } = $props();
 </script>
 
 <ScreenHeader>
@@ -33,7 +33,7 @@
     <button
       class="flex h-12 w-full items-center justify-center gap-2 rounded-lg bg-accent text-[15px] font-semibold text-white shadow-sm hover:bg-accent-hover"
       type="button"
-      onclick={onstart}
+      onclick={() => push(paths.role)}
     >
       {t('welcome.start')}
       <svg

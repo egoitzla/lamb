@@ -1,5 +1,8 @@
 <script lang="ts">
+  import { push } from 'svelte-spa-router';
   import { t } from '../../i18n/index.svelte';
+  import { paths } from '../../navigation/paths';
+  import { roleItem } from '../../storage';
   import AppFooter from '../AppFooter.svelte';
   import BackButton from '../BackButton.svelte';
   import LambLogo from '../LambLogo.svelte';
@@ -7,12 +10,16 @@
   import ScreenHeader from '../ScreenHeader.svelte';
   import ThemeToggle from '../ThemeToggle.svelte';
 
-  let { onback, onteacher }: { onback: () => void; onteacher: () => void } = $props();
+  /** The role is asked only once: once stored, the login screen is where a logged-out user starts. */
+  async function chooseTeacher() {
+    await roleItem.setValue('teacher');
+    await push(paths.login);
+  }
 </script>
 
 <ScreenHeader>
   {#snippet start()}
-    <BackButton onclick={onback} />
+    <BackButton to={paths.welcome} />
   {/snippet}
   {#snippet end()}
     <ThemeToggle />
@@ -31,7 +38,7 @@
     <button
       class="flex flex-col gap-4 rounded-2xl border border-brand-line bg-brand-soft p-5 text-left transition hover:-translate-y-0.5 hover:shadow-lg focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-accent"
       type="button"
-      onclick={onteacher}
+      onclick={chooseTeacher}
     >
       <span class="flex w-full items-center justify-between">
         <span

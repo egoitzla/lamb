@@ -1,6 +1,7 @@
 <script lang="ts">
   import { t } from '../../i18n/index.svelte';
-  import type { LambSession } from '../../types';
+  import { hrefTo, paths } from '../../navigation/paths';
+  import { getSessionContext } from '../../session/context';
   import AccountMenu from '../AccountMenu.svelte';
   import AppFooter from '../AppFooter.svelte';
   import LambLogo from '../LambLogo.svelte';
@@ -9,10 +10,8 @@
   import TeacherCheck from '../TeacherCheck.svelte';
   import ThemeToggle from '../ThemeToggle.svelte';
 
-  let {
-    session,
-    onknowledgebases,
-  }: { session: LambSession; onknowledgebases: () => void } = $props();
+  const context = getSessionContext();
+  const session = $derived(context.session);
 
   const firstName = $derived(session.user.name.trim().split(/\s+/)[0] || session.user.email);
 </script>
@@ -41,10 +40,9 @@
       {t('home.manageTitle')}
     </h2>
 
-    <button
+    <a
       class="flex flex-col gap-4 rounded-2xl border border-brand-line bg-brand-soft p-5 text-left transition hover:-translate-y-0.5 hover:shadow-lg focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:transition-none motion-reduce:hover:translate-y-0"
-      type="button"
-      onclick={onknowledgebases}
+      href={hrefTo(paths.knowledgeBases)}
     >
       <span class="flex w-full items-center justify-between">
         <span
@@ -89,7 +87,7 @@
         <span class="text-[19px] font-bold text-fg">{t('home.kbTitle')}</span>
         <span class="text-sm leading-snug text-muted">{t('home.kbDescription')}</span>
       </span>
-    </button>
+    </a>
 
     <!-- Not available yet: shown, but not interactive. -->
     <div

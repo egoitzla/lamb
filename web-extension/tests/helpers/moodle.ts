@@ -41,6 +41,8 @@ export interface MoodlePageOptions {
   /** `M.cfg` content, or null for a page without it (not a Moodle page). */
   cfg?: Record<string, unknown> | null;
   editSwitch?: EditSwitch;
+  /** HTML of the course content, e.g. built with {@link courseModuleHtml}. */
+  content?: string;
 }
 
 /** PHP's `json_encode` escapes slashes, as Moodle's `M.cfg` shows. */
@@ -67,10 +69,75 @@ function editSwitchHtml(state: EditSwitch): string {
     </form>`;
 }
 
+export interface CourseModuleOptions {
+  cmid: number;
+  /** Module type, e.g. `resource`, `url`, `forum`, `label`. */
+  modname: string;
+  name: string;
+  /** File icon family (`pdf`, `document`…); null for the module's own icon. */
+  fileIcon?: string | null;
+  /** Whether the activity links to its page; labels do not. */
+  link?: boolean;
+}
+
+/**
+ * HTML of one activity of the course page, as Moodle 4.x renders it with the
+ * `core_courseformat/local/content/cm` template. Copied from a real page of
+ * moodle.ikasten.io (a PDF resource), with the module type and texts as parameters.
+ */
+export function courseModuleHtml({
+  cmid,
+  modname,
+  name,
+  fileIcon = null,
+  link = true,
+}: CourseModuleOptions): string {
+  const icon = fileIcon
+    ? `https://moodle.example.org/theme/image.php/boost/core/1790865338/f/${fileIcon}?filtericon=1`
+    : `https://moodle.example.org/theme/image.php/boost/${modname}/1790865338/monologo?filtericon=1`;
+  const title = link
+    ? `<a href="https://moodle.example.org/mod/${modname}/view.php?id=${cmid}" class=" aalink stretched-link" onclick="">        <span class="instancename">${name} <span class="accesshide "> File</span></span>    </a>`
+    : `<span class="instancename">${name}</span>`;
+  return `
+    <li class="activity activity-wrapper ${modname} modtype_${modname}  hasinfo " id="module-${cmid}" data-for="cmitem" data-id="${cmid}" data-indexed="true">
+      <div class="activity-item focus-control " data-activityname="${name}" data-region="activity-card">
+        <div class="bulkselect d-none" data-for="cmBulkSelect">
+          <input id="cmCheckbox${cmid}" type="checkbox" data-id="${cmid}" data-action="toggleSelectionCm" data-bulkcheckbox="1" disabled="">
+          <label class="sr-only" for="cmCheckbox${cmid}">Select activity ${name}</label>
+        </div>
+        <div class="activity-grid ">
+          <div class="activity-icon activityiconcontainer smaller content  courseicon align-self-start me-2">
+            <img src="${icon}" class="activityicon " data-region="activity-icon" data-id="${cmid}" alt="">
+          </div>
+          <div class="activity-name-area activity-instance d-flex flex-column me-2">
+            <div class="activitytitle  modtype_${modname} position-relative align-self-start">
+              <div class="activityname">
+                ${title}
+                <span class="ms-1"><span class="activitybadge badge rounded-pill badge-none">PDF</span></span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </li>`;
+}
+
+/** A course section holding `modules`, as Moodle 4.x renders it. */
+export function courseSectionHtml(modules: CourseModuleOptions[]): string {
+  return `
+    <div id="coursecontentcollapse1" class="content course-content-item-content collapse show">
+      <div class=" my-3" data-for="sectioninfo"><div class="section_availability"></div></div>
+      <ul class="section m-0 p-0 img-text  d-block " data-for="cmlist">
+        ${modules.map(courseModuleHtml).join('')}
+      </ul>
+    </div>`;
+}
+
 /** HTML of a Moodle-like page. */
 export function moodlePageHtml({
   cfg = DEFAULT_CFG,
   editSwitch = 'none',
+  content = 'Course content',
 }: MoodlePageOptions = {}): string {
   const cfgScript =
     cfg === null
@@ -92,7 +159,7 @@ M.yui.loader = {modules: {}};
 </head>
 <body id="page-course-view-topics">
   <nav class="navbar">${editSwitchHtml(editSwitch)}</nav>
-  <div id="region-main">Course content</div>
+  <div id="region-main">${content}</div>
 </body>`;
 }
 

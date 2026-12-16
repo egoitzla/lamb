@@ -104,6 +104,8 @@ export const eu: Messages = {
   'teacher.noEditSwitch': 'Ez da edizio-baimenik detektatu ikastaro honetan',
   'teacher.checkFailed': 'Ezin izan da ikastaro hau egiaztatu',
 
+  'resources.mark': 'LAMBek hau ezagutza-base batera gehi dezake',
+
   'errors.network':
     'Ezin izan da LAMB zerbitzariarekin konektatu. Egiaztatu URLa eta zerbitzaria martxan dagoela.',
   'errors.sessionExpired': 'Saioa iraungi da. Hasi saioa berriro.',

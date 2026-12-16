@@ -3,6 +3,7 @@
   import { KnowledgeBasesState } from '../../knowledge-bases/state.svelte';
   import { sessionRoutes } from '../../navigation/routes';
   import { setSessionContext } from '../../session/context';
+  import ResourceMarks from '../ResourceMarks.svelte';
   import type { LambSession } from '../../types';
 
   /**
@@ -23,3 +24,4 @@
 </script>
 
 <Router routes={sessionRoutes} />
+<ResourceMarks />

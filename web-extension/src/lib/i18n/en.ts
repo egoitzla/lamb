@@ -105,6 +105,8 @@ export const en = {
   'teacher.noEditSwitch': 'No editing access detected in this course',
   'teacher.checkFailed': 'Could not check this course',
 
+  'resources.mark': 'LAMB can add this to a knowledge base',
+
   'errors.network': 'Could not reach the LAMB server. Check the URL and that it is running.',
   'errors.sessionExpired': 'Your session has expired. Please log in again.',
   'errors.kbServerOffline':

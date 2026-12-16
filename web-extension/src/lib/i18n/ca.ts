@@ -103,6 +103,8 @@ export const ca: Messages = {
   'teacher.noEditSwitch': "No s'ha detectat accés d'edició en aquest curs",
   'teacher.checkFailed': "No s'ha pogut comprovar aquest curs",
 
+  'resources.mark': 'LAMB pot afegir això a una base de coneixement',
+
   'errors.network':
     "No s'ha pogut connectar amb el servidor de LAMB. Comprova l'URL i que estigui en marxa.",
   'errors.sessionExpired': 'La sessió ha caducat. Torna a iniciar la sessió.',

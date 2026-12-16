@@ -88,7 +88,7 @@ describe('resourceResolver', () => {
 
   it('leaves the size null when Moodle does not send it', async () => {
     mockMoodleFetch(() => ({ url: PDF_FILE_URL, headers: { 'content-type': 'application/pdf' } }));
-    expect(await resourceResolver.resolve(MODULE)).toMatchObject({ size: null });
+    expect((await resourceResolver.resolve(MODULE)).size).toBeNull();
   });
 
   it.each([

@@ -48,7 +48,7 @@ function sizeOf(headers: Headers): number | null {
   return Number.isInteger(size) && size >= 0 && headers.has('content-length') ? size : null;
 }
 
-export const resourceResolver: ModuleResolver = {
+export const resourceResolver = {
   modname: 'resource',
 
   async resolve(module: CourseModule): Promise<FileTarget> {
@@ -70,4 +70,4 @@ export const resourceResolver: ModuleResolver = {
       revision: file.revision,
     };
   },
-};
+} as const satisfies ModuleResolver;

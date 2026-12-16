@@ -39,6 +39,7 @@ export const ca: Messages = {
   'home.openLamb': 'Obre LAMB',
   'home.logout': 'Tanca la sessió',
   'home.manageTitle': 'Què vols gestionar?',
+  'home.resourcesLink': "Recursos d'aquest curs",
   'home.kbTitle': 'Bases de coneixement',
   'home.kbDescription': 'Consulta les teves bases i les que altres docents comparteixen amb tu.',
   'home.assistantsTitle': 'Assistents',
@@ -104,6 +105,27 @@ export const ca: Messages = {
   'teacher.checkFailed': "No s'ha pogut comprovar aquest curs",
 
   'resources.mark': 'LAMB pot afegir això a una base de coneixement',
+  'resources.title': 'Recursos del curs',
+  'resources.intro':
+    "Prova: el que LAMB troba al curs de Moodle de la pestanya activa. Les baixades es queden al teu ordinador; encara no s'envia res a LAMB.",
+  'resources.loading': 'Llegint el curs…',
+  'resources.notACourse':
+    'Obre un curs de Moodle a la pestanya activa per veure els seus recursos.',
+  'resources.pageUnreadable': 'No es pot llegir aquesta pàgina.',
+  'resources.empty': 'Aquesta pàgina del curs no té activitats.',
+  'resources.detecting': 'Comprovant…',
+  'resources.unsupportedModule': 'Encara no és compatible',
+  'resources.unsupportedFile': 'Tipus de fitxer encara no compatible',
+  'resources.kind.moodle-file': 'Fitxer de Moodle',
+  'resources.tryDownload': 'Prova la baixada',
+  'resources.downloading': 'Baixant…',
+  'resources.save': 'Desa {filename}',
+  'resources.openLink': "Obre l'enllaç",
+  'resources.retry': 'Torna-ho a provar',
+  'resources.failed.moodle-login': 'La teva sessió de Moodle ha acabat. Torna a entrar a Moodle.',
+  'resources.failed.not-found': 'Moodle no ho troba, o no hi tens accés.',
+  'resources.failed.network': "No s'ha pogut connectar amb Moodle.",
+  'resources.failed.unexpected-response': 'Moodle no ha retornat el fitxer.',
 
   'errors.network':
     "No s'ha pogut connectar amb el servidor de LAMB. Comprova l'URL i que estigui en marxa.",

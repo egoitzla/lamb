@@ -13,6 +13,7 @@ export const paths = {
   home: '/',
   knowledgeBases: '/knowledge-bases',
   knowledgeBase: (id: string) => `/knowledge-bases/${encodeURIComponent(id)}`,
+  courseResources: '/course-resources',
 } as const;
 
 /** `href` of a link to `path`: the router reads the hash. */

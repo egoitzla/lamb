@@ -39,6 +39,7 @@ export const eu: Messages = {
   'home.openLamb': 'Ireki LAMB',
   'home.logout': 'Amaitu saioa',
   'home.manageTitle': 'Zer kudeatu nahi duzu?',
+  'home.resourcesLink': 'Ikastaro honetako baliabideak',
   'home.kbTitle': 'Ezagutza-baseak',
   'home.kbDescription':
     'Kontsultatu zure baseak eta beste irakasle batzuek zurekin partekatutakoak.',
@@ -105,6 +106,26 @@ export const eu: Messages = {
   'teacher.checkFailed': 'Ezin izan da ikastaro hau egiaztatu',
 
   'resources.mark': 'LAMBek hau ezagutza-base batera gehi dezake',
+  'resources.title': 'Ikastaroko baliabideak',
+  'resources.intro':
+    'Proba: LAMBek fitxa aktiboko Moodle ikastaroan aurkitzen duena. Deskargak zure ordenagailuan geratzen dira; oraindik ez da ezer bidaltzen LAMBera.',
+  'resources.loading': 'Ikastaroa irakurtzen…',
+  'resources.notACourse': 'Ireki Moodle ikastaro bat fitxa aktiboan haren baliabideak ikusteko.',
+  'resources.pageUnreadable': 'Ezin da orri hau irakurri.',
+  'resources.empty': 'Ikastaroaren orri honek ez du jarduerarik.',
+  'resources.detecting': 'Egiaztatzen…',
+  'resources.unsupportedModule': 'Oraindik ez da bateragarria',
+  'resources.unsupportedFile': 'Fitxategi mota hau oraindik ez da bateragarria',
+  'resources.kind.moodle-file': 'Moodleko fitxategia',
+  'resources.tryDownload': 'Probatu deskarga',
+  'resources.downloading': 'Deskargatzen…',
+  'resources.save': 'Gorde {filename}',
+  'resources.openLink': 'Ireki esteka',
+  'resources.retry': 'Saiatu berriro',
+  'resources.failed.moodle-login': 'Moodleko saioa amaitu da. Sartu berriro Moodlen.',
+  'resources.failed.not-found': 'Moodlek ez du aurkitzen, edo ez duzu sarbiderik.',
+  'resources.failed.network': 'Ezin izan da Moodlerekin konektatu.',
+  'resources.failed.unexpected-response': 'Moodlek ez du fitxategia itzuli.',
 
   'errors.network':
     'Ezin izan da LAMB zerbitzariarekin konektatu. Egiaztatu URLa eta zerbitzaria martxan dagoela.',

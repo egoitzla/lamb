@@ -7,13 +7,8 @@ import {
   showModuleMarksInTab,
   type CourseModule,
 } from '../moodle/course-modules';
+import { SUPPORTED_MODULES } from '../sources/registry';
 import { readActivePageContext } from '../teacher/context';
-
-/**
- * Moodle module types LAMB can take content from: a file (`resource`) or a link
- * (`url`, e.g. a YouTube video or a Google Doc). Add one here once it can be ingested.
- */
-export const SUPPORTED_MODULES: readonly string[] = ['resource', 'url'];
 
 export interface MarkResult {
   /** Tab whose activities were marked, or null when nothing was marked. */

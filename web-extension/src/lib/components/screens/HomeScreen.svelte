@@ -33,6 +33,25 @@
       {t('home.greeting', { name: firstName })}
     </h1>
     <TeacherCheck />
+    <a
+      class="flex min-h-9 items-center gap-1 rounded-lg text-sm font-medium text-link hover:underline focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-accent"
+      href={hrefTo(paths.courseResources)}
+    >
+      {t('home.resourcesLink')}
+      <svg
+        width="16"
+        height="16"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M9 6l6 6-6 6" />
+      </svg>
+    </a>
   </div>
 
   <nav class="flex flex-col gap-4" aria-labelledby="home-manage">

@@ -1,0 +1,34 @@
+/**
+ * Detector of files stored in Moodle: it downloads them with the user's Moodle
+ * session. One detector for every file type: a PDF and a PPTX are downloaded the
+ * same way, so a type is supported by adding its extension to the list.
+ */
+import { fetchFromMoodle } from '../moodle-http';
+import { SourceError, type Acquired, type SourceDetector, type Target } from '../types';
+
+/** File types this detector takes, by extension. Add one here to support it. */
+export const MOODLE_FILE_EXTENSIONS: readonly string[] = ['pdf'];
+
+export const moodleFileDetector = {
+  kind: 'moodle-file',
+
+  accepts(target: Target): boolean {
+    return target.type === 'file' && MOODLE_FILE_EXTENSIONS.includes(target.extension);
+  },
+
+  async acquire(target: Target): Promise<Acquired> {
+    if (target.type !== 'file') throw new SourceError('unexpected-response');
+
+    const response = await fetchFromMoodle(target.url);
+    const blob = await response.blob();
+    // An HTML page instead of the file: an error or login page Moodle answered with 200.
+    if (blob.type.startsWith('text/html')) throw new SourceError('unexpected-response');
+
+    return {
+      type: 'file',
+      blob,
+      filename: target.filename,
+      mime: blob.type || target.mime || 'application/octet-stream',
+    };
+  },
+} as const satisfies SourceDetector;

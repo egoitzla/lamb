@@ -1,0 +1,58 @@
+/**
+ * Detection of the activities of a course: resolve each one with the resolver of
+ * its module type, then find the detector of its target.
+ */
+import type { CourseModule } from '../moodle/course-modules';
+import { detectorFor, detectorOfKind, resolverFor, type SourceKind } from './registry';
+import { SourceError, type Acquired, type FailureReason, type Target } from './types';
+
+export type Detection =
+  | { status: 'detected'; kind: SourceKind; target: Target }
+  | {
+      status: 'unsupported';
+      /**
+       * `module-type`: no resolver for the module type.
+       * `target`: no detector for what is behind it.
+       */
+      reason: 'module-type' | 'target';
+      /** What is behind the activity, when it could be resolved. */
+      target?: Target;
+    }
+  | { status: 'failed'; reason: FailureReason };
+
+function failure(error: unknown): Detection {
+  // Anything else is a bug in a resolver; it must not stop the other activities.
+  if (!(error instanceof SourceError)) console.warn('[LAMB] Detection failed:', error);
+  return {
+    status: 'failed',
+    reason: error instanceof SourceError ? error.reason : 'unexpected-response',
+  };
+}
+
+/** What an activity is. Never rejects: failures are part of the answer. */
+export async function detectModule(module: CourseModule): Promise<Detection> {
+  const resolver = resolverFor(module);
+  if (!resolver) return { status: 'unsupported', reason: 'module-type' };
+
+  let target: Target;
+  try {
+    target = await resolver.resolve(module);
+  } catch (error) {
+    return failure(error);
+  }
+
+  const detector = detectorFor(target);
+  if (!detector) return { status: 'unsupported', reason: 'target', target };
+  return { status: 'detected', kind: detector.kind, target };
+}
+
+/** Fetches the content of a detected activity. Rejects with a {@link SourceError}. */
+export async function acquire(detection: { kind: SourceKind; target: Target }): Promise<Acquired> {
+  try {
+    return await detectorOfKind(detection.kind).acquire(detection.target);
+  } catch (error) {
+    if (error instanceof SourceError) throw error;
+    console.warn('[LAMB] Download failed:', error);
+    throw new SourceError('unexpected-response');
+  }
+}

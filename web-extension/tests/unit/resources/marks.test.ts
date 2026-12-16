@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MARK_ATTRIBUTE } from '@/lib/moodle/course-modules';
-import { clearMarks, markActiveTab, SUPPORTED_MODULES } from '@/lib/resources/marks';
+import { clearMarks, markActiveTab } from '@/lib/resources/marks';
 import {
   courseSectionHtml,
   fakeExecuteScript,
@@ -37,12 +37,9 @@ describe('markActiveTab', () => {
     const result = await markActiveTab('LAMB');
 
     expect(result.tabId).toBe(12);
-    expect(result.modules.map((module) => module.cmid)).toEqual([76, 80]);
-    expect(markedIds()).toEqual([76, 80]);
-  });
-
-  it('supports files and links', () => {
-    expect(SUPPORTED_MODULES).toEqual(['resource', 'url']);
+    // Only module types with a resolver: files for now, not links.
+    expect(result.modules.map((module) => module.cmid)).toEqual([76]);
+    expect(markedIds()).toEqual([76]);
   });
 
   it('does not touch pages that are not a course', async () => {

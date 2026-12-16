@@ -3,6 +3,7 @@
  * screens that need no session, so they cannot reach the others; moving between
  * the areas is up to the login state (see App.svelte), not to navigation.
  */
+import CourseResourcesScreen from '../components/screens/CourseResourcesScreen.svelte';
 import PublicStart from '../components/navigation/PublicStart.svelte';
 import Redirect from '../components/navigation/Redirect.svelte';
 import HomeScreen from '../components/screens/HomeScreen.svelte';
@@ -26,6 +27,7 @@ export const sessionRoutes = {
   [paths.home]: HomeScreen,
   [paths.knowledgeBases]: KnowledgeBasesScreen,
   [`${paths.knowledgeBases}/:id`]: KnowledgeBaseScreen,
+  [paths.courseResources]: CourseResourcesScreen,
   // Anything else, e.g. `/login` right after logging in.
   '*': wrap({ component: Redirect, props: { to: paths.home } }),
 };

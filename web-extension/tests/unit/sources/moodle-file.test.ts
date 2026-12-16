@@ -14,14 +14,19 @@ const PDF: FileTarget = {
 };
 
 describe('moodleFileDetector', () => {
-  it('accepts PDF files', () => {
-    expect(moodleFileDetector.accepts(PDF)).toBe(true);
-  });
+  it.each(['pdf', 'txt', 'md', 'csv', 'html', 'docx', 'xlsx', 'xls', 'pptx'])(
+    'accepts %s files, which LAMB can ingest',
+    (extension) => {
+      expect(moodleFileDetector.accepts({ ...PDF, extension })).toBe(true);
+    },
+  );
 
-  it('does not accept other file types yet', () => {
-    expect(moodleFileDetector.accepts({ ...PDF, extension: 'pptx' })).toBe(false);
-    expect(moodleFileDetector.accepts({ ...PDF, extension: '' })).toBe(false);
-  });
+  it.each(['doc', 'ppt', 'odt', 'ods', 'odp', 'zip', ''])(
+    'does not accept %j files, which no LAMB plugin reads yet',
+    (extension) => {
+      expect(moodleFileDetector.accepts({ ...PDF, extension })).toBe(false);
+    },
+  );
 
   it('does not accept links', () => {
     expect(moodleFileDetector.accepts({ type: 'link', url: 'https://youtu.be/x' })).toBe(false);

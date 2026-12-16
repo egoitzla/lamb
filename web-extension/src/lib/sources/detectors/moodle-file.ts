@@ -6,8 +6,25 @@
 import { fetchFromMoodle } from '../moodle-http';
 import { SourceError, type Acquired, type SourceDetector, type Target } from '../types';
 
-/** File types this detector takes, by extension. Add one here to support it. */
-export const MOODLE_FILE_EXTENSIONS: readonly string[] = ['pdf'];
+/**
+ * File types this detector takes, by extension: those an ingestion plugin of LAMB's
+ * KB server accepts (`markitdown_ingest`, `simple_ingest`…). Old binary Office files
+ * (`doc`, `ppt`) and OpenDocument ones (`odt`, `ods`, `odp`) are left out: no plugin
+ * reads them yet. Add one here to support it.
+ */
+export const MOODLE_FILE_EXTENSIONS: readonly string[] = [
+  // Text and PDF
+  'pdf',
+  'txt',
+  'md',
+  'csv',
+  'html',
+  // Microsoft Office
+  'docx',
+  'xlsx',
+  'xls',
+  'pptx',
+];
 
 export const moodleFileDetector = {
   kind: 'moodle-file',

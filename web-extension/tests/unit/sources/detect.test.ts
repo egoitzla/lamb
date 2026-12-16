@@ -43,12 +43,12 @@ describe('detectModule', () => {
 
   it('tells a file no detector takes, with what it is', async () => {
     mockMoodleFetch(() => ({
-      url: 'https://moodle.example.org/pluginfile.php/1/mod_resource/content/1/slides.pptx',
+      url: 'https://moodle.example.org/pluginfile.php/1/mod_resource/content/1/slides.odp',
     }));
     expect(await detectModule(module('resource'))).toMatchObject({
       status: 'unsupported',
       reason: 'target',
-      target: { extension: 'pptx' },
+      target: { extension: 'odp' },
     });
   });
 

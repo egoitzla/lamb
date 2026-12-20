@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { auth } from '@/lib/auth.svelte';
 import { t } from '@/lib/i18n/index.svelte';
 import { DEFAULT_FILTERS } from '@/lib/knowledge-bases/filter';
@@ -62,6 +62,50 @@ describe('KnowledgeBasesState', () => {
     expect(list.status).toBe('loading');
     // One call to each of the three endpoints.
     expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
+  it('asks again in the background on refresh, keeping the list shown meanwhile', async () => {
+    mockLamb();
+    const list = new KnowledgeBasesState();
+    await list.load(SESSION);
+
+    // The shared knowledge base was deleted in LAMB's web.
+    mockFetchRoutes({
+      '/creator/knowledgebases/user': ok({ knowledge_bases: [OWN_PRIVATE_KB] }),
+      '/creator/knowledgebases/shared': ok({ knowledge_bases: [] }),
+      '/creator/assistant/get_assistants': ok({ assistants: [], total_count: 0 }),
+    });
+    list.refresh(SESSION);
+    expect(list.status).toBe('ready');
+    expect(list.items).toHaveLength(2);
+    await vi.waitFor(() => expect(list.items.map((kb) => kb.id)).toEqual(['kb-1']));
+  });
+
+  it('keeps the list when a background refresh fails', async () => {
+    mockLamb();
+    const list = new KnowledgeBasesState();
+    await list.load(SESSION);
+    mockFetch(500, {});
+    await list.load(SESSION, { background: true });
+    expect(list.status).toBe('ready');
+    expect(list.error).toBeNull();
+    expect(list.items).toHaveLength(2);
+  });
+
+  it('does not refresh a list asked for moments ago when the panel gets the focus', async () => {
+    const fetch = mockLamb();
+    const list = new KnowledgeBasesState();
+    await list.load(SESSION);
+    list.refreshIfStale(SESSION);
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
+  it('leaves a failed load for the user to retry', () => {
+    const fetch = mockLamb();
+    const list = new KnowledgeBasesState();
+    list.status = 'error';
+    list.refresh(SESSION);
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it('puts the filters back to the defaults', () => {

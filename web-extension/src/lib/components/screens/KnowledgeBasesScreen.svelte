@@ -22,8 +22,13 @@
   /** Kept by the session, so the filters survive a visit to a knowledge base. */
   const list = context.knowledgeBases;
 
-  // Loads the list the first time it is shown, also when the screen is opened directly.
-  onMount(() => list.ensureLoaded(session));
+  // Asked again on every visit: the list may have changed in LAMB's web meanwhile.
+  onMount(() => list.refresh(session));
+
+  /** The user comes back to the panel, maybe after changing something in LAMB's web. */
+  function onreturn() {
+    if (document.visibilityState === 'visible') list.refreshIfStale(session);
+  }
 
   const OWNER_OPTIONS: { value: OwnerFilter; label: MessageKey }[] = [
     { value: 'all', label: 'kb.filterAll' },
@@ -71,6 +76,9 @@
     }
   }
 </script>
+
+<svelte:window onfocus={onreturn} />
+<svelte:document onvisibilitychange={onreturn} />
 
 <div class="flex h-screen flex-col">
   <ScreenHeader>

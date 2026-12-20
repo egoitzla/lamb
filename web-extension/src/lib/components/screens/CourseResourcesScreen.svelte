@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { formatSize as formatBytes } from '../../format';
   import type { MessageKey } from '../../i18n/en';
   import { i18n, t } from '../../i18n/index.svelte';
   import { paths } from '../../navigation/paths';
@@ -45,15 +46,7 @@
   };
 
   /** `245 kB`, `1.2 MB`, in the interface language. */
-  function formatSize(bytes: number): string {
-    const [value, unit] =
-      bytes >= 1_000_000 ? [bytes / 1_000_000, 'megabyte'] : [bytes / 1_000, 'kilobyte'];
-    return new Intl.NumberFormat(i18n.locale, {
-      style: 'unit',
-      unit,
-      maximumFractionDigits: value < 10 ? 1 : 0,
-    }).format(value);
-  }
+  const formatSize = (bytes: number) => formatBytes(bytes, i18n.locale);
 
   /** Second line of an activity: what it is, or why it cannot be used. */
   function describe({ module, detection }: ResourceItem): string {

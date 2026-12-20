@@ -2,6 +2,7 @@
  * The activities of the Moodle course in the active tab, what each one is, and
  * test downloads of their content. Nothing is sent to LAMB yet.
  */
+import { forEachLimited } from '../async';
 import { readCourseModulesInTab, type CourseModule } from '../moodle/course-modules';
 import { readActivePageContext } from '../teacher/context';
 import { acquire, detectModule, type Detection } from './detect';
@@ -25,19 +26,6 @@ export interface ResourceItem {
 }
 
 export type PageStatus = 'loading' | 'ready' | 'not-a-course' | 'page-unreadable';
-
-/** Runs `task` on every item, at most `limit` at a time. */
-async function forEachLimited<T>(
-  items: readonly T[],
-  limit: number,
-  task: (item: T) => Promise<void>,
-): Promise<void> {
-  let next = 0;
-  const worker = async () => {
-    while (next < items.length) await task(items[next++]!);
-  };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
-}
 
 export class CourseResources {
   status = $state<PageStatus>('loading');

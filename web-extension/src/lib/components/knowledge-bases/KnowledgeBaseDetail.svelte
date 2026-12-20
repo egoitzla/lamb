@@ -10,7 +10,7 @@
   import { auth } from '../../auth.svelte';
   import { i18n, t } from '../../i18n/index.svelte';
   import { knowledgeBaseTitle } from '../../knowledge-bases/filter';
-  import { paths } from '../../navigation/paths';
+  import { hrefTo, paths } from '../../navigation/paths';
   import type {
     LambAssistant,
     LambIngestionStatus,
@@ -22,12 +22,11 @@
   import BackButton from '../BackButton.svelte';
   import KnowledgeBaseMeta from '../knowledge-bases/KnowledgeBaseMeta.svelte';
   import ScreenHeader from '../ScreenHeader.svelte';
-  import SoonBadge from '../SoonBadge.svelte';
   import ThemeToggle from '../ThemeToggle.svelte';
 
   /**
-   * One knowledge base: who uses it and its documents. Read-only for now; adding
-   * materials comes with the ingestion of Moodle resources.
+   * One knowledge base: who uses it and its documents, and the way to add materials
+   * of a Moodle course to it (only for its owner).
    */
   let {
     session,
@@ -53,9 +52,22 @@
   const failed = $derived(byStatus.failed ?? 0);
   const dateFormat = $derived(new Intl.DateTimeFormat(i18n.locale, { dateStyle: 'medium' }));
 
-  async function load() {
-    status = 'loading';
-    error = null;
+  /** How often the documents are asked again while LAMB is still ingesting some. */
+  const POLL_MS = 4000;
+  let pollTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Set when the screen is left, so an answer still on its way schedules nothing. */
+  let left = false;
+
+  /**
+   * @param quiet Keep showing the current documents while asking again, and keep them
+   *   if the request fails: used to follow the ingestion.
+   */
+  async function load(quiet = false) {
+    clearTimeout(pollTimer);
+    if (!quiet) {
+      status = 'loading';
+      error = null;
+    }
     const { serverUrl, token } = session;
     const ingestionStatus = fetchIngestionStatus(serverUrl, token, kb.id).catch(() => null);
     try {
@@ -64,17 +76,26 @@
       files = [...(details.files ?? [])].sort((a, b) => (b.created_at ?? 0) - (a.created_at ?? 0));
       ingestion = await ingestionStatus;
       status = 'ready';
+      const pending = (ingestion?.by_status?.pending ?? 0) + (ingestion?.by_status?.processing ?? 0);
+      if (pending > 0 && !left) pollTimer = setTimeout(() => load(true), POLL_MS);
     } catch (reason) {
       if (reason instanceof SessionExpiredError) {
         await auth.logout(reason.message);
         return;
       }
+      if (quiet) return;
       error = reason instanceof Error ? reason.message : String(reason);
       status = 'error';
     }
   }
 
-  onMount(load);
+  onMount(() => {
+    load();
+    return () => {
+      left = true;
+      clearTimeout(pollTimer);
+    };
+  });
 </script>
 
 <div class="flex h-screen flex-col">
@@ -98,12 +119,11 @@
     </div>
 
     <div class="flex flex-col gap-2">
-      <!-- Not available yet: shown, but not interactive. -->
-      <div
-        class="flex min-h-12 cursor-not-allowed items-center justify-between gap-3 rounded-xl border border-dashed border-line bg-disabled-bg px-3.5 py-2.5"
-        aria-disabled="true"
-      >
-        <span class="flex items-center gap-2 text-sm font-semibold text-fg-soft">
+      {#if kb.is_owner}
+        <a
+          class="flex h-11 items-center justify-center gap-2 rounded-xl bg-accent text-sm font-semibold text-white hover:bg-accent-hover focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-accent"
+          href={hrefTo(paths.addMaterials(kb.id))}
+        >
           <svg
             class="shrink-0"
             width="18"
@@ -119,9 +139,10 @@
             <path d="M12 5v14M5 12h14" />
           </svg>
           {t('kb.addMaterials')}
-        </span>
-        <SoonBadge label={t('home.comingSoon')} />
-      </div>
+        </a>
+      {:else}
+        <p class="text-sm text-muted">{t('add.ownerOnly')}</p>
+      {/if}
       <a
         class="flex h-11 items-center justify-center gap-2 rounded-xl border border-line-strong bg-surface text-sm font-semibold text-fg hover:bg-surface-hover focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-accent"
         href={knowledgeBaseWebUrl(session.serverUrl, kb.id)}
@@ -209,7 +230,7 @@
           <button
             class="h-10 rounded-lg bg-accent px-4 text-sm font-semibold text-white hover:bg-accent-hover focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-accent"
             type="button"
-            onclick={load}
+            onclick={() => load()}
           >
             {t('kb.retry')}
           </button>

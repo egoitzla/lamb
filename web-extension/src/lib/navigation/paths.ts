@@ -13,6 +13,7 @@ export const paths = {
   home: '/',
   knowledgeBases: '/knowledge-bases',
   knowledgeBase: (id: string) => `/knowledge-bases/${encodeURIComponent(id)}`,
+  addMaterials: (id: string) => `/knowledge-bases/${encodeURIComponent(id)}/add`,
   courseResources: '/course-resources',
 } as const;
 

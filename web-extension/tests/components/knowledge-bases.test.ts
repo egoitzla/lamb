@@ -160,6 +160,17 @@ describe('KnowledgeBasesScreen', () => {
     await waitFor(() => expect(rows()).toHaveLength(1));
   });
 
+  it('asks for the list again when shown, so changes made in LAMB show up', async () => {
+    mockFetchRoutes({
+      '/creator/knowledgebases/user': { status: 200, body: { knowledge_bases: [OWN_PRIVATE_KB] } },
+      '/creator/knowledgebases/shared': { status: 200, body: { knowledge_bases: [] } },
+      '/creator/assistant/get_assistants': { status: 200, body: { assistants: [], total_count: 0 } },
+    });
+    renderList();
+    expect(rows()).toHaveLength(3);
+    await waitFor(() => expect(rows()).toHaveLength(1));
+  });
+
   it('points a teacher without knowledge bases to LAMB', () => {
     renderList(loadedList([]));
     expect(screen.getByText(t('kb.firstTitle'))).toBeInTheDocument();
@@ -234,15 +245,24 @@ describe('KnowledgeBaseScreen', () => {
     expect(screen.getByText(t(key))).toBeInTheDocument();
   });
 
-  it('shows adding materials as coming soon, and links to LAMB', () => {
+  it('links to adding materials, and to LAMB', () => {
     mockFetch(200, DETAILS);
     renderDetail();
-    const add = screen.getByText(t('kb.addMaterials')).closest('[aria-disabled]');
-    expect(add).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('link', { name: t('kb.addMaterials') })).toHaveAttribute(
+      'href',
+      '#/knowledge-bases/kb-1/add',
+    );
     expect(screen.getByRole('link', { name: t('kb.openInLamb') })).toHaveAttribute(
       'href',
       `${SESSION.serverUrl}/knowledgebases?view=detail&id=kb-1`,
     );
+  });
+
+  it('only lets the owner add materials', () => {
+    mockFetch(200, DETAILS);
+    renderDetail([ASSISTANT], loadedList(), SHARED_KB.id);
+    expect(screen.queryByRole('link', { name: t('kb.addMaterials') })).not.toBeInTheDocument();
+    expect(screen.getByText(t('add.ownerOnly'))).toBeInTheDocument();
   });
 
   it('says when it has no documents', async () => {

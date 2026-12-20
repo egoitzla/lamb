@@ -1,0 +1,102 @@
+import { screen, waitFor } from '@testing-library/svelte';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it } from 'vitest';
+import AddMaterialsScreen from '@/lib/components/screens/AddMaterialsScreen.svelte';
+import { t } from '@/lib/i18n/index.svelte';
+import { KnowledgeBasesState } from '@/lib/knowledge-bases/state.svelte';
+import { OWN_PRIVATE_KB, SESSION, SHARED_KB } from '../helpers/fixtures';
+import {
+  courseSectionHtml,
+  fakeExecuteScript,
+  moodlePageHtml,
+  stubActiveTab,
+} from '../helpers/moodle';
+import { mockMoodleFetch, PDF_FILE_URL, PDF_HEADERS } from '../helpers/moodle-fetch';
+import { currentPath, renderInSession } from '../helpers/session';
+
+const json = (body: unknown, status = 200) => ({
+  status,
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify(body),
+});
+
+const added: Node[] = [];
+
+afterEach(() => {
+  for (const node of added.splice(0)) node.parentNode?.removeChild(node);
+});
+
+/**
+ * The Moodle course page is added to the current body rather than replacing it:
+ * Testing Library renders into the body it found first.
+ */
+function setUp() {
+  const page = new DOMParser().parseFromString(
+    moodlePageHtml({
+      content: courseSectionHtml([
+        { cmid: 76, modname: 'resource', name: 'Python sarrera', fileIcon: 'pdf' },
+        { cmid: 81, modname: 'forum', name: 'Albisteak' },
+      ]),
+    }),
+    'text/html',
+  );
+  added.push(...page.head.childNodes, ...page.body.childNodes);
+  document.head.append(...page.head.childNodes);
+  document.body.append(...page.body.childNodes);
+  stubActiveTab('https://moodle.example.org/course/view.php?id=5');
+  fakeExecuteScript();
+  mockMoodleFetch((url, init) => {
+    if (url.startsWith(SESSION.serverUrl)) {
+      const { pathname } = new URL(url);
+      if (pathname.endsWith('/ingestion-plugins')) {
+        return json({
+          plugins: [
+            { name: 'markitdown_ingest', description: '', kind: 'file-ingest', supported_file_types: ['pdf'] },
+          ],
+        });
+      }
+      if (pathname.endsWith('/plugin-ingest-file')) return json({ status: 'processing', file_registry_id: 7 });
+      return json({ id: 'kb-1', name: 'x', files: [] });
+    }
+    return init?.method === 'HEAD'
+      ? { url: PDF_FILE_URL, headers: PDF_HEADERS }
+      : { headers: { 'content-type': 'application/pdf' }, body: '%PDF' };
+  });
+}
+
+function render(id = OWN_PRIVATE_KB.id) {
+  const list = new KnowledgeBasesState();
+  list.items = [OWN_PRIVATE_KB, SHARED_KB];
+  list.status = 'ready';
+  const user = userEvent.setup();
+  renderInSession(AddMaterialsScreen, { knowledgeBases: list, props: { params: { id } } });
+  return { user };
+}
+
+describe('AddMaterialsScreen', () => {
+  it('adds the picked materials and goes back to the knowledge base', async () => {
+    setUp();
+    const { user } = render();
+
+    const pdf = await screen.findByRole('checkbox', { name: 'Python sarrera' });
+    await waitFor(() => expect(pdf).toBeEnabled());
+    expect(screen.getByRole('checkbox', { name: 'Albisteak' })).toBeDisabled();
+    const submit = screen.getByRole('button', { name: t('add.submit', { count: 0 }) });
+    expect(submit).toBeDisabled();
+
+    await user.click(pdf);
+    await user.click(screen.getByRole('button', { name: t('add.submitOne') }));
+
+    expect(await screen.findByText(t('add.doneAll'))).toBeInTheDocument();
+    expect(screen.getByText(new RegExp(t('add.added')))).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: t('add.backToKb') }));
+    await waitFor(() => expect(currentPath()).toBe('/knowledge-bases/kb-1'));
+  });
+
+  it('only lets the owner add materials', () => {
+    setUp();
+    render(SHARED_KB.id);
+    expect(screen.getByRole('alert')).toHaveTextContent(t('add.ownerOnly'));
+    expect(screen.queryByRole('checkbox', { name: 'Python sarrera' })).not.toBeInTheDocument();
+  });
+});

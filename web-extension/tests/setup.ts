@@ -7,12 +7,14 @@ import { fakeBrowser } from 'wxt/testing/fake-browser';
 // instead of in a test where it may be gone.
 vi.stubGlobal('browser', fakeBrowser);
 vi.stubGlobal('chrome', fakeBrowser);
-const [{ auth }, { DEFAULT_SERVER_URL }, { i18n }, { theme }] = await Promise.all([
-  import('@/lib/auth.svelte'),
-  import('@/lib/config'),
-  import('@/lib/i18n/index.svelte'),
-  import('@/lib/theme.svelte'),
-]);
+const [{ auth }, { DEFAULT_SERVER_URL }, { i18n }, { theme }, { clearIngestionPluginCache }] =
+  await Promise.all([
+    import('@/lib/auth.svelte'),
+    import('@/lib/config'),
+    import('@/lib/i18n/index.svelte'),
+    import('@/lib/theme.svelte'),
+    import('@/lib/ingestion/plugins'),
+  ]);
 
 const consoleLog = console.log.bind(console);
 
@@ -38,6 +40,7 @@ beforeEach(() => {
   auth.notice = null;
   i18n.locale = 'en';
   theme.current = 'light';
+  clearIngestionPluginCache();
   // Each test starts at no route, as a freshly opened side panel.
   // The router keeps the address in a store shared by all tests: tell it.
   window.history.replaceState(null, '', window.location.pathname);

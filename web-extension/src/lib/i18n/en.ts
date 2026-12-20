@@ -83,6 +83,8 @@ export const en = {
   'kb.usedInOne': 'In 1 of your assistants',
   'kb.usedIn': 'In {count} of your assistants',
   'kb.detailLoadFailed': 'Could not load this knowledge base.',
+  'kb.pluginsLoadFailed': 'Could not load the ways LAMB can process files.',
+  'kb.ingestFailed': 'Could not add {filename} to the knowledge base.',
   'kb.usedBy': 'Used by',
   'kb.notUsed': 'None of your assistants uses it yet.',
   'kb.notFound': 'This knowledge base is not among yours.',

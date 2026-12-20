@@ -73,6 +73,28 @@ export interface LambKnowledgeBaseDetails {
   files?: LambKnowledgeBaseFile[] | null;
 }
 
+/**
+ * An ingestion plugin of the KB server, from `/creator/knowledgebases/ingestion-plugins`
+ * (only the fields the extension uses).
+ */
+export interface LambIngestionPlugin {
+  /** E.g. `markitdown_ingest`, `simple_ingest`. */
+  name: string;
+  description: string;
+  /** `file-ingest` takes an uploaded file; `remote-ingest` fetches its content itself. */
+  kind: string;
+  /** As the server writes them: `pdf`, `*.md`, `.txt`… See `normalizeFileType`. */
+  supported_file_types?: string[] | null;
+}
+
+/** Answer of `…/kb/{id}/plugin-ingest-file` once the KB server has taken the file. */
+export interface LambIngestResult {
+  status: string;
+  /** Id of the file in the knowledge base, and of its ingestion job. */
+  file_registry_id: number;
+  message?: string | null;
+}
+
 /** Ingestion jobs of a knowledge base by status, from `…/kb/{id}/ingestion-status`. */
 export interface LambIngestionStatus {
   total_jobs?: number;

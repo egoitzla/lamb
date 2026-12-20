@@ -55,6 +55,18 @@ export interface ModuleResolver {
 /** Recognises one source and knows how to get its content. */
 export interface SourceDetector {
   readonly kind: string;
+  /**
+   * Ingestion plugins of the KB server for this source, best first. The first one
+   * the server has and that takes the content is used (see `resolvePlugin`).
+   */
+  readonly preferredPlugins: readonly string[];
+  /**
+   * Whether any other plugin that takes the file type may be used when none of
+   * `preferredPlugins` can. True for sources that hand LAMB a file: any plugin that
+   * reads PDF reads this PDF. False for remote sources: those plugins fetch the
+   * content themselves and are not interchangeable.
+   */
+  readonly allowFallback: boolean;
   /** Whether the target is this source. No network: only looks at the target. */
   accepts(target: Target): boolean;
   /** Fetches the content. Only called when it is needed. Rejects with a {@link SourceError}. */

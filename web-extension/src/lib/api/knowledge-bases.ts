@@ -3,9 +3,16 @@
  * Mirrors frontend/svelte-app/src/lib/services/knowledgeBaseService.js.
  */
 import { KbServerOfflineError, LambHttpError } from './errors';
-import { lambJson } from './http';
+import { lambJson, type LambRequestOptions } from './http';
 import { t } from '../i18n/index.svelte';
-import type { LambIngestionStatus, LambKnowledgeBase, LambKnowledgeBaseDetails } from '../types';
+import type { MoodleProvenance } from '../ingestion/provenance';
+import type {
+  LambIngestionPlugin,
+  LambIngestionStatus,
+  LambIngestResult,
+  LambKnowledgeBase,
+  LambKnowledgeBaseDetails,
+} from '../types';
 
 /**
  * What these endpoints answer, with status 200 or 503, when LAMB is up but its
@@ -24,10 +31,15 @@ function isOffline(payload: unknown): payload is KbServerOffline {
 }
 
 /** Like {@link lambJson}, turning the "KB server offline" answers into {@link KbServerOfflineError}. */
-async function kbJson<T>(url: string, token: string, errorMessage: string): Promise<T> {
+async function kbJson<T>(
+  url: string,
+  token: string,
+  errorMessage: string,
+  request: Pick<LambRequestOptions, 'method' | 'body'> = {},
+): Promise<T> {
   let payload: T | KbServerOffline;
   try {
-    payload = await lambJson<T | KbServerOffline>(url, { token, errorMessage });
+    payload = await lambJson<T | KbServerOffline>(url, { ...request, token, errorMessage });
   } catch (error) {
     if (error instanceof LambHttpError && error.status === 503) throw new KbServerOfflineError();
     throw error;
@@ -86,6 +98,70 @@ export function fetchIngestionStatus(
     token,
     t('kb.detailLoadFailed'),
   );
+}
+
+/** The ingestion plugins of the KB server, with the file types each one takes. */
+export async function fetchIngestionPlugins(
+  serverUrl: string,
+  token: string,
+): Promise<LambIngestionPlugin[]> {
+  const { plugins } = await kbJson<{ plugins: LambIngestionPlugin[] }>(
+    `${serverUrl}/creator/knowledgebases/ingestion-plugins`,
+    token,
+    t('kb.pluginsLoadFailed'),
+  );
+  return plugins;
+}
+
+/** A file to add to a knowledge base, and where it comes from. */
+export interface IngestFileRequest {
+  file: Blob;
+  filename: string;
+  /** Name of a `file-ingest` plugin, e.g. `markitdown_ingest`. */
+  plugin: string;
+  /** Plugin parameters (`chunk_size`…); the plugin's defaults apply to those left out. */
+  params?: Record<string, string | number | boolean>;
+  /**
+   * Where the content comes from. Required: the KB server keeps it with every chunk,
+   * so answers can link to the Moodle activity and a later update can find the file.
+   */
+  source: { citation: string; provenance: MoodleProvenance };
+}
+
+/**
+ * Uploads a file to one of the user's knowledge bases. The KB server takes it and
+ * ingests it in the background: follow it with {@link fetchIngestionStatus}.
+ * Only the owner of a knowledge base can add files to it.
+ */
+export async function ingestFile(
+  serverUrl: string,
+  token: string,
+  kbId: string,
+  request: IngestFileRequest,
+): Promise<LambIngestResult> {
+  const body = new FormData();
+  // As a File, so its name travels with it everywhere (not every FormData applies the
+  // third argument of `append`); the KB server takes the file type from that name.
+  body.append('file', new File([request.file], request.filename, { type: request.file.type }));
+  body.append('plugin_name', request.plugin);
+  for (const [key, value] of Object.entries(request.params ?? {})) body.append(key, String(value));
+  body.append('citation', request.source.citation);
+  // The plugins read it as JSON text.
+  body.append('moodle_provenance', JSON.stringify(request.source.provenance));
+
+  const errorMessage = t('kb.ingestFailed', { filename: request.filename });
+  const result = await kbJson<Partial<LambIngestResult>>(
+    `${serverUrl}/creator/knowledgebases/kb/${encodeURIComponent(kbId)}/plugin-ingest-file`,
+    token,
+    errorMessage,
+    { method: 'POST', body },
+  );
+  // LAMB answers 200 with `status: "error"` when the KB server refuses the file, and
+  // without a file id the file cannot be followed: report both as failures.
+  if (result.status === 'error' || typeof result.file_registry_id !== 'number') {
+    throw new Error(result.message || errorMessage);
+  }
+  return result as LambIngestResult;
 }
 
 /** Page of the knowledge base in LAMB's web interface. */

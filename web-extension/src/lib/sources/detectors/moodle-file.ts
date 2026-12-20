@@ -28,6 +28,10 @@ export const MOODLE_FILE_EXTENSIONS: readonly string[] = [
 
 export const moodleFileDetector = {
   kind: 'moodle-file',
+  // MarkItDown turns PDF and Office files into Markdown before chunking; the simple
+  // plugin only reads plain text. LAMB's own Moodle import picks them the same way.
+  preferredPlugins: ['markitdown_ingest', 'simple_ingest'],
+  allowFallback: true,
 
   accepts(target: Target): boolean {
     return target.type === 'file' && MOODLE_FILE_EXTENSIONS.includes(target.extension);

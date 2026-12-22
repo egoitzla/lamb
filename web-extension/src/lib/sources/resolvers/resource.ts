@@ -50,6 +50,7 @@ function sizeOf(headers: Headers): number | null {
 
 export const resourceResolver = {
   modname: 'resource',
+  markInCourse: true,
 
   async resolve(module: CourseModule): Promise<FileTarget> {
     const url = new URL(module.viewUrl);

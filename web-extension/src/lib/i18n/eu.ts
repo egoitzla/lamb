@@ -150,6 +150,7 @@ export const eu: Messages = {
   'resources.unsupportedModule': 'Oraindik ez da bateragarria',
   'resources.unsupportedFile': 'Fitxategi mota hau oraindik ez da bateragarria',
   'resources.kind.moodle-file': 'Moodleko fitxategia',
+  'resources.kind.google-docs': 'Googleko dokumentua',
   'resources.tryDownload': 'Probatu deskarga',
   'resources.downloading': 'Deskargatzen…',
   'resources.save': 'Gorde {filename}',
@@ -159,6 +160,14 @@ export const eu: Messages = {
   'resources.failed.not-found': 'Moodlek ez du aurkitzen, edo ez duzu sarbiderik.',
   'resources.failed.network': 'Ezin izan da Moodlerekin konektatu.',
   'resources.failed.unexpected-response': 'Moodlek ez du fitxategia itzuli.',
+
+  'source.unsupportedLink': 'Esteka hau oraindik ez da bateragarria',
+  'source.failed.link-unreadable': 'LAMBek ezin du irakurri nora doan esteka hau.',
+  'source.failed.google-not-public':
+    'Googleko dokumentu hau ez da publikoa, edo jabeak ez du deskargatzen uzten. Partekatu «Esteka duen edonor» aukerarekin.',
+  'source.failed.google-not-found': 'Googlek ez du dokumentu hau aurkitzen.',
+  'source.failed.google-network': 'Ezin izan da Googlerekin konektatu.',
+  'source.failed.google-unexpected-response': 'Googlek ez du dokumentua itzuli.',
 
   'errors.network':
     'Ezin izan da LAMB zerbitzariarekin konektatu. Egiaztatu URLa eta zerbitzaria martxan dagoela.',

@@ -149,6 +149,7 @@ export const es: Messages = {
   'resources.unsupportedModule': 'No compatible todavía',
   'resources.unsupportedFile': 'Tipo de fichero no compatible todavía',
   'resources.kind.moodle-file': 'Fichero de Moodle',
+  'resources.kind.google-docs': 'Documento de Google',
   'resources.tryDownload': 'Probar descarga',
   'resources.downloading': 'Descargando…',
   'resources.save': 'Guardar {filename}',
@@ -158,6 +159,14 @@ export const es: Messages = {
   'resources.failed.not-found': 'Moodle no lo encuentra, o no tienes acceso.',
   'resources.failed.network': 'No se ha podido conectar con Moodle.',
   'resources.failed.unexpected-response': 'Moodle no ha devuelto el fichero.',
+
+  'source.unsupportedLink': 'Enlace no compatible todavía',
+  'source.failed.link-unreadable': 'LAMB no puede leer a dónde lleva este enlace.',
+  'source.failed.google-not-public':
+    'Este documento de Google no es público, o su propietario no permite descargarlo. Compártelo con «Cualquier persona con el enlace».',
+  'source.failed.google-not-found': 'Google no encuentra este documento.',
+  'source.failed.google-network': 'No se ha podido conectar con Google.',
+  'source.failed.google-unexpected-response': 'Google no ha devuelto el documento.',
 
   'errors.network':
     'No se ha podido conectar con el servidor de LAMB. Comprueba la URL y que esté en marcha.',

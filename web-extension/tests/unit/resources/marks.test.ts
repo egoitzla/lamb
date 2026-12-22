@@ -37,7 +37,7 @@ describe('markActiveTab', () => {
     const result = await markActiveTab('LAMB');
 
     expect(result.tabId).toBe(12);
-    // Only module types with a resolver: files for now, not links.
+    // Files, but not links: a link may go to something LAMB cannot take.
     expect(result.modules.map((module) => module.cmid)).toEqual([76]);
     expect(markedIds()).toEqual([76]);
   });

@@ -33,10 +33,19 @@ export interface FileTarget {
 export interface LinkTarget {
   type: 'link';
   url: string;
+  /** Name of the activity in the course. */
+  title: string;
 }
 
 /** What is behind an activity. */
 export type Target = FileTarget | LinkTarget;
+
+/** The file a source will hand LAMB, known before fetching it. */
+export interface ExpectedFile {
+  filename: string;
+  /** Lower case, without the dot; empty if the file has none. */
+  extension: string;
+}
 
 /** Content ready to hand to LAMB. */
 export type Acquired =
@@ -48,6 +57,11 @@ export type Acquired =
 export interface ModuleResolver {
   /** Moodle module type, as in `modtype_<modname>`: `resource`, `url`, `folder`… */
   readonly modname: string;
+  /**
+   * Whether its activities get the LAMB icon in the course page. They are marked
+   * without resolving them, so only for types LAMB can usually take.
+   */
+  readonly markInCourse: boolean;
   /** Rejects with a {@link SourceError}. */
   resolve(module: CourseModule): Promise<Target>;
 }
@@ -69,6 +83,11 @@ export interface SourceDetector {
   readonly allowFallback: boolean;
   /** Whether the target is this source. No network: only looks at the target. */
   accepts(target: Target): boolean;
+  /**
+   * The file `acquire` will return for an accepted target, or null for remote sources
+   * (LAMB fetches those itself). No network.
+   */
+  expectedFile(target: Target): ExpectedFile | null;
   /** Fetches the content. Only called when it is needed. Rejects with a {@link SourceError}. */
   acquire(target: Target): Promise<Acquired>;
 }
@@ -82,7 +101,17 @@ export type FailureReason =
   /** Moodle could not be reached. */
   | 'network'
   /** Moodle answered, but not with what was expected (e.g. a page instead of a file). */
-  | 'unexpected-response';
+  | 'unexpected-response'
+  /** The page of a `url` activity does not show its link (e.g. it is embedded). */
+  | 'link-unreadable'
+  /** Google asks to log in, or the owner does not allow downloads. */
+  | 'google-not-public'
+  /** The Google document does not exist (any more). */
+  | 'google-not-found'
+  /** Google could not be reached. */
+  | 'google-network'
+  /** Google answered, but not with the document. */
+  | 'google-unexpected-response';
 
 export class SourceError extends Error {
   constructor(readonly reason: FailureReason) {

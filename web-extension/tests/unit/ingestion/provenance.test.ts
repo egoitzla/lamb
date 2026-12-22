@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { moodleFileSource, provenanceKey } from '@/lib/ingestion/provenance';
+import { activitySource, provenanceKey } from '@/lib/ingestion/provenance';
 import type { CourseModule } from '@/lib/moodle/course-modules';
 import type { FileTarget } from '@/lib/sources/types';
 
@@ -21,6 +21,8 @@ const TARGET: FileTarget = {
   revision: '3',
 };
 
+const CONTENT = { kind: 'moodle-file', target: TARGET, filename: TARGET.filename } as const;
+
 describe('provenanceKey', () => {
   it('identifies the activity by site, course and cmid, whatever the trailing slash', () => {
     expect(provenanceKey('https://moodle.example.org/', 5, 76)).toBe(
@@ -32,11 +34,11 @@ describe('provenanceKey', () => {
   });
 });
 
-describe('moodleFileSource', () => {
+describe('activitySource', () => {
   it('cites the activity page and records where the file comes from', () => {
     const now = new Date('2026-12-20T10:00:00Z');
     const course = { siteUrl: 'https://moodle.example.org/', courseId: 5 };
-    expect(moodleFileSource(course, MODULE, TARGET, now)).toEqual({
+    expect(activitySource(course, MODULE, CONTENT, now)).toEqual({
       citation: MODULE.viewUrl,
       provenance: {
         key: 'https://moodle.example.org|5|cm:76',
@@ -47,17 +49,35 @@ describe('moodleFileSource', () => {
         title: 'Python sarrera',
         source_url: MODULE.viewUrl,
         filename: 'Python sarrera.pdf',
+        external_url: null,
         revision: '3',
         imported_at: '2026-12-20T10:00:00.000Z',
       },
     });
   });
 
-  it('does not cite the file itself: its URL holds the revision and needs a Moodle session', () => {
-    const { citation } = moodleFileSource(
+  it('records the link of content outside Moodle, and still cites the activity', () => {
+    const url = 'https://docs.google.com/document/d/1abcdefghijklmnopqrstuvwxyz/edit';
+    const { citation, provenance } = activitySource(
       { siteUrl: 'https://moodle.example.org', courseId: 5 },
       MODULE,
-      TARGET,
+      { kind: 'google-docs', target: { type: 'link', url, title: 'A' }, filename: 'A.docx' },
+    );
+    expect(citation).toBe(MODULE.viewUrl);
+    expect(provenance).toMatchObject({
+      key: 'https://moodle.example.org|5|cm:76',
+      kind: 'google-docs',
+      filename: 'A.docx',
+      external_url: url,
+      revision: null,
+    });
+  });
+
+  it('does not cite the file itself: its URL holds the revision and needs a Moodle session', () => {
+    const { citation } = activitySource(
+      { siteUrl: 'https://moodle.example.org', courseId: 5 },
+      MODULE,
+      CONTENT,
     );
     expect(citation).not.toContain('pluginfile.php');
   });

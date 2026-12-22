@@ -29,7 +29,7 @@ describe('moodleFileDetector', () => {
   );
 
   it('does not accept links', () => {
-    expect(moodleFileDetector.accepts({ type: 'link', url: 'https://youtu.be/x' })).toBe(false);
+    expect(moodleFileDetector.accepts({ type: 'link', url: 'https://youtu.be/x', title: 'A' })).toBe(false);
   });
 
   it('downloads the file with the Moodle session', async () => {

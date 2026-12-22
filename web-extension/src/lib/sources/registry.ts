@@ -1,30 +1,34 @@
 /**
  * The resolvers and detectors the extension knows. These lists are the only place
- * to register one: the supported module types and `SourceKind` derive from them.
+ * to register one: the marked module types and `SourceKind` derive from them.
  *
- * - New Moodle module type (e.g. `url`, `folder`): write a `ModuleResolver` and add
+ * - New Moodle module type (e.g. `folder`, `page`): write a `ModuleResolver` and add
  *   it to `RESOLVERS`.
- * - New source (e.g. YouTube, Google Docs): write a `SourceDetector` and add it to
+ * - New source (e.g. YouTube): write a `SourceDetector` and add it to
  *   `DETECTORS`, ahead of the more general ones: the first that accepts wins.
  * - New file type stored in Moodle: add its extension to `MOODLE_FILE_EXTENSIONS`.
  */
 import type { CourseModule } from '../moodle/course-modules';
+import { googleDocsDetector } from './detectors/google-docs';
 import { moodleFileDetector } from './detectors/moodle-file';
 import { resourceResolver } from './resolvers/resource';
+import { urlResolver } from './resolvers/url';
 import type { ModuleResolver, Target } from './types';
 
-export const RESOLVERS: readonly ModuleResolver[] = [resourceResolver];
+export const RESOLVERS: readonly ModuleResolver[] = [resourceResolver, urlResolver];
 
 /** Most specific first. */
-export const DETECTORS = [moodleFileDetector] as const;
+export const DETECTORS = [moodleFileDetector, googleDocsDetector] as const;
 
-/** Sources the extension can detect: `moodle-file`… */
+/** Sources the extension can detect: `moodle-file`, `google-docs`… */
 export type SourceKind = (typeof DETECTORS)[number]['kind'];
 
 export type Detector = (typeof DETECTORS)[number];
 
-/** Moodle module types with a resolver: the activities LAMB can take content from. */
-export const SUPPORTED_MODULES: readonly string[] = RESOLVERS.map((resolver) => resolver.modname);
+/** Moodle module types whose activities get the LAMB icon in the course page. */
+export const MARKED_MODULES: readonly string[] = RESOLVERS.filter(
+  (resolver) => resolver.markInCourse,
+).map((resolver) => resolver.modname);
 
 export function resolverFor(module: CourseModule): ModuleResolver | undefined {
   return RESOLVERS.find((resolver) => resolver.modname === module.modname);

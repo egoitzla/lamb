@@ -6,7 +6,7 @@
  */
 import type { CourseModule } from '../moodle/course-modules';
 import type { SourceKind } from '../sources/registry';
-import type { FileTarget } from '../sources/types';
+import type { Target } from '../sources/types';
 
 export interface MoodleProvenance {
   /**
@@ -14,7 +14,7 @@ export interface MoodleProvenance {
    * change when the teacher replaces the file, so an update matches on it.
    */
   key: string;
-  /** Detector that got the content: `moodle-file`… */
+  /** Detector that got the content: `moodle-file`, `google-docs`… */
   kind: SourceKind;
   /** Moodle root URL, as in `M.cfg.wwwroot`. */
   site: string;
@@ -25,7 +25,9 @@ export interface MoodleProvenance {
   /** The activity's page: what answers cite. */
   source_url: string;
   filename: string;
-  /** Moodle's revision of the file when it was added; null if unknown. */
+  /** Where the activity links to, for content outside Moodle; null for its own files. */
+  external_url: string | null;
+  /** Moodle's revision of the file when it was added; null if unknown or outside Moodle. */
   revision: string | null;
   /** ISO 8601 time when the file was sent to LAMB. */
   imported_at: string;
@@ -36,26 +38,31 @@ export function provenanceKey(site: string, courseId: number, cmid: number): str
   return `${site.replace(/\/+$/, '')}|${courseId}|cm:${cmid}`;
 }
 
-/** Citation and provenance of a Moodle file, to send with it. */
-export function moodleFileSource(
+/**
+ * Citation and provenance of the content of an activity, to send with it. The activity
+ * is cited, also when the content is outside Moodle: it is where students find it.
+ */
+export function activitySource(
   course: { siteUrl: string; courseId: number },
   module: CourseModule,
-  target: FileTarget,
+  content: { kind: SourceKind; target: Target; filename: string },
   now: Date = new Date(),
 ): { citation: string; provenance: MoodleProvenance } {
+  const { kind, target, filename } = content;
   const site = course.siteUrl.replace(/\/+$/, '');
   return {
     citation: module.viewUrl,
     provenance: {
       key: provenanceKey(site, course.courseId, module.cmid),
-      kind: 'moodle-file',
+      kind,
       site,
       course_id: course.courseId,
       module_id: module.cmid,
       title: module.name,
       source_url: module.viewUrl,
-      filename: target.filename,
-      revision: target.revision,
+      filename,
+      external_url: target.type === 'link' ? target.url : null,
+      revision: target.type === 'file' ? target.revision : null,
       imported_at: now.toISOString(),
     },
   };

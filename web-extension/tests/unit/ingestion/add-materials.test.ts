@@ -5,6 +5,7 @@ import { AddMaterials, canAdd } from '@/lib/ingestion/add-materials.svelte';
 import { SESSION } from '../../helpers/fixtures';
 import { courseSectionHtml, fakeExecuteScript, loadPage, stubActiveTab } from '../../helpers/moodle';
 import {
+  linkPageHtml,
   LOGIN_URL,
   mockMoodleFetch,
   PDF_FILE_URL,
@@ -123,6 +124,63 @@ describe('AddMaterials', () => {
     expect(JSON.parse(body.get('moodle_provenance') as string)).toMatchObject({
       key: 'https://moodle.example.org|5|cm:76',
       revision: '3',
+    });
+  });
+
+  describe('with a Google document', () => {
+    const DOC = 'https://docs.google.com/document/d/1abcdefghijklmnopqrstuvwxyz';
+
+    async function loadedWithDoc(exported: MoodleAnswer, files: unknown[] = []) {
+      loadPage({
+        content: courseSectionHtml([{ cmid: 80, modname: 'url', name: 'Apunteak' }]),
+      });
+      stubActiveTab(COURSE_URL);
+      fakeExecuteScript();
+      const plugins = [{ ...PLUGINS[0], supported_file_types: ['docx'] }];
+      const fetch = mockMoodleFetch((url) => {
+        if (url.startsWith(DOC)) return exported;
+        if (!url.startsWith(SESSION.serverUrl)) return { body: linkPageHtml(`${DOC}/edit`) };
+        if (url.endsWith('/ingestion-plugins')) return json({ plugins });
+        if (url.endsWith('/plugin-ingest-file')) {
+          return json({ status: 'processing', file_registry_id: 7 });
+        }
+        return json({ id: KB, name: 'x', files });
+      });
+      const materials = new AddMaterials(SESSION, KB);
+      await materials.load();
+      return { materials, fetch };
+    }
+
+    it('sends it as an Office file named after the activity', async () => {
+      const { materials, fetch } = await loadedWithDoc({ body: 'PK' });
+      expect(canAdd(materials.items[0]!)).toBe(true);
+      materials.selectAll(true);
+      await materials.add();
+
+      expect(materials.items[0]!.upload).toEqual({ status: 'added' });
+      const body = ingestCalls(fetch)[0]![1]!.body as FormData;
+      expect((body.get('file') as File).name).toBe('Apunteak.docx');
+      expect(JSON.parse(body.get('moodle_provenance') as string)).toMatchObject({
+        key: 'https://moodle.example.org|5|cm:80',
+        kind: 'google-docs',
+        external_url: `${DOC}/edit`,
+      });
+    });
+
+    it('flags it when the knowledge base already has it', async () => {
+      const { materials } = await loadedWithDoc({}, [{ id: 1, filename: 'Apunteak.docx' }]);
+      expect(materials.items[0]!.alreadyIn).toBe(true);
+    });
+
+    it('sends nothing to LAMB when it is not public', async () => {
+      const { materials, fetch } = await loadedWithDoc({ status: 401 });
+      materials.selectAll(true);
+      await materials.add();
+      expect(materials.items[0]!.upload).toMatchObject({
+        status: 'failed',
+        reason: 'google-not-public',
+      });
+      expect(ingestCalls(fetch)).toHaveLength(0);
     });
   });
 

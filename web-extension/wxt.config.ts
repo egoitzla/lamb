@@ -21,7 +21,13 @@ export default defineConfig({
     permissions: ['storage', 'scripting'],
     // TODO: the Moodle sites are hardcoded for now; make them configurable (e.g.
     // optional host permissions requested for the user's own Moodle server).
-    host_permissions: ['https://moodle.ikasten.io/*', 'https://egela.ehu.eus/*'],
+    host_permissions: [
+      'https://moodle.ikasten.io/*',
+      'https://egela.ehu.eus/*',
+      // Public Google documents linked from Moodle. The files themselves come from
+      // `*.googleusercontent.com`, which any origin can read.
+      'https://docs.google.com/*',
+    ],
     // Toolbar icon; the background script makes clicking it open the side panel.
     action: { default_title: 'Open LAMB' },
   },

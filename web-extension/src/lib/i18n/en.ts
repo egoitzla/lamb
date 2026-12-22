@@ -151,6 +151,7 @@ export const en = {
   'resources.unsupportedModule': 'Not supported yet',
   'resources.unsupportedFile': 'File type not supported yet',
   'resources.kind.moodle-file': 'Moodle file',
+  'resources.kind.google-docs': 'Google document',
   'resources.tryDownload': 'Try download',
   'resources.downloading': 'Downloading…',
   'resources.save': 'Save {filename}',
@@ -160,6 +161,14 @@ export const en = {
   'resources.failed.not-found': 'Moodle could not find it, or you cannot see it.',
   'resources.failed.network': 'Could not reach Moodle.',
   'resources.failed.unexpected-response': 'Moodle did not answer with the file.',
+
+  'source.unsupportedLink': 'Link not supported yet',
+  'source.failed.link-unreadable': 'LAMB cannot read where this link goes.',
+  'source.failed.google-not-public':
+    'This Google document is not public, or its owner does not allow downloading it. Share it with “Anyone with the link”.',
+  'source.failed.google-not-found': 'Google cannot find this document.',
+  'source.failed.google-network': 'Could not connect to Google.',
+  'source.failed.google-unexpected-response': 'Google did not return the document.',
 
   'errors.network': 'Could not reach the LAMB server. Check the URL and that it is running.',
   'errors.sessionExpired': 'Your session has expired. Please log in again.',

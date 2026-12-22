@@ -150,6 +150,7 @@ export const ca: Messages = {
   'resources.unsupportedModule': 'Encara no és compatible',
   'resources.unsupportedFile': 'Tipus de fitxer encara no compatible',
   'resources.kind.moodle-file': 'Fitxer de Moodle',
+  'resources.kind.google-docs': 'Document de Google',
   'resources.tryDownload': 'Prova la baixada',
   'resources.downloading': 'Baixant…',
   'resources.save': 'Desa {filename}',
@@ -159,6 +160,14 @@ export const ca: Messages = {
   'resources.failed.not-found': 'Moodle no ho troba, o no hi tens accés.',
   'resources.failed.network': "No s'ha pogut connectar amb Moodle.",
   'resources.failed.unexpected-response': 'Moodle no ha retornat el fitxer.',
+
+  'source.unsupportedLink': 'Enllaç encara no compatible',
+  'source.failed.link-unreadable': 'LAMB no pot llegir on porta aquest enllaç.',
+  'source.failed.google-not-public':
+    'Aquest document de Google no és públic, o el propietari no permet baixar-lo. Comparteix-lo amb «Qualsevol persona amb l’enllaç».',
+  'source.failed.google-not-found': 'Google no troba aquest document.',
+  'source.failed.google-network': 'No s’ha pogut connectar amb Google.',
+  'source.failed.google-unexpected-response': 'Google no ha retornat el document.',
 
   'errors.network':
     "No s'ha pogut connectar amb el servidor de LAMB. Comprova l'URL i que estigui en marxa.",

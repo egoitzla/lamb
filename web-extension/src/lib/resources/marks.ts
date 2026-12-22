@@ -1,26 +1,26 @@
 /**
- * Marks, in the Moodle course open in the active tab, the activities LAMB can
- * bring into a knowledge base.
+ * Marks, in the Moodle course open in the active tab, the activities of the types
+ * LAMB can bring into a knowledge base (see `ModuleResolver.markInCourse`).
  */
 import {
   readCourseModulesInTab,
   showModuleMarksInTab,
   type CourseModule,
 } from '../moodle/course-modules';
-import { SUPPORTED_MODULES } from '../sources/registry';
+import { MARKED_MODULES } from '../sources/registry';
 import { readActivePageContext } from '../teacher/context';
 
 export interface MarkResult {
   /** Tab whose activities were marked, or null when nothing was marked. */
   tabId: number | null;
-  /** The supported activities found in the page. */
+  /** The activities marked in the page. */
   modules: CourseModule[];
 }
 
 const NOTHING: MarkResult = { tabId: null, modules: [] };
 
 /**
- * Finds the supported activities of the course page in the active tab and shows
+ * Finds the activities to mark of the course page in the active tab and shows
  * the LAMB icon next to them. Does nothing outside course pages, or when the page
  * cannot be read.
  * @param label - Tooltip of the icon, already translated
@@ -32,7 +32,7 @@ export async function markActiveTab(label: string): Promise<MarkResult> {
   const { tabId } = page.context;
   try {
     const modules = (await readCourseModulesInTab(tabId)).filter((module) =>
-      SUPPORTED_MODULES.includes(module.modname),
+      MARKED_MODULES.includes(module.modname),
     );
     await showModuleMarksInTab(
       tabId,

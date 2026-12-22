@@ -6,7 +6,7 @@
   import { paths } from '../../navigation/paths';
   import { getSessionContext } from '../../session/context';
   import { CourseResources, type ResourceItem } from '../../sources/course-resources.svelte';
-  import type { SourceKind } from '../../sources/registry';
+  import { detectorOfKind, type SourceKind } from '../../sources/registry';
   import type { FailureReason } from '../../sources/types';
   import { watchActivePage } from '../../teacher';
   import AccountMenu from '../AccountMenu.svelte';
@@ -36,6 +36,7 @@
 
   const KIND_LABELS: Record<SourceKind, MessageKey> = {
     'moodle-file': 'resources.kind.moodle-file',
+    'google-docs': 'resources.kind.google-docs',
   };
 
   const FAILURE_MESSAGES: Record<FailureReason, MessageKey> = {
@@ -43,6 +44,11 @@
     'not-found': 'resources.failed.not-found',
     network: 'resources.failed.network',
     'unexpected-response': 'resources.failed.unexpected-response',
+    'link-unreadable': 'source.failed.link-unreadable',
+    'google-not-public': 'source.failed.google-not-public',
+    'google-not-found': 'source.failed.google-not-found',
+    'google-network': 'source.failed.google-network',
+    'google-unexpected-response': 'source.failed.google-unexpected-response',
   };
 
   /** `245 kB`, `1.2 MB`, in the interface language. */
@@ -56,15 +62,15 @@
       if (detection.reason === 'module-type') {
         return `${t('resources.unsupportedModule')} · ${module.modname}`;
       }
-      const ext = detection.target?.type === 'file' ? detection.target.extension : '';
+      if (detection.target?.type === 'link') return t('source.unsupportedLink');
+      const ext = detection.target?.extension;
       return ext ? `${t('resources.unsupportedFile')} · .${ext}` : t('resources.unsupportedFile');
     }
     const { target } = detection;
     const parts = [t(KIND_LABELS[detection.kind])];
-    if (target.type === 'file') {
-      if (target.extension) parts.unshift(target.extension.toUpperCase());
-      if (target.size !== null) parts.push(formatSize(target.size));
-    }
+    const extension = detectorOfKind(detection.kind).expectedFile(target)?.extension;
+    if (extension) parts.unshift(extension.toUpperCase());
+    if (target.type === 'file' && target.size !== null) parts.push(formatSize(target.size));
     return parts.join(' · ');
   }
 </script>

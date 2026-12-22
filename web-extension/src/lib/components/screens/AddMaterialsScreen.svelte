@@ -48,6 +48,11 @@
     'not-found': 'add.failed.not-found',
     network: 'add.failed.network',
     'unexpected-response': 'add.failed.unexpected-response',
+    'link-unreadable': 'source.failed.link-unreadable',
+    'google-not-public': 'source.failed.google-not-public',
+    'google-not-found': 'source.failed.google-not-found',
+    'google-network': 'source.failed.google-network',
+    'google-unexpected-response': 'source.failed.google-unexpected-response',
   };
 
   const addable = $derived(materials.items.filter(canAdd));
@@ -70,11 +75,10 @@
   };
 
   function family(item: MaterialItem): FileFamily {
-    const target = item.detection?.status === 'detected' ? item.detection.target : null;
-    return (target?.type === 'file' && FAMILIES[target.extension]) || 'document';
+    return (item.file && FAMILIES[item.file.extension]) || 'document';
   }
 
-  /** What it is (`PDF · 2.4 MB`), or why it cannot be added. */
+  /** What it is (`PDF · 2.4 MB`, `DOCX · Google document`), or why it cannot be added. */
   function describe(item: MaterialItem): { text: string; tone: 'muted' | 'danger' } {
     const { detection, plugin } = item;
     if (!detection) return { text: t('add.detecting'), tone: 'muted' };
@@ -82,18 +86,20 @@
       return { text: t(FAILURE_MESSAGES[detection.reason]), tone: 'danger' };
     }
     if (detection.status === 'unsupported') {
-      const ext = detection.target?.type === 'file' ? detection.target.extension : '';
       if (detection.reason === 'module-type') return { text: t('add.unsupportedModule'), tone: 'muted' };
+      if (detection.target?.type === 'link') return { text: t('source.unsupportedLink'), tone: 'muted' };
+      const ext = detection.target?.extension;
       return {
         text: ext ? `${t('add.unsupportedFile')} · .${ext}` : t('add.unsupportedFile'),
         tone: 'muted',
       };
     }
-    const { target } = detection;
+    const { kind, target } = detection;
     const parts: string[] = [];
-    if (target.type === 'file') {
-      if (target.extension) parts.push(target.extension.toUpperCase());
-      if (target.size !== null) parts.push(formatSize(target.size, i18n.locale));
+    if (item.file?.extension) parts.push(item.file.extension.toUpperCase());
+    if (kind === 'google-docs') parts.push(t('resources.kind.google-docs'));
+    if (target.type === 'file' && target.size !== null) {
+      parts.push(formatSize(target.size, i18n.locale));
     }
     if (plugin?.status === 'unavailable') parts.push(t('add.noPlugin'));
     return { text: parts.join(' · '), tone: 'muted' };

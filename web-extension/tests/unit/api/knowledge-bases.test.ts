@@ -99,6 +99,7 @@ describe('ingestion', () => {
       title: 'Sarrera',
       source_url: 'https://moodle.example.org/mod/resource/view.php?id=76',
       filename: 'a.pdf',
+      external_url: null,
       revision: '3',
       imported_at: '2026-12-20T10:00:00.000Z',
     },

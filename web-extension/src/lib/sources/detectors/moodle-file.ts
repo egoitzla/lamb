@@ -4,7 +4,13 @@
  * same way, so a type is supported by adding its extension to the list.
  */
 import { fetchFromMoodle } from '../moodle-http';
-import { SourceError, type Acquired, type SourceDetector, type Target } from '../types';
+import {
+  SourceError,
+  type Acquired,
+  type ExpectedFile,
+  type SourceDetector,
+  type Target,
+} from '../types';
 
 /**
  * File types this detector takes, by extension: those an ingestion plugin of LAMB's
@@ -35,6 +41,11 @@ export const moodleFileDetector = {
 
   accepts(target: Target): boolean {
     return target.type === 'file' && MOODLE_FILE_EXTENSIONS.includes(target.extension);
+  },
+
+  expectedFile(target: Target): ExpectedFile | null {
+    if (target.type !== 'file') return null;
+    return { filename: target.filename, extension: target.extension };
   },
 
   async acquire(target: Target): Promise<Acquired> {

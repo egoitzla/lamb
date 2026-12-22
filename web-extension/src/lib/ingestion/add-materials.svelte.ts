@@ -1,7 +1,7 @@
 /**
  * Adding materials of the Moodle course in the active tab to one knowledge base:
  * which activities can be added, which ones the user picks, and how sending each
- * one goes. Each file is downloaded with the user's Moodle session and uploaded to
+ * one goes. Each file is downloaded from its source (Moodle, Google…) and uploaded to
  * LAMB, which ingests it in the background.
  */
 import { SessionExpiredError } from '../api/errors';
@@ -11,11 +11,11 @@ import { auth } from '../auth.svelte';
 import { readCourseModulesInTab, type CourseModule } from '../moodle/course-modules';
 import { acquire, detectModule, type Detection } from '../sources/detect';
 import { detectorOfKind } from '../sources/registry';
-import { SourceError, type FailureReason } from '../sources/types';
+import { SourceError, type ExpectedFile, type FailureReason } from '../sources/types';
 import { readActivePageContext } from '../teacher/context';
 import type { LambIngestionPlugin, LambSession } from '../types';
 import { loadIngestionPlugins, resolvePlugin, type PluginResolution } from './plugins';
-import { moodleFileSource } from './provenance';
+import { activitySource } from './provenance';
 
 /** How many activities are resolved at once, not to flood Moodle with requests. */
 const DETECT_CONCURRENCY = 3;
@@ -24,17 +24,19 @@ export type UploadState =
   | { status: 'idle' }
   /** Picked, waiting for its turn. */
   | { status: 'waiting' }
-  /** Being downloaded from Moodle and sent to LAMB. */
+  /** Being downloaded from its source and sent to LAMB. */
   | { status: 'uploading' }
   /** LAMB has it and is ingesting it. */
   | { status: 'added' }
-  /** `reason` for Moodle failures; else `message`, LAMB's reason, already translated. */
+  /** `reason` for failures of the source; else `message`, LAMB's reason, already translated. */
   | { status: 'failed'; reason: FailureReason | null; message: string | null };
 
 export interface MaterialItem {
   module: CourseModule;
   /** Null while it is being detected. */
   detection: Detection | null;
+  /** The file it will be sent as; null until it is detected, and for remote sources. */
+  file: ExpectedFile | null;
   /** The plugin LAMB would ingest it with; null until it is detected. */
   plugin: PluginResolution | null;
   /** A file with the same name is already in the knowledge base. */
@@ -135,10 +137,10 @@ export class AddMaterials {
       if (!current()) return;
       item.detection = detection;
       if (detection.status !== 'detected') return;
-      const { target } = detection;
-      const extension = target.type === 'file' ? target.extension : null;
-      item.plugin = resolvePlugin(detectorOfKind(detection.kind), extension, available);
-      item.alreadyIn = target.type === 'file' && filenames.has(target.filename);
+      const detector = detectorOfKind(detection.kind);
+      item.file = detector.expectedFile(detection.target);
+      item.plugin = resolvePlugin(detector, item.file?.extension ?? null, available);
+      item.alreadyIn = item.file !== null && filenames.has(item.file.filename);
     });
   }
 
@@ -159,7 +161,7 @@ export class AddMaterials {
 
     this.phase = 'adding';
     for (const item of picked) item.upload = { status: 'waiting' };
-    // One at a time: each is a download from Moodle plus an upload to LAMB.
+    // One at a time: each is a download plus an upload to LAMB.
     for (const item of picked) {
       if (this.phase !== 'adding') return;
       await this.#send(item);
@@ -188,9 +190,8 @@ export class AddMaterials {
 
     item.upload = { status: 'uploading' };
     try {
-      const { target } = detection;
       const acquired = await acquire(detection);
-      if (acquired.type !== 'file' || target.type !== 'file') {
+      if (acquired.type !== 'file') {
         // Remote sources are not sent from here yet.
         throw new SourceError('unexpected-response');
       }
@@ -199,7 +200,11 @@ export class AddMaterials {
         file: acquired.blob,
         filename: acquired.filename,
         plugin: plugin.plugin.name,
-        source: moodleFileSource(course, item.module, target),
+        source: activitySource(course, item.module, {
+          kind: detection.kind,
+          target: detection.target,
+          filename: acquired.filename,
+        }),
       });
       item.upload = { status: 'added' };
       item.alreadyIn = true;
@@ -225,6 +230,7 @@ export class AddMaterials {
     this.items = modules.map((module) => ({
       module,
       detection: null,
+      file: null,
       plugin: null,
       alreadyIn: false,
       selected: false,

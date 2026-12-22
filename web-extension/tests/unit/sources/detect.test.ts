@@ -1,8 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { CourseModule } from '@/lib/moodle/course-modules';
 import { acquire, detectModule } from '@/lib/sources/detect';
-import { DETECTORS, SUPPORTED_MODULES } from '@/lib/sources/registry';
-import { mockMoodleFetch, PDF_FILE_URL, PDF_HEADERS } from '../../helpers/moodle-fetch';
+import { DETECTORS, MARKED_MODULES, RESOLVERS } from '@/lib/sources/registry';
+import {
+  linkPageHtml,
+  mockMoodleFetch,
+  PDF_FILE_URL,
+  PDF_HEADERS,
+} from '../../helpers/moodle-fetch';
 
 function module(modname: string, cmid = 76): CourseModule {
   return {
@@ -15,9 +20,13 @@ function module(modname: string, cmid = 76): CourseModule {
 }
 
 describe('registry', () => {
-  it('supports files stored in Moodle for now', () => {
-    expect(SUPPORTED_MODULES).toEqual(['resource']);
-    expect(DETECTORS.map((detector) => detector.kind)).toEqual(['moodle-file']);
+  it('supports files stored in Moodle and links to Google documents', () => {
+    expect(RESOLVERS.map((resolver) => resolver.modname)).toEqual(['resource', 'url']);
+    expect(DETECTORS.map((detector) => detector.kind)).toEqual(['moodle-file', 'google-docs']);
+  });
+
+  it('marks in the course only files: a link may go anywhere', () => {
+    expect(MARKED_MODULES).toEqual(['resource']);
   });
 });
 
@@ -29,6 +38,25 @@ describe('detectModule', () => {
       status: 'detected',
       kind: 'moodle-file',
       target: { type: 'file', filename: 'Python sarrera.pdf' },
+    });
+  });
+
+  it('detects a Google document behind a link', async () => {
+    const url = 'https://docs.google.com/document/d/1abcdefghijklmnopqrstuvwxyz/edit';
+    mockMoodleFetch(() => ({ body: linkPageHtml(url) }));
+    expect(await detectModule(module('url'))).toEqual({
+      status: 'detected',
+      kind: 'google-docs',
+      target: { type: 'link', url, title: 'A' },
+    });
+  });
+
+  it('does not take links to other sites', async () => {
+    mockMoodleFetch(() => ({ body: linkPageHtml('https://example.org/') }));
+    expect(await detectModule(module('url'))).toMatchObject({
+      status: 'unsupported',
+      reason: 'target',
+      target: { type: 'link' },
     });
   });
 

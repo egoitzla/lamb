@@ -32,3 +32,10 @@ export const PDF_FILE_URL =
 export const PDF_HEADERS = { 'content-type': 'application/pdf', 'content-length': '245760' };
 
 export const LOGIN_URL = 'https://moodle.example.org/login/index.php';
+
+/** The page of a `url` activity with its link, as Moodle's `url_print_workaround()` writes it. */
+export function linkPageHtml(href: string): string {
+  return `<!DOCTYPE html><html><body><a href="/my/">Dashboard</a><div role="main">
+    <div class="urlworkaround">Click on <a href="${href.replaceAll('&', '&amp;')}">A</a> to open the resource.</div>
+  </div></body></html>`;
+}

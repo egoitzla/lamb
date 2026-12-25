@@ -1,7 +1,8 @@
 /**
  * Detector of files shared from OneDrive. There are two services behind the name:
  *
- * - Accounts of an organisation, in SharePoint (`<org>-my.sharepoint.com`). A shared
+ * - Accounts of an organisation, in SharePoint: `<org>-my.sharepoint.com` for people
+ *   and `<org>.sharepoint.com` for teams, whatever the organisation. A shared
  *   link with `download=1` serves the file, but only with the guest cookie that its
  *   first answer sets, so the requests have to carry cookies. If the user has a
  *   Microsoft session open, it is used too, as when they click the link.
@@ -14,7 +15,6 @@
 import { filenameFor, filenameFromHeader } from '../files';
 import { siteAnswers } from '../outside-http';
 import { extensionOf } from '../resolvers/resource';
-import { SHAREPOINT_HOSTS } from '../sharepoint';
 import {
   SourceError,
   type Acquired,
@@ -28,8 +28,14 @@ export interface OneDriveFile {
   credentials: 'include' | 'omit';
 }
 
-/** `/:b:/g/personal/<user>/<token>`: the letter is the type of file; `f` is a folder. */
-const SHARED_PATH = /^\/:(?!f:)[a-z]:\/([a-z])\/((?:[^/]+\/)*)([\w-]{20,})\/?$/;
+/** `<org>.sharepoint.com`, and not the bare domain or one that only ends like it. */
+const SHAREPOINT_HOST = /^[a-z0-9-]+\.sharepoint\.com$/;
+
+/**
+ * `/:b:/g/personal/<user>/<token>`: the first letter is the type of file (`f` is a
+ * folder) and the second one what the path is of. `r` is left out: it has no token.
+ */
+const SHARED_PATH = /^\/:(?!f:)[a-z]:\/[gpst]\/(?:[^/]+\/)*[\w-]{20,}\/?$/;
 
 function sharePointFile(url: URL): OneDriveFile | null {
   let path: string | null = null;
@@ -75,7 +81,7 @@ export function parseOneDriveUrl(rawUrl: string): OneDriveFile | null {
   } catch {
     return null;
   }
-  if (SHAREPOINT_HOSTS.includes(url.hostname)) return sharePointFile(url);
+  if (SHAREPOINT_HOST.test(url.hostname)) return sharePointFile(url);
   if (url.hostname === '1drv.ms' || url.hostname === 'onedrive.live.com') return personalFile(url);
   return null;
 }

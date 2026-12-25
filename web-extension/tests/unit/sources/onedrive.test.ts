@@ -16,6 +16,10 @@ describe('parseOneDriveUrl', () => {
       `https://upvehueus.sharepoint.com/:w:/s/Taldea/${TOKEN}`,
       `https://upvehueus.sharepoint.com/:w:/s/Taldea/${TOKEN}?download=1`,
     ],
+    [
+      `https://other-my.sharepoint.com/:b:/g/personal/ane_other_edu/${TOKEN}`,
+      `https://other-my.sharepoint.com/:b:/g/personal/ane_other_edu/${TOKEN}?download=1`,
+    ],
     // The address of the browser, with the link already open.
     [
       `${ORG}/:t:/r/personal/ane_ehu_eus/_layouts/15/onedrive.aspx?id=%2Fa%2Etxt&share=${TOKEN.replace('_', '%5F')}`,
@@ -42,7 +46,10 @@ describe('parseOneDriveUrl', () => {
   it.each([
     `${ORG}/:f:/g/personal/ane_ehu_eus/${TOKEN}`,
     `${ORG}/personal/ane_ehu_eus/_layouts/15/onedrive.aspx?id=%2Fa%2Etxt`,
-    `https://other-my.sharepoint.com/:t:/g/personal/ane/${TOKEN}`,
+    `${ORG}/:w:/r/personal/ane_ehu_eus/_layouts/15/Doc.aspx?sourcedoc=x`,
+    `https://sharepoint.com/:t:/g/personal/ane/${TOKEN}`,
+    `https://x.sharepoint.com.example.org/:t:/g/personal/ane/${TOKEN}`,
+    `https://examplesharepoint.com/:t:/g/personal/ane/${TOKEN}`,
     `https://1drv.ms/f/c/3c18a420/${TOKEN}`,
     'https://1drv.ms/b/s!Abc',
     'not a url',

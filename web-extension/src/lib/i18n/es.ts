@@ -150,6 +150,7 @@ export const es: Messages = {
   'resources.unsupportedFile': 'Tipo de fichero no compatible todavía',
   'resources.kind.moodle-file': 'Fichero de Moodle',
   'resources.kind.google-docs': 'Documento de Google',
+  'resources.kind.dropbox': 'Fichero de Dropbox',
   'resources.tryDownload': 'Probar descarga',
   'resources.downloading': 'Descargando…',
   'resources.save': 'Guardar {filename}',
@@ -167,6 +168,10 @@ export const es: Messages = {
   'source.failed.google-not-found': 'Google no encuentra este documento.',
   'source.failed.google-network': 'No se ha podido conectar con Google.',
   'source.failed.google-unexpected-response': 'Google no ha devuelto el documento.',
+  'source.failed.dropbox-not-available':
+    'Este fichero de Dropbox no es público o ya no existe. Compártelo con «Cualquier persona que tenga el enlace».',
+  'source.failed.dropbox-network': 'No se ha podido conectar con Dropbox.',
+  'source.failed.dropbox-unexpected-response': 'Dropbox no ha devuelto el fichero.',
 
   'errors.network':
     'No se ha podido conectar con el servidor de LAMB. Comprueba la URL y que esté en marcha.',

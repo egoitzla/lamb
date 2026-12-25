@@ -3,6 +3,7 @@
  * session. One detector for every file type: a PDF and a PPTX are downloaded the
  * same way, so a type is supported by adding its extension to the list.
  */
+import { FILE_EXTENSIONS } from '../files';
 import { fetchFromMoodle } from '../moodle-http';
 import {
   SourceError,
@@ -12,26 +13,6 @@ import {
   type Target,
 } from '../types';
 
-/**
- * File types this detector takes, by extension: those an ingestion plugin of LAMB's
- * KB server accepts (`markitdown_ingest`, `simple_ingest`…). Old binary Office files
- * (`doc`, `ppt`) and OpenDocument ones (`odt`, `ods`, `odp`) are left out: no plugin
- * reads them yet. Add one here to support it.
- */
-export const MOODLE_FILE_EXTENSIONS: readonly string[] = [
-  // Text and PDF
-  'pdf',
-  'txt',
-  'md',
-  'csv',
-  'html',
-  // Microsoft Office
-  'docx',
-  'xlsx',
-  'xls',
-  'pptx',
-];
-
 export const moodleFileDetector = {
   kind: 'moodle-file',
   // MarkItDown turns PDF and Office files into Markdown before chunking; the simple
@@ -40,7 +21,7 @@ export const moodleFileDetector = {
   allowFallback: true,
 
   accepts(target: Target): boolean {
-    return target.type === 'file' && MOODLE_FILE_EXTENSIONS.includes(target.extension);
+    return target.type === 'file' && FILE_EXTENSIONS.includes(target.extension);
   },
 
   expectedFile(target: Target): ExpectedFile | null {

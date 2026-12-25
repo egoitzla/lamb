@@ -151,6 +151,7 @@ export const eu: Messages = {
   'resources.unsupportedFile': 'Fitxategi mota hau oraindik ez da bateragarria',
   'resources.kind.moodle-file': 'Moodleko fitxategia',
   'resources.kind.google-docs': 'Googleko dokumentua',
+  'resources.kind.dropbox': 'Dropboxeko fitxategia',
   'resources.tryDownload': 'Probatu deskarga',
   'resources.downloading': 'Deskargatzen…',
   'resources.save': 'Gorde {filename}',
@@ -168,6 +169,10 @@ export const eu: Messages = {
   'source.failed.google-not-found': 'Googlek ez du dokumentu hau aurkitzen.',
   'source.failed.google-network': 'Ezin izan da Googlerekin konektatu.',
   'source.failed.google-unexpected-response': 'Googlek ez du dokumentua itzuli.',
+  'source.failed.dropbox-not-available':
+    'Dropboxeko fitxategi hau ez da publikoa edo jada ez dago. Partekatu «Esteka duen edonor» aukerarekin.',
+  'source.failed.dropbox-network': 'Ezin izan da Dropboxekin konektatu.',
+  'source.failed.dropbox-unexpected-response': 'Dropboxek ez du fitxategia itzuli.',
 
   'errors.network':
     'Ezin izan da LAMB zerbitzariarekin konektatu. Egiaztatu URLa eta zerbitzaria martxan dagoela.',

@@ -6,9 +6,10 @@
  *   it to `RESOLVERS`.
  * - New source (e.g. YouTube): write a `SourceDetector` and add it to
  *   `DETECTORS`, ahead of the more general ones: the first that accepts wins.
- * - New file type stored in Moodle: add its extension to `MOODLE_FILE_EXTENSIONS`.
+ * - New file type, wherever it is stored: add its extension to `FILE_EXTENSIONS`.
  */
 import type { CourseModule } from '../moodle/course-modules';
+import { dropboxDetector } from './detectors/dropbox';
 import { googleDocsDetector } from './detectors/google-docs';
 import { moodleFileDetector } from './detectors/moodle-file';
 import { resourceResolver } from './resolvers/resource';
@@ -18,7 +19,7 @@ import type { ModuleResolver, Target } from './types';
 export const RESOLVERS: readonly ModuleResolver[] = [resourceResolver, urlResolver];
 
 /** Most specific first. */
-export const DETECTORS = [moodleFileDetector, googleDocsDetector] as const;
+export const DETECTORS = [moodleFileDetector, googleDocsDetector, dropboxDetector] as const;
 
 /** Sources the extension can detect: `moodle-file`, `google-docs`… */
 export type SourceKind = (typeof DETECTORS)[number]['kind'];

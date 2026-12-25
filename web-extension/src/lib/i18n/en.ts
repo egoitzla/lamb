@@ -152,6 +152,7 @@ export const en = {
   'resources.unsupportedFile': 'File type not supported yet',
   'resources.kind.moodle-file': 'Moodle file',
   'resources.kind.google-docs': 'Google document',
+  'resources.kind.dropbox': 'Dropbox file',
   'resources.tryDownload': 'Try download',
   'resources.downloading': 'Downloading…',
   'resources.save': 'Save {filename}',
@@ -169,6 +170,10 @@ export const en = {
   'source.failed.google-not-found': 'Google cannot find this document.',
   'source.failed.google-network': 'Could not connect to Google.',
   'source.failed.google-unexpected-response': 'Google did not return the document.',
+  'source.failed.dropbox-not-available':
+    'This Dropbox file is not public or no longer exists. Share it with “Anyone with this link”.',
+  'source.failed.dropbox-network': 'Could not connect to Dropbox.',
+  'source.failed.dropbox-unexpected-response': 'Dropbox did not return the file.',
 
   'errors.network': 'Could not reach the LAMB server. Check the URL and that it is running.',
   'errors.sessionExpired': 'Your session has expired. Please log in again.',

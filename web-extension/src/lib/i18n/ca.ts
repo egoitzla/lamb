@@ -151,6 +151,7 @@ export const ca: Messages = {
   'resources.unsupportedFile': 'Tipus de fitxer encara no compatible',
   'resources.kind.moodle-file': 'Fitxer de Moodle',
   'resources.kind.google-docs': 'Document de Google',
+  'resources.kind.dropbox': 'Fitxer de Dropbox',
   'resources.tryDownload': 'Prova la baixada',
   'resources.downloading': 'Baixant…',
   'resources.save': 'Desa {filename}',
@@ -168,6 +169,10 @@ export const ca: Messages = {
   'source.failed.google-not-found': 'Google no troba aquest document.',
   'source.failed.google-network': 'No s’ha pogut connectar amb Google.',
   'source.failed.google-unexpected-response': 'Google no ha retornat el document.',
+  'source.failed.dropbox-not-available':
+    'Aquest fitxer de Dropbox no és públic o ja no existeix. Comparteix-lo amb «Qualsevol persona amb l’enllaç».',
+  'source.failed.dropbox-network': 'No s’ha pogut connectar amb Dropbox.',
+  'source.failed.dropbox-unexpected-response': 'Dropbox no ha retornat el fitxer.',
 
   'errors.network':
     "No s'ha pogut connectar amb el servidor de LAMB. Comprova l'URL i que estigui en marxa.",

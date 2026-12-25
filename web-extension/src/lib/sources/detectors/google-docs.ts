@@ -9,6 +9,7 @@
  * Not taken: documents "published to the web" (`/d/e/…/pub`), which have no export,
  * Google Forms, and files or folders of Drive.
  */
+import { filenameFor } from '../files';
 import {
   SourceError,
   type Acquired,
@@ -63,20 +64,6 @@ export function exportUrl({ type, id, resourceKey }: GoogleDocument): string {
   return url.href;
 }
 
-/** The activity name as a file name: `Unit 1: intro` → `Unit 1 intro.docx`. */
-function filenameFor(title: string, extension: string): string {
-  const name = title
-    // eslint-disable-next-line no-control-regex
-    .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 120)
-    .trim();
-  const suffix = `.${extension}`;
-  if (name.toLowerCase().endsWith(suffix)) return name;
-  return `${name || 'document'}${suffix}`;
-}
-
 function documentOf(target: Target): GoogleDocument | null {
   return target.type === 'link' ? parseGoogleUrl(target.url) : null;
 }
@@ -123,7 +110,6 @@ export const googleDocsDetector = {
     return documentOf(target) !== null;
   },
 
-  /** Named after the activity: known before downloading, and it is what the teacher sees. */
   expectedFile(target: Target): ExpectedFile | null {
     const document = documentOf(target);
     if (!document || target.type !== 'link') return null;

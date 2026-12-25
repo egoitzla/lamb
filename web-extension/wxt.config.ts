@@ -27,6 +27,8 @@ export default defineConfig({
       // Public Google documents linked from Moodle. The files themselves come from
       // `*.googleusercontent.com`, which any origin can read.
       'https://docs.google.com/*',
+      // The same for Dropbox, which serves the files from `*.dl.dropboxusercontent.com`.
+      'https://www.dropbox.com/*',
     ],
     // Toolbar icon; the background script makes clicking it open the side panel.
     action: { default_title: 'Open LAMB' },

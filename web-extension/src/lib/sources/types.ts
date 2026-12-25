@@ -111,7 +111,13 @@ export type FailureReason =
   /** Google could not be reached. */
   | 'google-network'
   /** Google answered, but not with the document. */
-  | 'google-unexpected-response';
+  | 'google-unexpected-response'
+  /** The Dropbox file is not public or is gone: Dropbox answers the same for both. */
+  | 'dropbox-not-available'
+  /** Dropbox could not be reached. */
+  | 'dropbox-network'
+  /** Dropbox answered, but not with the file. */
+  | 'dropbox-unexpected-response';
 
 export class SourceError extends Error {
   constructor(readonly reason: FailureReason) {

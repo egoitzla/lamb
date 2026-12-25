@@ -20,9 +20,13 @@ function module(modname: string, cmid = 76): CourseModule {
 }
 
 describe('registry', () => {
-  it('supports files stored in Moodle and links to Google documents', () => {
+  it('supports files stored in Moodle and links to Google documents and Dropbox', () => {
     expect(RESOLVERS.map((resolver) => resolver.modname)).toEqual(['resource', 'url']);
-    expect(DETECTORS.map((detector) => detector.kind)).toEqual(['moodle-file', 'google-docs']);
+    expect(DETECTORS.map((detector) => detector.kind)).toEqual([
+      'moodle-file',
+      'google-docs',
+      'dropbox',
+    ]);
   });
 
   it('marks in the course only files: a link may go anywhere', () => {
@@ -48,6 +52,16 @@ describe('detectModule', () => {
       status: 'detected',
       kind: 'google-docs',
       target: { type: 'link', url, title: 'A' },
+    });
+  });
+
+  it('detects a Dropbox file behind a link', async () => {
+    const url = 'https://www.dropbox.com/scl/fi/abc123/a.pdf?rlkey=k1&dl=0';
+    mockMoodleFetch(() => ({ body: linkPageHtml(url) }));
+    expect(await detectModule(module('url'))).toMatchObject({
+      status: 'detected',
+      kind: 'dropbox',
+      target: { type: 'link', url },
     });
   });
 

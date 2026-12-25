@@ -53,6 +53,9 @@
     'google-not-found': 'source.failed.google-not-found',
     'google-network': 'source.failed.google-network',
     'google-unexpected-response': 'source.failed.google-unexpected-response',
+    'dropbox-not-available': 'source.failed.dropbox-not-available',
+    'dropbox-network': 'source.failed.dropbox-network',
+    'dropbox-unexpected-response': 'source.failed.dropbox-unexpected-response',
   };
 
   const addable = $derived(materials.items.filter(canAdd));
@@ -97,7 +100,8 @@
     const { kind, target } = detection;
     const parts: string[] = [];
     if (item.file?.extension) parts.push(item.file.extension.toUpperCase());
-    if (kind === 'google-docs') parts.push(t('resources.kind.google-docs'));
+    // Files of Moodle are the usual case: only say where the others are.
+    if (target.type === 'link') parts.push(t(`resources.kind.${kind}`));
     if (target.type === 'file' && target.size !== null) {
       parts.push(formatSize(target.size, i18n.locale));
     }

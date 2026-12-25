@@ -37,6 +37,7 @@
   const KIND_LABELS: Record<SourceKind, MessageKey> = {
     'moodle-file': 'resources.kind.moodle-file',
     'google-docs': 'resources.kind.google-docs',
+    dropbox: 'resources.kind.dropbox',
   };
 
   const FAILURE_MESSAGES: Record<FailureReason, MessageKey> = {
@@ -49,6 +50,9 @@
     'google-not-found': 'source.failed.google-not-found',
     'google-network': 'source.failed.google-network',
     'google-unexpected-response': 'source.failed.google-unexpected-response',
+    'dropbox-not-available': 'source.failed.dropbox-not-available',
+    'dropbox-network': 'source.failed.dropbox-network',
+    'dropbox-unexpected-response': 'source.failed.dropbox-unexpected-response',
   };
 
   /** `245 kB`, `1.2 MB`, in the interface language. */

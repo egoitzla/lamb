@@ -11,7 +11,7 @@ import { auth } from '../auth.svelte';
 import { readCourseModulesInTab, type CourseModule } from '../moodle/course-modules';
 import { acquire, detectModule, type Detection } from '../sources/detect';
 import { detectorOfKind } from '../sources/registry';
-import { SourceError, type ExpectedFile, type FailureReason } from '../sources/types';
+import { SourceError, type FailureReason } from '../sources/types';
 import { readActivePageContext } from '../teacher/context';
 import type { LambIngestionPlugin, LambSession } from '../types';
 import { loadIngestionPlugins, resolvePlugin, type PluginResolution } from './plugins';
@@ -35,8 +35,6 @@ export interface MaterialItem {
   module: CourseModule;
   /** Null while it is being detected. */
   detection: Detection | null;
-  /** The file it will be sent as; null until it is detected, and for remote sources. */
-  file: ExpectedFile | null;
   /** The plugin LAMB would ingest it with; null until it is detected. */
   plugin: PluginResolution | null;
   /** A file with the same name is already in the knowledge base. */
@@ -137,10 +135,9 @@ export class AddMaterials {
       if (!current()) return;
       item.detection = detection;
       if (detection.status !== 'detected') return;
-      const detector = detectorOfKind(detection.kind);
-      item.file = detector.expectedFile(detection.target);
-      item.plugin = resolvePlugin(detector, item.file?.extension ?? null, available);
-      item.alreadyIn = item.file !== null && filenames.has(item.file.filename);
+      const { kind, file } = detection;
+      item.plugin = resolvePlugin(detectorOfKind(kind), file?.extension ?? null, available);
+      item.alreadyIn = file !== null && filenames.has(file.filename);
     });
   }
 
@@ -230,7 +227,6 @@ export class AddMaterials {
     this.items = modules.map((module) => ({
       module,
       detection: null,
-      file: null,
       plugin: null,
       alreadyIn: false,
       selected: false,

@@ -33,7 +33,7 @@ export interface FileTarget {
 export interface LinkTarget {
   type: 'link';
   url: string;
-  /** Name of the activity in the course. */
+  /** Name of the activity in the course: for content whose own name is not known. */
   title: string;
 }
 
@@ -85,9 +85,10 @@ export interface SourceDetector {
   accepts(target: Target): boolean;
   /**
    * The file `acquire` will return for an accepted target, or null for remote sources
-   * (LAMB fetches those itself). No network.
+   * (LAMB fetches those itself). It may ask the source for its name, but does not
+   * download it. Rejects with a {@link SourceError}, e.g. when it is not public.
    */
-  expectedFile(target: Target): ExpectedFile | null;
+  expectedFile(target: Target): Promise<ExpectedFile | null>;
   /** Fetches the content. Only called when it is needed. Rejects with a {@link SourceError}. */
   acquire(target: Target): Promise<Acquired>;
 }

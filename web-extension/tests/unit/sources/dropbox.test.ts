@@ -8,18 +8,28 @@ const FILE = link('https://www.dropbox.com/scl/fi/abc123/Notes-1.PDF?rlkey=k1&st
 
 describe('parseDropboxUrl', () => {
   it.each([
-    [FILE.url, 'https://www.dropbox.com/scl/fi/abc123/Notes-1.PDF?rlkey=k1&st=s1&dl=1'],
+    [
+      FILE.url,
+      'https://www.dropbox.com/scl/fi/abc123/Notes-1.PDF?rlkey=k1&st=s1&dl=1',
+      'Notes-1.PDF',
+    ],
     [
       'https://www.dropbox.com/s/abc123/My%20notes.pdf',
       'https://www.dropbox.com/s/abc123/My%20notes.pdf?dl=1',
+      'My notes.pdf',
     ],
-    ['https://dropbox.com/s/abc123/a.pdf?raw=1', 'https://www.dropbox.com/s/abc123/a.pdf?dl=1'],
+    [
+      'https://dropbox.com/s/abc123/a.pdf?raw=1',
+      'https://www.dropbox.com/s/abc123/a.pdf?dl=1',
+      'a.pdf',
+    ],
     [
       'https://dl.dropboxusercontent.com/scl/fi/abc123/a.pdf?rlkey=k1',
       'https://www.dropbox.com/scl/fi/abc123/a.pdf?rlkey=k1&dl=1',
+      'a.pdf',
     ],
-  ])('downloads %s from its shared link, keeping its access key', (url, downloadUrl) => {
-    expect(parseDropboxUrl(url)).toEqual({ downloadUrl, extension: 'pdf' });
+  ])('downloads %s from its shared link, keeping its access key', (url, downloadUrl, filename) => {
+    expect(parseDropboxUrl(url)).toEqual({ downloadUrl, filename, extension: 'pdf' });
   });
 
   it.each([
@@ -47,9 +57,9 @@ describe('dropboxDetector', () => {
     );
   });
 
-  it('names the file after the activity, with its own extension', () => {
-    expect(dropboxDetector.expectedFile(FILE)).toEqual({
-      filename: 'Apunteak.pdf',
+  it('keeps the name the file has in Dropbox', async () => {
+    expect(await dropboxDetector.expectedFile(FILE)).toEqual({
+      filename: 'Notes-1.PDF',
       extension: 'pdf',
     });
   });
@@ -60,7 +70,7 @@ describe('dropboxDetector', () => {
       body: '%PDF',
     }));
     const acquired = await dropboxDetector.acquire(FILE);
-    expect(acquired).toMatchObject({ type: 'file', filename: 'Apunteak.pdf' });
+    expect(acquired).toMatchObject({ type: 'file', filename: 'Notes-1.PDF' });
     expect(fetch).toHaveBeenCalledExactlyOnceWith(
       expect.stringMatching(/rlkey=k1.*dl=1$/),
       expect.objectContaining({ credentials: 'omit' }),

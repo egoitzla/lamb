@@ -24,7 +24,7 @@ export const moodleFileDetector = {
     return target.type === 'file' && FILE_EXTENSIONS.includes(target.extension);
   },
 
-  expectedFile(target: Target): ExpectedFile | null {
+  async expectedFile(target: Target): Promise<ExpectedFile | null> {
     if (target.type !== 'file') return null;
     return { filename: target.filename, extension: target.extension };
   },

@@ -14,6 +14,7 @@ import {
   SourceError,
   type Acquired,
   type ExpectedFile,
+  type LinkTarget,
   type SourceDetector,
   type Target,
 } from '../types';
@@ -82,10 +83,10 @@ async function unansweredReason(url: string): Promise<'google-not-public' | 'goo
   }
 }
 
-async function fetchExport(url: string): Promise<Response> {
+async function fetchExport(url: string, method: 'GET' | 'HEAD'): Promise<Response> {
   let response: Response;
   try {
-    response = await fetch(url, { credentials: 'omit', redirect: 'follow' });
+    response = await fetch(url, { method, credentials: 'omit', redirect: 'follow' });
   } catch {
     throw new SourceError(await unansweredReason(url));
   }
@@ -100,6 +101,29 @@ async function fetchExport(url: string): Promise<Response> {
   return response;
 }
 
+/**
+ * The file name in a `Content-Disposition` header, or null. The encoded form comes
+ * first: Google drops spaces and accents from the plain one.
+ */
+export function filenameFromHeader(header: string | null): string | null {
+  const encoded = /filename\*=UTF-8''([^;]+)/i.exec(header ?? '')?.[1];
+  if (encoded) {
+    try {
+      return decodeURIComponent(encoded.trim());
+    } catch {
+      // Badly encoded: use the plain one.
+    }
+  }
+  return /filename="([^"]+)"/i.exec(header ?? '')?.[1] ?? null;
+}
+
+/** The exported file: the title of the document in Google, or else the activity's name. */
+function exportedFile(document: GoogleDocument, target: LinkTarget, response: Response) {
+  const { extension } = FORMATS[document.type];
+  const name = filenameFromHeader(response.headers.get('content-disposition')) ?? target.title;
+  return { filename: filenameFor(name, extension), extension };
+}
+
 export const googleDocsDetector = {
   kind: 'google-docs',
   // As for the Office files stored in Moodle.
@@ -110,19 +134,18 @@ export const googleDocsDetector = {
     return documentOf(target) !== null;
   },
 
-  expectedFile(target: Target): ExpectedFile | null {
+  /** Asks Google for the title; it also tells whether the document is public. */
+  async expectedFile(target: Target): Promise<ExpectedFile | null> {
     const document = documentOf(target);
     if (!document || target.type !== 'link') return null;
-    const { extension } = FORMATS[document.type];
-    return { filename: filenameFor(target.title, extension), extension };
+    return exportedFile(document, target, await fetchExport(exportUrl(document), 'HEAD'));
   },
 
   async acquire(target: Target): Promise<Acquired> {
     const document = documentOf(target);
-    const file = this.expectedFile(target);
-    if (!document || !file) throw new SourceError('google-unexpected-response');
+    if (!document || target.type !== 'link') throw new SourceError('google-unexpected-response');
 
-    const response = await fetchExport(exportUrl(document));
+    const response = await fetchExport(exportUrl(document), 'GET');
     let blob: Blob;
     try {
       blob = await response.blob();
@@ -134,7 +157,7 @@ export const googleDocsDetector = {
     return {
       type: 'file',
       blob,
-      filename: file.filename,
+      filename: exportedFile(document, target, response).filename,
       mime: blob.type || 'application/octet-stream',
     };
   },

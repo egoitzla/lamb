@@ -78,7 +78,8 @@
   };
 
   function family(item: MaterialItem): FileFamily {
-    return (item.file && FAMILIES[item.file.extension]) || 'document';
+    const file = item.detection?.status === 'detected' ? item.detection.file : null;
+    return (file && FAMILIES[file.extension]) || 'document';
   }
 
   /** What it is (`PDF · 2.4 MB`, `DOCX · Google document`), or why it cannot be added. */
@@ -97,9 +98,9 @@
         tone: 'muted',
       };
     }
-    const { kind, target } = detection;
+    const { kind, target, file } = detection;
     const parts: string[] = [];
-    if (item.file?.extension) parts.push(item.file.extension.toUpperCase());
+    if (file?.extension) parts.push(file.extension.toUpperCase());
     // Files of Moodle are the usual case: only say where the others are.
     if (target.type === 'link') parts.push(t(`resources.kind.${kind}`));
     if (target.type === 'file' && target.size !== null) {

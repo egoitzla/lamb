@@ -151,15 +151,17 @@ describe('AddMaterials', () => {
       return { materials, fetch };
     }
 
-    it('sends it as an Office file named after the activity', async () => {
-      const { materials, fetch } = await loadedWithDoc({ body: 'PK' });
+    const TITLE = { 'content-disposition': `attachment; filename*=UTF-8''1.%20gaia.docx` };
+
+    it('sends it as an Office file with its name in Google', async () => {
+      const { materials, fetch } = await loadedWithDoc({ headers: TITLE, body: 'PK' });
       expect(canAdd(materials.items[0]!)).toBe(true);
       materials.selectAll(true);
       await materials.add();
 
       expect(materials.items[0]!.upload).toEqual({ status: 'added' });
       const body = ingestCalls(fetch)[0]![1]!.body as FormData;
-      expect((body.get('file') as File).name).toBe('Apunteak.docx');
+      expect((body.get('file') as File).name).toBe('1. gaia.docx');
       expect(JSON.parse(body.get('moodle_provenance') as string)).toMatchObject({
         key: 'https://moodle.example.org|5|cm:80',
         kind: 'google-docs',
@@ -168,19 +170,19 @@ describe('AddMaterials', () => {
     });
 
     it('flags it when the knowledge base already has it', async () => {
-      const { materials } = await loadedWithDoc({}, [{ id: 1, filename: 'Apunteak.docx' }]);
+      const { materials } = await loadedWithDoc({ headers: TITLE }, [
+        { id: 1, filename: '1. gaia.docx' },
+      ]);
       expect(materials.items[0]!.alreadyIn).toBe(true);
     });
 
-    it('sends nothing to LAMB when it is not public', async () => {
-      const { materials, fetch } = await loadedWithDoc({ status: 401 });
-      materials.selectAll(true);
-      await materials.add();
-      expect(materials.items[0]!.upload).toMatchObject({
+    it('cannot be picked when it is not public', async () => {
+      const { materials } = await loadedWithDoc({ status: 401 });
+      expect(materials.items[0]!.detection).toEqual({
         status: 'failed',
         reason: 'google-not-public',
       });
-      expect(ingestCalls(fetch)).toHaveLength(0);
+      expect(canAdd(materials.items[0]!)).toBe(false);
     });
   });
 

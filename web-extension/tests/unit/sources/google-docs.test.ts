@@ -1,11 +1,32 @@
 import { describe, expect, it } from 'vitest';
-import { exportUrl, googleDocsDetector, parseGoogleUrl } from '@/lib/sources/detectors/google-docs';
+import {
+  exportUrl,
+  filenameFromHeader,
+  googleDocsDetector,
+  parseGoogleUrl,
+} from '@/lib/sources/detectors/google-docs';
 import type { LinkTarget } from '@/lib/sources/types';
 import { mockMoodleFetch } from '../../helpers/moodle-fetch';
 
 const ID = '1abcdefghijklmnop_qrstuv-wxyz';
 const link = (url: string, title = 'Apunteak'): LinkTarget => ({ type: 'link', url, title });
 const DOC = link(`https://docs.google.com/document/d/${ID}/edit?usp=sharing`);
+
+const DISPOSITION = {
+  'content-disposition': `attachment; filename="Gaia1sarrera.docx"; filename*=UTF-8''Gaia%201%3A%20sarrera.docx`,
+};
+
+describe('filenameFromHeader', () => {
+  it.each([
+    [DISPOSITION['content-disposition'], 'Gaia 1: sarrera.docx'],
+    [`attachment; filename="A.docx"; filename*=UTF-8''%E0%A4%A`, 'A.docx'],
+    ['attachment; filename="A.docx"', 'A.docx'],
+    ['attachment', null],
+    [null, null],
+  ])('reads %j', (header, filename) => {
+    expect(filenameFromHeader(header)).toBe(filename);
+  });
+});
 
 describe('parseGoogleUrl', () => {
   it.each([
@@ -50,21 +71,41 @@ describe('exportUrl', () => {
 });
 
 describe('googleDocsDetector', () => {
+  it('takes the name from Google, without downloading the document', async () => {
+    const fetch = mockMoodleFetch(() => ({ headers: DISPOSITION }));
+    expect(await googleDocsDetector.expectedFile(DOC)).toEqual({
+      filename: 'Gaia 1 sarrera.docx',
+      extension: 'docx',
+    });
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      expect.any(String),
+      expect.objectContaining({ method: 'HEAD', credentials: 'omit' }),
+    );
+  });
+
   it.each([
     ['1. gaia: sarrera / intro', '1. gaia sarrera intro.docx'],
     ['Apunteak.docx', 'Apunteak.docx'],
     ['???', 'document.docx'],
-  ])('names the file of %j after the activity', (title, filename) => {
-    expect(googleDocsDetector.expectedFile(link(DOC.url, title))).toEqual({
+  ])('uses the name of the activity (%j) if Google gives none', async (title, filename) => {
+    mockMoodleFetch(() => ({}));
+    expect(await googleDocsDetector.expectedFile(link(DOC.url, title))).toEqual({
       filename,
       extension: 'docx',
     });
   });
 
+  it('tells before downloading that the document is not public', async () => {
+    mockMoodleFetch(() => ({ status: 401 }));
+    await expect(googleDocsDetector.expectedFile(DOC)).rejects.toMatchObject({
+      reason: 'google-not-public',
+    });
+  });
+
   it('downloads it without the Google session', async () => {
-    const fetch = mockMoodleFetch(() => ({ body: 'PK' }));
+    const fetch = mockMoodleFetch(() => ({ headers: DISPOSITION, body: 'PK' }));
     const acquired = await googleDocsDetector.acquire(DOC);
-    expect(acquired).toMatchObject({ type: 'file', filename: 'Apunteak.docx' });
+    expect(acquired).toMatchObject({ type: 'file', filename: 'Gaia 1 sarrera.docx' });
     expect(fetch).toHaveBeenCalledExactlyOnceWith(
       `https://docs.google.com/document/d/${ID}/export?format=docx`,
       expect.objectContaining({ credentials: 'omit' }),

@@ -21,8 +21,8 @@ export const FILE_EXTENSIONS: readonly string[] = [
 ];
 
 /**
- * The name of an activity as a file name: `Unit 1: intro` → `Unit 1 intro.docx`. For
- * content outside Moodle: it is known before downloading, and what the teacher sees.
+ * A name given by another platform as a file name, with its extension:
+ * `Unit 1: intro` → `Unit 1 intro.docx`.
  */
 export function filenameFor(title: string, extension: string): string {
   const name = title

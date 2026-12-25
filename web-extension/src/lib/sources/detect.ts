@@ -4,10 +4,16 @@
  */
 import type { CourseModule } from '../moodle/course-modules';
 import { detectorFor, detectorOfKind, resolverFor, type SourceKind } from './registry';
-import { SourceError, type Acquired, type FailureReason, type Target } from './types';
+import { SourceError, type Acquired, type ExpectedFile, type FailureReason, type Target } from './types';
 
 export type Detection =
-  | { status: 'detected'; kind: SourceKind; target: Target }
+  | {
+      status: 'detected';
+      kind: SourceKind;
+      target: Target;
+      /** The file it will be handed to LAMB as; null for remote sources. */
+      file: ExpectedFile | null;
+    }
   | {
       status: 'unsupported';
       /**
@@ -43,7 +49,12 @@ export async function detectModule(module: CourseModule): Promise<Detection> {
 
   const detector = detectorFor(target);
   if (!detector) return { status: 'unsupported', reason: 'target', target };
-  return { status: 'detected', kind: detector.kind, target };
+  try {
+    const file = await detector.expectedFile(target);
+    return { status: 'detected', kind: detector.kind, target, file };
+  } catch (error) {
+    return failure(error);
+  }
 }
 
 /** Fetches the content of a detected activity. Rejects with a {@link SourceError}. */

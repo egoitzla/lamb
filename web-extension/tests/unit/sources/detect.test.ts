@@ -52,6 +52,19 @@ describe('detectModule', () => {
       status: 'detected',
       kind: 'google-docs',
       target: { type: 'link', url, title: 'A' },
+      file: { filename: 'A.docx', extension: 'docx' },
+    });
+  });
+
+  it('fails when the document behind the link is not public', async () => {
+    mockMoodleFetch((url) =>
+      url.includes('docs.google.com')
+        ? { status: 401 }
+        : { body: linkPageHtml('https://docs.google.com/document/d/1abcdefghijklmnopqrstuvwxyz') },
+    );
+    expect(await detectModule(module('url'))).toEqual({
+      status: 'failed',
+      reason: 'google-not-public',
     });
   });
 

@@ -20,6 +20,8 @@ const HOSTS = ['www.dropbox.com', 'dropbox.com', 'dl.dropboxusercontent.com'];
 export interface DropboxFile {
   /** Where Dropbox serves the file. */
   downloadUrl: string;
+  /** Its name in Dropbox, as the link has it (newer links write `-` for spaces). */
+  filename: string;
   /** Lower case, without the dot; empty if the file has none. */
   extension: string;
 }
@@ -45,7 +47,12 @@ export function parseDropboxUrl(rawUrl: string): DropboxFile | null {
   download.search = url.search;
   download.searchParams.delete('raw');
   download.searchParams.set('dl', '1');
-  return { downloadUrl: download.href, extension: extensionOf(filename) };
+  const extension = extensionOf(filename);
+  return {
+    downloadUrl: download.href,
+    filename: extension ? filenameFor(filename, extension) : filename,
+    extension,
+  };
 }
 
 function fileOf(target: Target): DropboxFile | null {
@@ -63,16 +70,14 @@ export const dropboxDetector = {
     return file !== null && FILE_EXTENSIONS.includes(file.extension);
   },
 
-  expectedFile(target: Target): ExpectedFile | null {
+  async expectedFile(target: Target): Promise<ExpectedFile | null> {
     const file = fileOf(target);
-    if (!file || target.type !== 'link') return null;
-    return { filename: filenameFor(target.title, file.extension), extension: file.extension };
+    return file && { filename: file.filename, extension: file.extension };
   },
 
   async acquire(target: Target): Promise<Acquired> {
     const file = fileOf(target);
-    const expected = this.expectedFile(target);
-    if (!file || !expected) throw new SourceError('dropbox-unexpected-response');
+    if (!file) throw new SourceError('dropbox-unexpected-response');
 
     let response: Response;
     let blob: Blob;
@@ -93,7 +98,7 @@ export const dropboxDetector = {
     return {
       type: 'file',
       blob,
-      filename: expected.filename,
+      filename: file.filename,
       mime: blob.type || 'application/octet-stream',
     };
   },

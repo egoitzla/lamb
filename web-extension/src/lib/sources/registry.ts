@@ -12,6 +12,7 @@ import type { CourseModule } from '../moodle/course-modules';
 import { dropboxDetector } from './detectors/dropbox';
 import { googleDocsDetector } from './detectors/google-docs';
 import { moodleFileDetector } from './detectors/moodle-file';
+import { oneDriveDetector } from './detectors/onedrive';
 import { resourceResolver } from './resolvers/resource';
 import { urlResolver } from './resolvers/url';
 import type { ModuleResolver, Target } from './types';
@@ -19,7 +20,12 @@ import type { ModuleResolver, Target } from './types';
 export const RESOLVERS: readonly ModuleResolver[] = [resourceResolver, urlResolver];
 
 /** Most specific first. */
-export const DETECTORS = [moodleFileDetector, googleDocsDetector, dropboxDetector] as const;
+export const DETECTORS = [
+  moodleFileDetector,
+  googleDocsDetector,
+  dropboxDetector,
+  oneDriveDetector,
+] as const;
 
 /** Sources the extension can detect: `moodle-file`, `google-docs`… */
 export type SourceKind = (typeof DETECTORS)[number]['kind'];

@@ -153,6 +153,7 @@ export const en = {
   'resources.kind.moodle-file': 'Moodle file',
   'resources.kind.google-docs': 'Google document',
   'resources.kind.dropbox': 'Dropbox file',
+  'resources.kind.onedrive': 'OneDrive file',
   'resources.tryDownload': 'Try download',
   'resources.downloading': 'Downloading…',
   'resources.save': 'Save {filename}',
@@ -174,6 +175,10 @@ export const en = {
     'This Dropbox file is not public or no longer exists. Share it with “Anyone with this link”.',
   'source.failed.dropbox-network': 'Could not connect to Dropbox.',
   'source.failed.dropbox-unexpected-response': 'Dropbox did not return the file.',
+  'source.failed.onedrive-not-available':
+    'This OneDrive file is not public or no longer exists. Share it with “Anyone with the link”.',
+  'source.failed.onedrive-network': 'Could not connect to OneDrive.',
+  'source.failed.onedrive-unexpected-response': 'OneDrive did not return the file.',
 
   'errors.network': 'Could not reach the LAMB server. Check the URL and that it is running.',
   'errors.sessionExpired': 'Your session has expired. Please log in again.',

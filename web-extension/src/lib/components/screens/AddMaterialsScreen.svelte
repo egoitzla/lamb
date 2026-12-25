@@ -56,6 +56,9 @@
     'dropbox-not-available': 'source.failed.dropbox-not-available',
     'dropbox-network': 'source.failed.dropbox-network',
     'dropbox-unexpected-response': 'source.failed.dropbox-unexpected-response',
+    'onedrive-not-available': 'source.failed.onedrive-not-available',
+    'onedrive-network': 'source.failed.onedrive-network',
+    'onedrive-unexpected-response': 'source.failed.onedrive-unexpected-response',
   };
 
   const addable = $derived(materials.items.filter(canAdd));
@@ -91,8 +94,9 @@
     }
     if (detection.status === 'unsupported') {
       if (detection.reason === 'module-type') return { text: t('add.unsupportedModule'), tone: 'muted' };
-      if (detection.target?.type === 'link') return { text: t('source.unsupportedLink'), tone: 'muted' };
-      const ext = detection.target?.extension;
+      const { target, file } = detection;
+      if (target?.type === 'link' && !file) return { text: t('source.unsupportedLink'), tone: 'muted' };
+      const ext = file?.extension ?? (target?.type === 'file' ? target.extension : '');
       return {
         text: ext ? `${t('add.unsupportedFile')} · .${ext}` : t('add.unsupportedFile'),
         tone: 'muted',

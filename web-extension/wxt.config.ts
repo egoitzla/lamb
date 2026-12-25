@@ -1,5 +1,6 @@
 import { defineConfig } from 'wxt';
 import tailwindcss from '@tailwindcss/vite';
+import { SHAREPOINT_HOSTS } from './src/lib/sources/sharepoint';
 
 /** Default Brave install path per OS. Override with the BRAVE_PATH env var. */
 const BRAVE_PATHS: Partial<Record<NodeJS.Platform, string>> = {
@@ -29,6 +30,9 @@ export default defineConfig({
       'https://docs.google.com/*',
       // The same for Dropbox, which serves the files from `*.dl.dropboxusercontent.com`.
       'https://www.dropbox.com/*',
+      // OneDrive: files of personal accounts, and those of the organisations listed.
+      'https://my.microsoftpersonalcontent.com/*',
+      ...SHAREPOINT_HOSTS.map((host) => `https://${host}/*`),
     ],
     // Toolbar icon; the background script makes clicking it open the side panel.
     action: { default_title: 'Open LAMB' },

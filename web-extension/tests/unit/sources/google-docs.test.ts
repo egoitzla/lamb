@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   exportUrl,
-  filenameFromHeader,
   googleDocsDetector,
   parseGoogleUrl,
 } from '@/lib/sources/detectors/google-docs';
+import { filenameFromHeader } from '@/lib/sources/files';
 import type { LinkTarget } from '@/lib/sources/types';
 import { mockMoodleFetch } from '../../helpers/moodle-fetch';
 

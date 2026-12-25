@@ -152,6 +152,7 @@ export const ca: Messages = {
   'resources.kind.moodle-file': 'Fitxer de Moodle',
   'resources.kind.google-docs': 'Document de Google',
   'resources.kind.dropbox': 'Fitxer de Dropbox',
+  'resources.kind.onedrive': 'Fitxer de OneDrive',
   'resources.tryDownload': 'Prova la baixada',
   'resources.downloading': 'Baixant…',
   'resources.save': 'Desa {filename}',
@@ -173,6 +174,10 @@ export const ca: Messages = {
     'Aquest fitxer de Dropbox no és públic o ja no existeix. Comparteix-lo amb «Qualsevol persona amb l’enllaç».',
   'source.failed.dropbox-network': 'No s’ha pogut connectar amb Dropbox.',
   'source.failed.dropbox-unexpected-response': 'Dropbox no ha retornat el fitxer.',
+  'source.failed.onedrive-not-available':
+    'Aquest fitxer de OneDrive no és públic o ja no existeix. Comparteix-lo amb «Qualsevol persona amb l’enllaç».',
+  'source.failed.onedrive-network': 'No s’ha pogut connectar amb OneDrive.',
+  'source.failed.onedrive-unexpected-response': 'OneDrive no ha retornat el fitxer.',
 
   'errors.network':
     "No s'ha pogut connectar amb el servidor de LAMB. Comprova l'URL i que estigui en marxa.",

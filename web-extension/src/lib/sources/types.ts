@@ -118,7 +118,13 @@ export type FailureReason =
   /** Dropbox could not be reached. */
   | 'dropbox-network'
   /** Dropbox answered, but not with the file. */
-  | 'dropbox-unexpected-response';
+  | 'dropbox-unexpected-response'
+  /** The OneDrive file is not shared with everyone, or is gone. */
+  | 'onedrive-not-available'
+  /** OneDrive could not be reached. */
+  | 'onedrive-network'
+  /** OneDrive answered, but not with the file. */
+  | 'onedrive-unexpected-response';
 
 export class SourceError extends Error {
   constructor(readonly reason: FailureReason) {

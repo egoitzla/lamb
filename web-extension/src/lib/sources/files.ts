@@ -36,3 +36,19 @@ export function filenameFor(title: string, extension: string): string {
   if (name.toLowerCase().endsWith(suffix)) return name;
   return `${name || 'document'}${suffix}`;
 }
+
+/**
+ * The file name in a `Content-Disposition` header, or null. The encoded form comes
+ * first: the plain one may lack spaces and accents.
+ */
+export function filenameFromHeader(header: string | null): string | null {
+  const encoded = /filename\*=UTF-8''([^;]+)/i.exec(header ?? '')?.[1];
+  if (encoded) {
+    try {
+      return decodeURIComponent(encoded.trim());
+    } catch {
+      // Badly encoded: use the plain one.
+    }
+  }
+  return /filename="([^"]+)"/i.exec(header ?? '')?.[1] ?? null;
+}

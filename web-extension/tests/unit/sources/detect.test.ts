@@ -20,12 +20,13 @@ function module(modname: string, cmid = 76): CourseModule {
 }
 
 describe('registry', () => {
-  it('supports files stored in Moodle and links to Google documents and Dropbox', () => {
+  it('supports files stored in Moodle and links to Google, Dropbox and OneDrive', () => {
     expect(RESOLVERS.map((resolver) => resolver.modname)).toEqual(['resource', 'url']);
     expect(DETECTORS.map((detector) => detector.kind)).toEqual([
       'moodle-file',
       'google-docs',
       'dropbox',
+      'onedrive',
     ]);
   });
 
@@ -75,6 +76,19 @@ describe('detectModule', () => {
       status: 'detected',
       kind: 'dropbox',
       target: { type: 'link', url },
+    });
+  });
+
+  it('tells the type of a linked file LAMB cannot take', async () => {
+    mockMoodleFetch((url) =>
+      url.includes('microsoftpersonalcontent')
+        ? { headers: { 'content-disposition': 'attachment; filename="a.zip"' } }
+        : { body: linkPageHtml('https://1drv.ms/u/c/3c18a420/IQCf-8smTWADQbmO-Ipq8sS7') },
+    );
+    expect(await detectModule(module('url'))).toMatchObject({
+      status: 'unsupported',
+      reason: 'target',
+      file: { extension: 'zip' },
     });
   });
 

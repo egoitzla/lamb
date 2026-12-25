@@ -151,6 +151,7 @@ export const es: Messages = {
   'resources.kind.moodle-file': 'Fichero de Moodle',
   'resources.kind.google-docs': 'Documento de Google',
   'resources.kind.dropbox': 'Fichero de Dropbox',
+  'resources.kind.onedrive': 'Fichero de OneDrive',
   'resources.tryDownload': 'Probar descarga',
   'resources.downloading': 'Descargando…',
   'resources.save': 'Guardar {filename}',
@@ -172,6 +173,10 @@ export const es: Messages = {
     'Este fichero de Dropbox no es público o ya no existe. Compártelo con «Cualquier persona que tenga el enlace».',
   'source.failed.dropbox-network': 'No se ha podido conectar con Dropbox.',
   'source.failed.dropbox-unexpected-response': 'Dropbox no ha devuelto el fichero.',
+  'source.failed.onedrive-not-available':
+    'Este fichero de OneDrive no es público o ya no existe. Compártelo con «Cualquier persona con el vínculo».',
+  'source.failed.onedrive-network': 'No se ha podido conectar con OneDrive.',
+  'source.failed.onedrive-unexpected-response': 'OneDrive no ha devuelto el fichero.',
 
   'errors.network':
     'No se ha podido conectar con el servidor de LAMB. Comprueba la URL y que esté en marcha.',

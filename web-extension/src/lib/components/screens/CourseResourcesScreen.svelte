@@ -38,6 +38,7 @@
     'moodle-file': 'resources.kind.moodle-file',
     'google-docs': 'resources.kind.google-docs',
     dropbox: 'resources.kind.dropbox',
+    onedrive: 'resources.kind.onedrive',
   };
 
   const FAILURE_MESSAGES: Record<FailureReason, MessageKey> = {
@@ -53,6 +54,9 @@
     'dropbox-not-available': 'source.failed.dropbox-not-available',
     'dropbox-network': 'source.failed.dropbox-network',
     'dropbox-unexpected-response': 'source.failed.dropbox-unexpected-response',
+    'onedrive-not-available': 'source.failed.onedrive-not-available',
+    'onedrive-network': 'source.failed.onedrive-network',
+    'onedrive-unexpected-response': 'source.failed.onedrive-unexpected-response',
   };
 
   /** `245 kB`, `1.2 MB`, in the interface language. */
@@ -66,8 +70,9 @@
       if (detection.reason === 'module-type') {
         return `${t('resources.unsupportedModule')} · ${module.modname}`;
       }
-      if (detection.target?.type === 'link') return t('source.unsupportedLink');
-      const ext = detection.target?.extension;
+      const { target, file } = detection;
+      if (target?.type === 'link' && !file) return t('source.unsupportedLink');
+      const ext = file?.extension ?? (target?.type === 'file' ? target.extension : '');
       return ext ? `${t('resources.unsupportedFile')} · .${ext}` : t('resources.unsupportedFile');
     }
     const { target, file } = detection;

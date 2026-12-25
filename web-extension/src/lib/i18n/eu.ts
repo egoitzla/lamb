@@ -152,6 +152,7 @@ export const eu: Messages = {
   'resources.kind.moodle-file': 'Moodleko fitxategia',
   'resources.kind.google-docs': 'Googleko dokumentua',
   'resources.kind.dropbox': 'Dropboxeko fitxategia',
+  'resources.kind.onedrive': 'OneDriveko fitxategia',
   'resources.tryDownload': 'Probatu deskarga',
   'resources.downloading': 'Deskargatzen…',
   'resources.save': 'Gorde {filename}',
@@ -173,6 +174,10 @@ export const eu: Messages = {
     'Dropboxeko fitxategi hau ez da publikoa edo jada ez dago. Partekatu «Esteka duen edonor» aukerarekin.',
   'source.failed.dropbox-network': 'Ezin izan da Dropboxekin konektatu.',
   'source.failed.dropbox-unexpected-response': 'Dropboxek ez du fitxategia itzuli.',
+  'source.failed.onedrive-not-available':
+    'OneDriveko fitxategi hau ez da publikoa edo jada ez dago. Partekatu «Esteka duen edonor» aukerarekin.',
+  'source.failed.onedrive-network': 'Ezin izan da OneDriverekin konektatu.',
+  'source.failed.onedrive-unexpected-response': 'OneDrivek ez du fitxategia itzuli.',
 
   'errors.network':
     'Ezin izan da LAMB zerbitzariarekin konektatu. Egiaztatu URLa eta zerbitzaria martxan dagoela.',

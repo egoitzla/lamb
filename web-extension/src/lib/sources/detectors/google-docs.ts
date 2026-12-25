@@ -9,7 +9,8 @@
  * Not taken: documents "published to the web" (`/d/e/…/pub`), which have no export,
  * Google Forms, and files or folders of Drive.
  */
-import { filenameFor } from '../files';
+import { filenameFor, filenameFromHeader } from '../files';
+import { siteAnswers } from '../outside-http';
 import {
   SourceError,
   type Acquired,
@@ -69,26 +70,14 @@ function documentOf(target: Target): GoogleDocument | null {
   return target.type === 'link' ? parseGoogleUrl(target.url) : null;
 }
 
-/**
- * Why a request failed without an answer. For a document that is not public Google
- * redirects to its login page, which the extension cannot read, and that looks the
- * same as having no connection. Without following the redirect, the first one answers.
- */
-async function unansweredReason(url: string): Promise<'google-not-public' | 'google-network'> {
-  try {
-    await fetch(url, { credentials: 'omit', redirect: 'manual' });
-    return 'google-not-public';
-  } catch {
-    return 'google-network';
-  }
-}
-
 async function fetchExport(url: string, method: 'GET' | 'HEAD'): Promise<Response> {
   let response: Response;
   try {
     response = await fetch(url, { method, credentials: 'omit', redirect: 'follow' });
   } catch {
-    throw new SourceError(await unansweredReason(url));
+    throw new SourceError(
+      (await siteAnswers(url, 'omit')) ? 'google-not-public' : 'google-network',
+    );
   }
   // 403 also when the owner does not let viewers download it.
   if (response.status === 401 || response.status === 403) {
@@ -99,22 +88,6 @@ async function fetchExport(url: string, method: 'GET' | 'HEAD'): Promise<Respons
   }
   if (!response.ok) throw new SourceError('google-unexpected-response');
   return response;
-}
-
-/**
- * The file name in a `Content-Disposition` header, or null. The encoded form comes
- * first: Google drops spaces and accents from the plain one.
- */
-export function filenameFromHeader(header: string | null): string | null {
-  const encoded = /filename\*=UTF-8''([^;]+)/i.exec(header ?? '')?.[1];
-  if (encoded) {
-    try {
-      return decodeURIComponent(encoded.trim());
-    } catch {
-      // Badly encoded: use the plain one.
-    }
-  }
-  return /filename="([^"]+)"/i.exec(header ?? '')?.[1] ?? null;
 }
 
 /** The exported file: the title of the document in Google, or else the activity's name. */

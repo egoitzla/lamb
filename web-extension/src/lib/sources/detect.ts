@@ -3,6 +3,7 @@
  * its module type, then find the detector of its target.
  */
 import type { CourseModule } from '../moodle/course-modules';
+import { FILE_EXTENSIONS } from './files';
 import { detectorFor, detectorOfKind, resolverFor, type SourceKind } from './registry';
 import { SourceError, type Acquired, type ExpectedFile, type FailureReason, type Target } from './types';
 
@@ -18,11 +19,13 @@ export type Detection =
       status: 'unsupported';
       /**
        * `module-type`: no resolver for the module type.
-       * `target`: no detector for what is behind it.
+       * `target`: no detector for what is behind it, or a file type LAMB cannot take.
        */
       reason: 'module-type' | 'target';
       /** What is behind the activity, when it could be resolved. */
       target?: Target;
+      /** The file, when its type is the reason. */
+      file?: ExpectedFile;
     }
   | { status: 'failed'; reason: FailureReason };
 
@@ -51,6 +54,10 @@ export async function detectModule(module: CourseModule): Promise<Detection> {
   if (!detector) return { status: 'unsupported', reason: 'target', target };
   try {
     const file = await detector.expectedFile(target);
+    // Some links do not tell the type of file until the source is asked.
+    if (file && !FILE_EXTENSIONS.includes(file.extension)) {
+      return { status: 'unsupported', reason: 'target', target, file };
+    }
     return { status: 'detected', kind: detector.kind, target, file };
   } catch (error) {
     return failure(error);

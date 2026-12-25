@@ -180,7 +180,8 @@ describe('AddMaterials', () => {
       const { materials } = await loadedWithDoc({ status: 401 });
       expect(materials.items[0]!.detection).toEqual({
         status: 'failed',
-        reason: 'google-not-public',
+        reason: 'not-available',
+        kind: 'google-docs',
       });
       expect(canAdd(materials.items[0]!)).toBe(false);
     });
@@ -208,7 +209,7 @@ describe('AddMaterials', () => {
     const { materials, fetch } = await loaded({ download: { url: LOGIN_URL, body: '<html>' } });
     materials.toggle(materials.items[0]!);
     await materials.add();
-    expect(materials.items[0]!.upload).toMatchObject({ status: 'failed', reason: 'moodle-login' });
+    expect(materials.items[0]!.upload).toMatchObject({ status: 'failed', reason: 'login-required' });
     expect(ingestCalls(fetch)).toHaveLength(0);
   });
 

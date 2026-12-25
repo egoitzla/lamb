@@ -93,7 +93,7 @@ describe('oneDriveDetector', () => {
   ])('takes %s as a file that is not available', async (_what, answer) => {
     mockMoodleFetch(() => answer);
     await expect(oneDriveDetector.expectedFile(SHARED)).rejects.toMatchObject({
-      reason: 'onedrive-not-available',
+      reason: 'not-available',
     });
   });
 
@@ -103,7 +103,7 @@ describe('oneDriveDetector', () => {
       return {};
     });
     await expect(oneDriveDetector.expectedFile(SHARED)).rejects.toMatchObject({
-      reason: 'onedrive-not-available',
+      reason: 'not-available',
     });
   });
 
@@ -112,11 +112,11 @@ describe('oneDriveDetector', () => {
       throw new TypeError('Failed to fetch');
     });
     await expect(oneDriveDetector.acquire(SHARED)).rejects.toMatchObject({
-      reason: 'onedrive-network',
+      reason: 'network',
     });
     mockMoodleFetch(() => ({ status: 500 }));
     await expect(oneDriveDetector.acquire(SHARED)).rejects.toMatchObject({
-      reason: 'onedrive-unexpected-response',
+      reason: 'unexpected-response',
     });
   });
 });

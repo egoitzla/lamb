@@ -53,6 +53,6 @@ describe('urlResolver', () => {
 
   it('rejects when the Moodle session is over', async () => {
     mockMoodleFetch(() => ({ url: LOGIN_URL }));
-    await expect(urlResolver.resolve(MODULE)).rejects.toMatchObject({ reason: 'moodle-login' });
+    await expect(urlResolver.resolve(MODULE)).rejects.toMatchObject({ reason: 'login-required' });
   });
 });

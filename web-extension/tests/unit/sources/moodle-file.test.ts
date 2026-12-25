@@ -65,6 +65,6 @@ describe('moodleFileDetector', () => {
     mockMoodleFetch(() => ({ url: LOGIN_URL }));
     const error = await moodleFileDetector.acquire(PDF).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(SourceError);
-    expect((error as SourceError).reason).toBe('moodle-login');
+    expect((error as SourceError).reason).toBe('login-required');
   });
 });

@@ -123,10 +123,6 @@ export const es: Messages = {
   'add.doneSome': '{failed} de {total} no se han podido añadir. Reinténtalos o vuelve a la base.',
   'add.backToKb': 'Volver a la base de conocimiento',
   'add.ownerOnly': 'Solo su propietario puede añadir materiales a una base compartida.',
-  'add.failed.moodle-login': 'Tu sesión de Moodle ha terminado. Vuelve a entrar en Moodle y pulsa Reintentar.',
-  'add.failed.not-found': 'Moodle no lo encuentra, o no tienes acceso.',
-  'add.failed.network': 'No se ha podido conectar con Moodle.',
-  'add.failed.unexpected-response': 'Moodle no ha devuelto el fichero.',
 
   'teacher.checking': 'Comprobando Moodle…',
   'teacher.yes': 'Eres docente en este curso de Moodle',
@@ -157,26 +153,20 @@ export const es: Messages = {
   'resources.save': 'Guardar {filename}',
   'resources.openLink': 'Abrir enlace',
   'resources.retry': 'Reintentar',
-  'resources.failed.moodle-login': 'Tu sesión de Moodle ha terminado. Vuelve a entrar en Moodle.',
-  'resources.failed.not-found': 'Moodle no lo encuentra, o no tienes acceso.',
-  'resources.failed.network': 'No se ha podido conectar con Moodle.',
-  'resources.failed.unexpected-response': 'Moodle no ha devuelto el fichero.',
 
   'source.unsupportedLink': 'Enlace no compatible todavía',
+  // Failures of any source; `{source}` is its name.
+  'source.failed.login-required':
+    'Tu sesión de {source} ha terminado. Vuelve a entrar y reinténtalo.',
+  'source.failed.not-found': '{source} no lo encuentra, o no tienes acceso.',
+  'source.failed.not-available':
+    'Este fichero de {source} no es público o ya no existe. Compártelo con cualquiera que tenga el enlace.',
+  'source.failed.network': 'No se ha podido conectar con {source}.',
+  'source.failed.unexpected-response': '{source} no ha devuelto el fichero.',
   'source.failed.link-unreadable': 'LAMB no puede leer a dónde lleva este enlace.',
-  'source.failed.google-not-public':
+  // Failures a source explains with its own words.
+  'source.google-docs.not-available':
     'Este documento de Google no es público, o su propietario no permite descargarlo. Compártelo con «Cualquier persona con el enlace».',
-  'source.failed.google-not-found': 'Google no encuentra este documento.',
-  'source.failed.google-network': 'No se ha podido conectar con Google.',
-  'source.failed.google-unexpected-response': 'Google no ha devuelto el documento.',
-  'source.failed.dropbox-not-available':
-    'Este fichero de Dropbox no es público o ya no existe. Compártelo con «Cualquier persona que tenga el enlace».',
-  'source.failed.dropbox-network': 'No se ha podido conectar con Dropbox.',
-  'source.failed.dropbox-unexpected-response': 'Dropbox no ha devuelto el fichero.',
-  'source.failed.onedrive-not-available':
-    'Este fichero de OneDrive no es público o ya no existe. Compártelo con «Cualquier persona con el vínculo».',
-  'source.failed.onedrive-network': 'No se ha podido conectar con OneDrive.',
-  'source.failed.onedrive-unexpected-response': 'OneDrive no ha devuelto el fichero.',
 
   'errors.network':
     'No se ha podido conectar con el servidor de LAMB. Comprueba la URL y que esté en marcha.',

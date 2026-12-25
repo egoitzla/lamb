@@ -76,17 +76,17 @@ async function fetchExport(url: string, method: 'GET' | 'HEAD'): Promise<Respons
     response = await fetch(url, { method, credentials: 'omit', redirect: 'follow' });
   } catch {
     throw new SourceError(
-      (await siteAnswers(url, 'omit')) ? 'google-not-public' : 'google-network',
+      (await siteAnswers(url, 'omit')) ? 'not-available' : 'network',
     );
   }
   // 403 also when the owner does not let viewers download it.
   if (response.status === 401 || response.status === 403) {
-    throw new SourceError('google-not-public');
+    throw new SourceError('not-available');
   }
   if (response.status === 404 || response.status === 410) {
-    throw new SourceError('google-not-found');
+    throw new SourceError('not-found');
   }
-  if (!response.ok) throw new SourceError('google-unexpected-response');
+  if (!response.ok) throw new SourceError('unexpected-response');
   return response;
 }
 
@@ -99,6 +99,9 @@ function exportedFile(document: GoogleDocument, target: LinkTarget, response: Re
 
 export const googleDocsDetector = {
   kind: 'google-docs',
+  name: 'Google',
+  // Its owner may also have turned downloads off.
+  failureMessages: { 'not-available': 'source.google-docs.not-available' },
   // As for the Office files stored in Moodle.
   preferredPlugins: ['markitdown_ingest'],
   allowFallback: true,
@@ -116,17 +119,17 @@ export const googleDocsDetector = {
 
   async acquire(target: Target): Promise<Acquired> {
     const document = documentOf(target);
-    if (!document || target.type !== 'link') throw new SourceError('google-unexpected-response');
+    if (!document || target.type !== 'link') throw new SourceError('unexpected-response');
 
     const response = await fetchExport(exportUrl(document), 'GET');
     let blob: Blob;
     try {
       blob = await response.blob();
     } catch {
-      throw new SourceError('google-network');
+      throw new SourceError('network');
     }
     // A page of Google (an error, a notice) instead of the file.
-    if (blob.type.startsWith('text/html')) throw new SourceError('google-unexpected-response');
+    if (blob.type.startsWith('text/html')) throw new SourceError('unexpected-response');
     return {
       type: 'file',
       blob,

@@ -124,10 +124,6 @@ export const eu: Messages = {
   'add.doneSome': '{total} materialetatik {failed} ezin izan dira gehitu. Saiatu berriro, edo itzuli ezagutza-basera.',
   'add.backToKb': 'Itzuli ezagutza-basera',
   'add.ownerOnly': 'Partekatutako ezagutza-base bati jabeak bakarrik gehi diezazkioke materialak.',
-  'add.failed.moodle-login': 'Moodleko saioa amaitu da. Sartu berriro Moodlen eta sakatu Saiatu berriro.',
-  'add.failed.not-found': 'Moodlek ez du aurkitzen, edo ez duzu sarbiderik.',
-  'add.failed.network': 'Ezin izan da Moodlerekin konektatu.',
-  'add.failed.unexpected-response': 'Moodlek ez du fitxategia itzuli.',
 
   'teacher.checking': 'Moodle egiaztatzen…',
   'teacher.yes': 'Moodle ikastaro honetako irakaslea zara',
@@ -158,26 +154,19 @@ export const eu: Messages = {
   'resources.save': 'Gorde {filename}',
   'resources.openLink': 'Ireki esteka',
   'resources.retry': 'Saiatu berriro',
-  'resources.failed.moodle-login': 'Moodleko saioa amaitu da. Sartu berriro Moodlen.',
-  'resources.failed.not-found': 'Moodlek ez du aurkitzen, edo ez duzu sarbiderik.',
-  'resources.failed.network': 'Ezin izan da Moodlerekin konektatu.',
-  'resources.failed.unexpected-response': 'Moodlek ez du fitxategia itzuli.',
 
   'source.unsupportedLink': 'Esteka hau oraindik ez da bateragarria',
+  // Failures of any source; `{source}` is its name, which takes no case endings here.
+  'source.failed.login-required': '{source}: saioa amaitu da. Sartu berriro eta saiatu berriz.',
+  'source.failed.not-found': '{source}: ez da aurkitu, edo ez duzu sarbiderik.',
+  'source.failed.not-available':
+    '{source}: fitxategi hau ez da publikoa edo jada ez dago. Partekatu esteka duen edonorekin.',
+  'source.failed.network': '{source}: ezin izan da konektatu.',
+  'source.failed.unexpected-response': '{source}: ez da fitxategia jaso.',
   'source.failed.link-unreadable': 'LAMBek ezin du irakurri nora doan esteka hau.',
-  'source.failed.google-not-public':
+  // Failures a source explains with its own words.
+  'source.google-docs.not-available':
     'Googleko dokumentu hau ez da publikoa, edo jabeak ez du deskargatzen uzten. Partekatu «Esteka duen edonor» aukerarekin.',
-  'source.failed.google-not-found': 'Googlek ez du dokumentu hau aurkitzen.',
-  'source.failed.google-network': 'Ezin izan da Googlerekin konektatu.',
-  'source.failed.google-unexpected-response': 'Googlek ez du dokumentua itzuli.',
-  'source.failed.dropbox-not-available':
-    'Dropboxeko fitxategi hau ez da publikoa edo jada ez dago. Partekatu «Esteka duen edonor» aukerarekin.',
-  'source.failed.dropbox-network': 'Ezin izan da Dropboxekin konektatu.',
-  'source.failed.dropbox-unexpected-response': 'Dropboxek ez du fitxategia itzuli.',
-  'source.failed.onedrive-not-available':
-    'OneDriveko fitxategi hau ez da publikoa edo jada ez dago. Partekatu «Esteka duen edonor» aukerarekin.',
-  'source.failed.onedrive-network': 'Ezin izan da OneDriverekin konektatu.',
-  'source.failed.onedrive-unexpected-response': 'OneDrivek ez du fitxategia itzuli.',
 
   'errors.network':
     'Ezin izan da LAMB zerbitzariarekin konektatu. Egiaztatu URLa eta zerbitzaria martxan dagoela.',

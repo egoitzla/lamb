@@ -102,7 +102,7 @@ async function request(
   method: 'GET' | 'HEAD',
 ): Promise<{ response: Response; file: ExpectedFile }> {
   const shared = target.type === 'link' ? parseOneDriveUrl(target.url) : null;
-  if (!shared) throw new SourceError('onedrive-unexpected-response');
+  if (!shared) throw new SourceError('unexpected-response');
   const { downloadUrl, credentials } = shared;
 
   let response: Response;
@@ -110,26 +110,27 @@ async function request(
     response = await fetch(downloadUrl, { method, credentials, redirect: 'follow' });
   } catch {
     throw new SourceError(
-      (await siteAnswers(downloadUrl, credentials)) ? 'onedrive-not-available' : 'onedrive-network',
+      (await siteAnswers(downloadUrl, credentials)) ? 'not-available' : 'network',
     );
   }
   if ([401, 403, 404, 410].includes(response.status)) {
-    throw new SourceError('onedrive-not-available');
+    throw new SourceError('not-available');
   }
-  if (!response.ok) throw new SourceError('onedrive-unexpected-response');
+  if (!response.ok) throw new SourceError('unexpected-response');
 
   const name = nameOf(response);
   const extension = name ? extensionOf(name) : '';
   const isPage = response.headers.get('content-type')?.startsWith('text/html');
   // A page of OneDrive (a login, a notice, a viewer) instead of the file.
   if (!name || !extension || extension === 'aspx' || (isPage && !/^html?$/.test(extension))) {
-    throw new SourceError('onedrive-not-available');
+    throw new SourceError('not-available');
   }
   return { response, file: { filename: filenameFor(name, extension), extension } };
 }
 
 export const oneDriveDetector = {
   kind: 'onedrive',
+  name: 'OneDrive',
   // As for the same files stored in Moodle.
   preferredPlugins: ['markitdown_ingest', 'simple_ingest'],
   allowFallback: true,
@@ -149,7 +150,7 @@ export const oneDriveDetector = {
     try {
       blob = await response.blob();
     } catch {
-      throw new SourceError('onedrive-network');
+      throw new SourceError('network');
     }
     return {
       type: 'file',

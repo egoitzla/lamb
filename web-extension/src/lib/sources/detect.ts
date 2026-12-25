@@ -27,14 +27,20 @@ export type Detection =
       /** The file, when its type is the reason. */
       file?: ExpectedFile;
     }
-  | { status: 'failed'; reason: FailureReason };
+  | {
+      status: 'failed';
+      reason: FailureReason;
+      /** Source that failed; null if Moodle did, before knowing the source. */
+      kind: SourceKind | null;
+    };
 
-function failure(error: unknown): Detection {
+function failure(error: unknown, kind: SourceKind | null): Detection {
   // Anything else is a bug in a resolver; it must not stop the other activities.
   if (!(error instanceof SourceError)) console.warn('[LAMB] Detection failed:', error);
   return {
     status: 'failed',
     reason: error instanceof SourceError ? error.reason : 'unexpected-response',
+    kind,
   };
 }
 
@@ -47,7 +53,7 @@ export async function detectModule(module: CourseModule): Promise<Detection> {
   try {
     target = await resolver.resolve(module);
   } catch (error) {
-    return failure(error);
+    return failure(error, null);
   }
 
   const detector = detectorFor(target);
@@ -60,7 +66,7 @@ export async function detectModule(module: CourseModule): Promise<Detection> {
     }
     return { status: 'detected', kind: detector.kind, target, file };
   } catch (error) {
-    return failure(error);
+    return failure(error, detector.kind);
   }
 }
 

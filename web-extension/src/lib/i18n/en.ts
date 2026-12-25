@@ -125,10 +125,6 @@ export const en = {
   'add.doneSome': '{failed} of {total} could not be added. Retry them, or go back to the knowledge base.',
   'add.backToKb': 'Back to the knowledge base',
   'add.ownerOnly': 'Only its owner can add materials to a shared knowledge base.',
-  'add.failed.moodle-login': 'Your Moodle session has ended. Log in to Moodle again and retry.',
-  'add.failed.not-found': 'Moodle cannot find it, or you have no access.',
-  'add.failed.network': 'Could not connect to Moodle.',
-  'add.failed.unexpected-response': 'Moodle did not return the file.',
 
   'teacher.checking': 'Checking Moodle…',
   'teacher.yes': 'You are a teacher in this Moodle course',
@@ -159,26 +155,19 @@ export const en = {
   'resources.save': 'Save {filename}',
   'resources.openLink': 'Open link',
   'resources.retry': 'Try again',
-  'resources.failed.moodle-login': 'Your Moodle session is over. Log in to Moodle again.',
-  'resources.failed.not-found': 'Moodle could not find it, or you cannot see it.',
-  'resources.failed.network': 'Could not reach Moodle.',
-  'resources.failed.unexpected-response': 'Moodle did not answer with the file.',
 
   'source.unsupportedLink': 'Link not supported yet',
+  // Failures of any source; `{source}` is its name.
+  'source.failed.login-required': 'Your {source} session has ended. Log in again and retry.',
+  'source.failed.not-found': '{source} cannot find it, or you have no access.',
+  'source.failed.not-available':
+    'This {source} file is not public or no longer exists. Share it with anyone who has the link.',
+  'source.failed.network': 'Could not connect to {source}.',
+  'source.failed.unexpected-response': '{source} did not return the file.',
   'source.failed.link-unreadable': 'LAMB cannot read where this link goes.',
-  'source.failed.google-not-public':
+  // Failures a source explains with its own words.
+  'source.google-docs.not-available':
     'This Google document is not public, or its owner does not allow downloading it. Share it with “Anyone with the link”.',
-  'source.failed.google-not-found': 'Google cannot find this document.',
-  'source.failed.google-network': 'Could not connect to Google.',
-  'source.failed.google-unexpected-response': 'Google did not return the document.',
-  'source.failed.dropbox-not-available':
-    'This Dropbox file is not public or no longer exists. Share it with “Anyone with this link”.',
-  'source.failed.dropbox-network': 'Could not connect to Dropbox.',
-  'source.failed.dropbox-unexpected-response': 'Dropbox did not return the file.',
-  'source.failed.onedrive-not-available':
-    'This OneDrive file is not public or no longer exists. Share it with “Anyone with the link”.',
-  'source.failed.onedrive-network': 'Could not connect to OneDrive.',
-  'source.failed.onedrive-unexpected-response': 'OneDrive did not return the file.',
 
   'errors.network': 'Could not reach the LAMB server. Check the URL and that it is running.',
   'errors.sessionExpired': 'Your session has expired. Please log in again.',

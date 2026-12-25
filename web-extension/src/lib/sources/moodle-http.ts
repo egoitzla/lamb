@@ -26,7 +26,7 @@ export async function fetchFromMoodle(url: string, init: RequestInit = {}): Prom
   } catch {
     throw new SourceError('network');
   }
-  if (isMoodleLoginUrl(response.url)) throw new SourceError('moodle-login');
+  if (isMoodleLoginUrl(response.url)) throw new SourceError('login-required');
   if (response.status === 403 || response.status === 404) throw new SourceError('not-found');
   if (!response.ok) throw new SourceError('unexpected-response');
   return response;

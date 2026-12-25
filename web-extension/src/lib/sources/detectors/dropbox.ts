@@ -61,6 +61,7 @@ function fileOf(target: Target): DropboxFile | null {
 
 export const dropboxDetector = {
   kind: 'dropbox',
+  name: 'Dropbox',
   // As for the same files stored in Moodle.
   preferredPlugins: ['markitdown_ingest', 'simple_ingest'],
   allowFallback: true,
@@ -77,7 +78,7 @@ export const dropboxDetector = {
 
   async acquire(target: Target): Promise<Acquired> {
     const file = fileOf(target);
-    if (!file) throw new SourceError('dropbox-unexpected-response');
+    if (!file) throw new SourceError('unexpected-response');
 
     let response: Response;
     let blob: Blob;
@@ -85,15 +86,15 @@ export const dropboxDetector = {
       response = await fetch(file.downloadUrl, { credentials: 'omit', redirect: 'follow' });
       blob = await response.blob();
     } catch {
-      throw new SourceError('dropbox-network');
+      throw new SourceError('network');
     }
     if ([401, 403, 404, 410].includes(response.status)) {
-      throw new SourceError('dropbox-not-available');
+      throw new SourceError('not-available');
     }
-    if (!response.ok) throw new SourceError('dropbox-unexpected-response');
+    if (!response.ok) throw new SourceError('unexpected-response');
     // For a file that is private or gone, Dropbox answers 200 with a page that says so.
     // Files, HTML ones too, come as `application/binary`.
-    if (blob.type.startsWith('text/html')) throw new SourceError('dropbox-not-available');
+    if (blob.type.startsWith('text/html')) throw new SourceError('not-available');
 
     return {
       type: 'file',

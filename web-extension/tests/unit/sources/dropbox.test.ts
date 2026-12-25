@@ -83,13 +83,13 @@ describe('dropboxDetector', () => {
       body: '<p>',
     }));
     await expect(dropboxDetector.acquire(FILE)).rejects.toMatchObject({
-      reason: 'dropbox-not-available',
+      reason: 'not-available',
     });
   });
 
   it.each([
-    [404, 'dropbox-not-available'],
-    [429, 'dropbox-unexpected-response'],
+    [404, 'not-available'],
+    [429, 'unexpected-response'],
   ])('tells what a %i means', async (status, reason) => {
     mockMoodleFetch(() => ({ status }));
     await expect(dropboxDetector.acquire(FILE)).rejects.toMatchObject({ reason });
@@ -100,7 +100,7 @@ describe('dropboxDetector', () => {
       throw new TypeError('Failed to fetch');
     });
     await expect(dropboxDetector.acquire(FILE)).rejects.toMatchObject({
-      reason: 'dropbox-network',
+      reason: 'network',
     });
   });
 });

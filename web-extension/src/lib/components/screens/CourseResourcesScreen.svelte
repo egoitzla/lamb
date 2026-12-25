@@ -1,13 +1,11 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { formatSize as formatBytes } from '../../format';
-  import type { MessageKey } from '../../i18n/en';
   import { i18n, t } from '../../i18n/index.svelte';
   import { paths } from '../../navigation/paths';
   import { getSessionContext } from '../../session/context';
   import { CourseResources, type ResourceItem } from '../../sources/course-resources.svelte';
-  import type { SourceKind } from '../../sources/registry';
-  import type { FailureReason } from '../../sources/types';
+  import { failureMessage } from '../../sources/failure-message';
   import { watchActivePage } from '../../teacher';
   import AccountMenu from '../AccountMenu.svelte';
   import BackButton from '../BackButton.svelte';
@@ -34,38 +32,13 @@
     };
   });
 
-  const KIND_LABELS: Record<SourceKind, MessageKey> = {
-    'moodle-file': 'resources.kind.moodle-file',
-    'google-docs': 'resources.kind.google-docs',
-    dropbox: 'resources.kind.dropbox',
-    onedrive: 'resources.kind.onedrive',
-  };
-
-  const FAILURE_MESSAGES: Record<FailureReason, MessageKey> = {
-    'moodle-login': 'resources.failed.moodle-login',
-    'not-found': 'resources.failed.not-found',
-    network: 'resources.failed.network',
-    'unexpected-response': 'resources.failed.unexpected-response',
-    'link-unreadable': 'source.failed.link-unreadable',
-    'google-not-public': 'source.failed.google-not-public',
-    'google-not-found': 'source.failed.google-not-found',
-    'google-network': 'source.failed.google-network',
-    'google-unexpected-response': 'source.failed.google-unexpected-response',
-    'dropbox-not-available': 'source.failed.dropbox-not-available',
-    'dropbox-network': 'source.failed.dropbox-network',
-    'dropbox-unexpected-response': 'source.failed.dropbox-unexpected-response',
-    'onedrive-not-available': 'source.failed.onedrive-not-available',
-    'onedrive-network': 'source.failed.onedrive-network',
-    'onedrive-unexpected-response': 'source.failed.onedrive-unexpected-response',
-  };
-
   /** `245 kB`, `1.2 MB`, in the interface language. */
   const formatSize = (bytes: number) => formatBytes(bytes, i18n.locale);
 
   /** Second line of an activity: what it is, or why it cannot be used. */
   function describe({ module, detection }: ResourceItem): string {
     if (!detection) return t('resources.detecting');
-    if (detection.status === 'failed') return t(FAILURE_MESSAGES[detection.reason]);
+    if (detection.status === 'failed') return failureMessage(detection.reason, detection.kind);
     if (detection.status === 'unsupported') {
       if (detection.reason === 'module-type') {
         return `${t('resources.unsupportedModule')} · ${module.modname}`;
@@ -76,7 +49,7 @@
       return ext ? `${t('resources.unsupportedFile')} · .${ext}` : t('resources.unsupportedFile');
     }
     const { target, file } = detection;
-    const parts = [t(KIND_LABELS[detection.kind])];
+    const parts = [t(`resources.kind.${detection.kind}`)];
     if (file?.extension) parts.unshift(file.extension.toUpperCase());
     if (target.type === 'file' && target.size !== null) parts.push(formatSize(target.size));
     return parts.join(' · ');
@@ -136,7 +109,7 @@
               </span>
             </span>
 
-            {#if detected}
+            {#if item.detection?.status === 'detected'}
               {#if item.download.status === 'done'}
                 <a
                   class="flex min-h-10 items-center gap-2 self-start rounded-lg px-1 text-sm font-semibold text-success-fg hover:underline focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-accent"
@@ -171,7 +144,7 @@
               {:else}
                 {#if item.download.status === 'failed'}
                   <p class="text-xs text-danger-fg" role="alert">
-                    {t(FAILURE_MESSAGES[item.download.reason])}
+                    {failureMessage(item.download.reason, item.detection.kind)}
                   </p>
                 {/if}
                 <button

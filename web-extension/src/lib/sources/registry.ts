@@ -5,7 +5,8 @@
  * - New Moodle module type (e.g. `folder`, `page`): write a `ModuleResolver` and add
  *   it to `RESOLVERS`.
  * - New source (e.g. YouTube): write a `SourceDetector` and add it to
- *   `DETECTORS`, ahead of the more general ones: the first that accepts wins.
+ *   `DETECTORS`, ahead of the more general ones: the first that accepts wins. It also
+ *   needs its label in the translations: `resources.kind.<kind>`.
  * - New file type, wherever it is stored: add its extension to `FILE_EXTENSIONS`.
  */
 import type { CourseModule } from '../moodle/course-modules';

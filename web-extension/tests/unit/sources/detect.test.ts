@@ -65,7 +65,8 @@ describe('detectModule', () => {
     );
     expect(await detectModule(module('url'))).toEqual({
       status: 'failed',
-      reason: 'google-not-public',
+      reason: 'not-available',
+      kind: 'google-docs',
     });
   });
 
@@ -126,6 +127,8 @@ describe('detectModule', () => {
     expect(await detectModule(module('resource'))).toEqual({
       status: 'failed',
       reason: 'not-found',
+      // Moodle failed: what is behind the activity is not known yet.
+      kind: null,
     });
   });
 });

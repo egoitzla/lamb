@@ -11,6 +11,7 @@
  * A YouTube video and a Google Doc are both a `url` module in Moodle, so what a
  * resource is can only be known once its target is resolved.
  */
+import type { MessageKey } from '../i18n/en';
 import type { CourseModule } from '../moodle/course-modules';
 
 /** A file served by Moodle. */
@@ -69,6 +70,10 @@ export interface ModuleResolver {
 /** Recognises one source and knows how to get its content. */
 export interface SourceDetector {
   readonly kind: string;
+  /** Name of the service, for the messages: `Dropbox`. Not translated. */
+  readonly name: string;
+  /** Texts of its own for the failures the common ones do not explain well enough. */
+  readonly failureMessages?: Partial<Record<FailureReason, MessageKey>>;
   /**
    * Ingestion plugins of the KB server for this source, best first. The first one
    * the server has and that takes the content is used (see `resolvePlugin`).
@@ -93,38 +98,24 @@ export interface SourceDetector {
   acquire(target: Target): Promise<Acquired>;
 }
 
-/** Why a resource could not be resolved or fetched. */
+/**
+ * What went wrong, whatever the source: which one failed is known by who called it.
+ * Add a reason only for something new that can happen, never for a new source; a
+ * source that needs to explain one better declares it in its `failureMessages`.
+ */
 export type FailureReason =
-  /** Moodle sent the user to its login page: their Moodle session is over. */
-  | 'moodle-login'
-  /** Moodle answered 404 or 403: the activity or its file is gone or hidden. */
+  /** The source asks the user to log in: their session is over. */
+  | 'login-required'
+  /** It is gone, or hidden from the user. */
   | 'not-found'
-  /** Moodle could not be reached. */
+  /** It is not shared with everyone, or is gone: some sources do not tell which. */
+  | 'not-available'
+  /** The source could not be reached. */
   | 'network'
-  /** Moodle answered, but not with what was expected (e.g. a page instead of a file). */
+  /** The source answered, but not with what was expected (e.g. a page instead of a file). */
   | 'unexpected-response'
   /** The page of a `url` activity does not show its link (e.g. it is embedded). */
-  | 'link-unreadable'
-  /** Google asks to log in, or the owner does not allow downloads. */
-  | 'google-not-public'
-  /** The Google document does not exist (any more). */
-  | 'google-not-found'
-  /** Google could not be reached. */
-  | 'google-network'
-  /** Google answered, but not with the document. */
-  | 'google-unexpected-response'
-  /** The Dropbox file is not public or is gone: Dropbox answers the same for both. */
-  | 'dropbox-not-available'
-  /** Dropbox could not be reached. */
-  | 'dropbox-network'
-  /** Dropbox answered, but not with the file. */
-  | 'dropbox-unexpected-response'
-  /** The OneDrive file is not shared with everyone, or is gone. */
-  | 'onedrive-not-available'
-  /** OneDrive could not be reached. */
-  | 'onedrive-network'
-  /** OneDrive answered, but not with the file. */
-  | 'onedrive-unexpected-response';
+  | 'link-unreadable';
 
 export class SourceError extends Error {
   constructor(readonly reason: FailureReason) {

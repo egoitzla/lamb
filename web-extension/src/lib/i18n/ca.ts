@@ -123,10 +123,6 @@ export const ca: Messages = {
   'add.doneSome': '{failed} de {total} no s’han pogut afegir. Torna-ho a provar o torna a la base.',
   'add.backToKb': 'Torna a la base de coneixement',
   'add.ownerOnly': 'Només el propietari pot afegir materials a una base compartida.',
-  'add.failed.moodle-login': 'La teva sessió de Moodle ha acabat. Torna a entrar a Moodle i prem Torna-ho a provar.',
-  'add.failed.not-found': 'Moodle no el troba, o no hi tens accés.',
-  'add.failed.network': 'No s’ha pogut connectar amb Moodle.',
-  'add.failed.unexpected-response': 'Moodle no ha retornat el fitxer.',
 
   'teacher.checking': 'Comprovant Moodle…',
   'teacher.yes': 'Ets docent en aquest curs de Moodle',
@@ -158,26 +154,20 @@ export const ca: Messages = {
   'resources.save': 'Desa {filename}',
   'resources.openLink': "Obre l'enllaç",
   'resources.retry': 'Torna-ho a provar',
-  'resources.failed.moodle-login': 'La teva sessió de Moodle ha acabat. Torna a entrar a Moodle.',
-  'resources.failed.not-found': 'Moodle no ho troba, o no hi tens accés.',
-  'resources.failed.network': "No s'ha pogut connectar amb Moodle.",
-  'resources.failed.unexpected-response': 'Moodle no ha retornat el fitxer.',
 
   'source.unsupportedLink': 'Enllaç encara no compatible',
+  // Failures of any source; `{source}` is its name.
+  'source.failed.login-required':
+    'La teva sessió de {source} ha acabat. Torna a entrar i prova-ho de nou.',
+  'source.failed.not-found': '{source} no ho troba, o no hi tens accés.',
+  'source.failed.not-available':
+    'Aquest fitxer de {source} no és públic o ja no existeix. Comparteix-lo amb qualsevol que tingui l’enllaç.',
+  'source.failed.network': 'No s’ha pogut connectar amb {source}.',
+  'source.failed.unexpected-response': '{source} no ha retornat el fitxer.',
   'source.failed.link-unreadable': 'LAMB no pot llegir on porta aquest enllaç.',
-  'source.failed.google-not-public':
+  // Failures a source explains with its own words.
+  'source.google-docs.not-available':
     'Aquest document de Google no és públic, o el propietari no permet baixar-lo. Comparteix-lo amb «Qualsevol persona amb l’enllaç».',
-  'source.failed.google-not-found': 'Google no troba aquest document.',
-  'source.failed.google-network': 'No s’ha pogut connectar amb Google.',
-  'source.failed.google-unexpected-response': 'Google no ha retornat el document.',
-  'source.failed.dropbox-not-available':
-    'Aquest fitxer de Dropbox no és públic o ja no existeix. Comparteix-lo amb «Qualsevol persona amb l’enllaç».',
-  'source.failed.dropbox-network': 'No s’ha pogut connectar amb Dropbox.',
-  'source.failed.dropbox-unexpected-response': 'Dropbox no ha retornat el fitxer.',
-  'source.failed.onedrive-not-available':
-    'Aquest fitxer de OneDrive no és públic o ja no existeix. Comparteix-lo amb «Qualsevol persona amb l’enllaç».',
-  'source.failed.onedrive-network': 'No s’ha pogut connectar amb OneDrive.',
-  'source.failed.onedrive-unexpected-response': 'OneDrive no ha retornat el fitxer.',
 
   'errors.network':
     "No s'ha pogut connectar amb el servidor de LAMB. Comprova l'URL i que estigui en marxa.",

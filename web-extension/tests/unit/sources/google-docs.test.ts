@@ -98,7 +98,7 @@ describe('googleDocsDetector', () => {
   it('tells before downloading that the document is not public', async () => {
     mockMoodleFetch(() => ({ status: 401 }));
     await expect(googleDocsDetector.expectedFile(DOC)).rejects.toMatchObject({
-      reason: 'google-not-public',
+      reason: 'not-available',
     });
   });
 
@@ -113,10 +113,10 @@ describe('googleDocsDetector', () => {
   });
 
   it.each([
-    [401, 'google-not-public'],
-    [403, 'google-not-public'],
-    [404, 'google-not-found'],
-    [500, 'google-unexpected-response'],
+    [401, 'not-available'],
+    [403, 'not-available'],
+    [404, 'not-found'],
+    [500, 'unexpected-response'],
   ])('tells what a %i means', async (status, reason) => {
     mockMoodleFetch(() => ({ status }));
     await expect(googleDocsDetector.acquire(DOC)).rejects.toMatchObject({ reason });
@@ -128,7 +128,7 @@ describe('googleDocsDetector', () => {
       return {};
     });
     await expect(googleDocsDetector.acquire(DOC)).rejects.toMatchObject({
-      reason: 'google-not-public',
+      reason: 'not-available',
     });
   });
 
@@ -137,14 +137,14 @@ describe('googleDocsDetector', () => {
       throw new TypeError('Failed to fetch');
     });
     await expect(googleDocsDetector.acquire(DOC)).rejects.toMatchObject({
-      reason: 'google-network',
+      reason: 'network',
     });
   });
 
   it('rejects a page answered instead of the document', async () => {
     mockMoodleFetch(() => ({ headers: { 'content-type': 'text/html' }, body: '<p>' }));
     await expect(googleDocsDetector.acquire(DOC)).rejects.toMatchObject({
-      reason: 'google-unexpected-response',
+      reason: 'unexpected-response',
     });
   });
 });

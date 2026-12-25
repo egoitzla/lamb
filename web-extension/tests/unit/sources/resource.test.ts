@@ -92,7 +92,7 @@ describe('resourceResolver', () => {
   });
 
   it.each([
-    ['moodle-login', () => ({ url: LOGIN_URL })],
+    ['login-required', () => ({ url: LOGIN_URL })],
     ['not-found', () => ({ status: 404 })],
     ['not-found', () => ({ status: 403 })],
     ['unexpected-response', () => ({ status: 500 })],

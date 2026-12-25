@@ -2,13 +2,12 @@
   import { onMount } from 'svelte';
   import { replace } from 'svelte-spa-router';
   import { formatSize } from '../../format';
-  import type { MessageKey } from '../../i18n/en';
   import { i18n, t } from '../../i18n/index.svelte';
   import { AddMaterials, canAdd, type MaterialItem } from '../../ingestion/add-materials.svelte';
   import { knowledgeBaseTitle } from '../../knowledge-bases/filter';
   import { paths } from '../../navigation/paths';
   import { getSessionContext } from '../../session/context';
-  import type { FailureReason } from '../../sources/types';
+  import { failureMessage } from '../../sources/failure-message';
   import { watchActivePage } from '../../teacher';
   import AccountMenu from '../AccountMenu.svelte';
   import BackButton from '../BackButton.svelte';
@@ -43,24 +42,6 @@
     };
   });
 
-  const FAILURE_MESSAGES: Record<FailureReason, MessageKey> = {
-    'moodle-login': 'add.failed.moodle-login',
-    'not-found': 'add.failed.not-found',
-    network: 'add.failed.network',
-    'unexpected-response': 'add.failed.unexpected-response',
-    'link-unreadable': 'source.failed.link-unreadable',
-    'google-not-public': 'source.failed.google-not-public',
-    'google-not-found': 'source.failed.google-not-found',
-    'google-network': 'source.failed.google-network',
-    'google-unexpected-response': 'source.failed.google-unexpected-response',
-    'dropbox-not-available': 'source.failed.dropbox-not-available',
-    'dropbox-network': 'source.failed.dropbox-network',
-    'dropbox-unexpected-response': 'source.failed.dropbox-unexpected-response',
-    'onedrive-not-available': 'source.failed.onedrive-not-available',
-    'onedrive-network': 'source.failed.onedrive-network',
-    'onedrive-unexpected-response': 'source.failed.onedrive-unexpected-response',
-  };
-
   const addable = $derived(materials.items.filter(canAdd));
   const pickedCount = $derived(materials.selected.length);
   const allPicked = $derived(addable.length > 0 && pickedCount === addable.length);
@@ -90,7 +71,7 @@
     const { detection, plugin } = item;
     if (!detection) return { text: t('add.detecting'), tone: 'muted' };
     if (detection.status === 'failed') {
-      return { text: t(FAILURE_MESSAGES[detection.reason]), tone: 'danger' };
+      return { text: failureMessage(detection.reason, detection.kind), tone: 'danger' };
     }
     if (detection.status === 'unsupported') {
       if (detection.reason === 'module-type') return { text: t('add.unsupportedModule'), tone: 'muted' };
@@ -115,9 +96,10 @@
   }
 
   function failureText(item: MaterialItem): string {
-    const { upload } = item;
+    const { upload, detection } = item;
     if (upload.status !== 'failed') return '';
-    return upload.reason ? t(FAILURE_MESSAGES[upload.reason]) : (upload.message ?? '');
+    if (!upload.reason) return upload.message ?? '';
+    return failureMessage(upload.reason, detection?.status === 'detected' ? detection.kind : null);
   }
 </script>
 

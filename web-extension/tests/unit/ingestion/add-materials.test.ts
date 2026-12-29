@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { auth } from '@/lib/auth.svelte';
 import { t } from '@/lib/i18n/index.svelte';
 import { AddMaterials, canAdd } from '@/lib/ingestion/add-materials.svelte';
@@ -55,8 +55,8 @@ function loadCourse() {
 }
 
 interface Server {
-  /** What LAMB answers to the upload to the library. */
-  upload?: MoodleAnswer;
+  /** What LAMB answers to the upload to the library; a function to change its mind. */
+  upload?: MoodleAnswer | (() => MoodleAnswer);
   /** What LAMB answers when the document is added to the base. */
   add?: MoodleAnswer;
   /** What Moodle answers to the download. */
@@ -82,7 +82,7 @@ function lambAnswer(url: string, init: RequestInit | undefined, server: Server) 
   const item = /\/items\/(.+)$/.exec(pathname)?.[1];
   if (item) return json({ id: item, source_url: sources[item], original_filename: 'a.pdf' });
   if (pathname.endsWith('/libraries/plugins')) return json(importers(...types));
-  if (pathname.endsWith('/upload')) return upload;
+  if (pathname.endsWith('/upload')) return typeof upload === 'function' ? upload() : upload;
   if (pathname.endsWith('/documents')) return add;
   if (pathname.endsWith('/libraries')) {
     return json(init?.method === 'POST' ? { ...LIBRARY, id: 'lib-new' } : { libraries });
@@ -251,6 +251,107 @@ describe('AddMaterials', () => {
     await materials.retry(materials.items[0]!);
     expect(sentToLamb(fetch)[0]![0]).toBe('/creator/libraries');
     expect(materials.items[0]!.upload).toEqual({ status: 'added' });
+  });
+
+  describe('at LAMB’s limit of imports', () => {
+    const IMPORTED = json({ item_id: 'item-1', already_present: false });
+    const limited = (seconds: number) =>
+      json({ detail: `Library import limit reached. Retry in ${seconds} seconds.` }, 429);
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    /** Two PDFs being added, with LAMB's answers to the uploads in order (then it accepts). */
+    async function adding(...answers: MoodleAnswer[]) {
+      loadPage({
+        content: courseSectionHtml([
+          { cmid: 76, modname: 'resource', name: 'A', fileIcon: 'pdf' },
+          { cmid: 77, modname: 'resource', name: 'B', fileIcon: 'pdf' },
+        ]),
+      });
+      stubActiveTab(COURSE_URL);
+      fakeExecuteScript();
+      const fetch = serve({ upload: () => answers.shift() ?? IMPORTED });
+      const materials = new AddMaterials(SESSION, KB);
+      await materials.load();
+      materials.selectAll(true);
+      vi.useFakeTimers();
+      const done = materials.add();
+      await vi.advanceTimersByTimeAsync(0);
+      return { materials, fetch, done };
+    }
+
+    const uploads = (fetch: ReturnType<typeof serve>) =>
+      sentToLamb(fetch).filter(([path]) => path.endsWith('/upload')).length;
+    const statuses = (materials: AddMaterials) => materials.items.map((item) => item.upload.status);
+
+    it('waits as long as LAMB says, counting down, and goes on by itself', async () => {
+      const { materials, fetch, done } = await adding(IMPORTED, limited(40));
+      expect(statuses(materials)).toEqual(['added', 'waiting']);
+      expect(materials.pause).toMatchObject({ secondsLeft: 40, long: false });
+
+      await vi.advanceTimersByTimeAsync(39_000);
+      expect(materials.pause?.secondsLeft).toBe(1);
+      expect(uploads(fetch)).toBe(2);
+
+      await vi.advanceTimersByTimeAsync(1_000);
+      await done;
+      expect(materials.pause).toBeNull();
+      expect(materials.phase).toBe('done');
+      expect(statuses(materials)).toEqual(['added', 'added']);
+      expect(uploads(fetch)).toBe(3);
+      // One download each: the one that waited is not downloaded again.
+      const downloads = fetch.mock.calls.filter(
+        ([url, init]) => String(url) === PDF_FILE_URL && init?.method !== 'HEAD',
+      );
+      expect(downloads).toHaveLength(2);
+    });
+
+    it('waits again if colleagues used up the turn, also without knowing how long', async () => {
+      const { materials, done } = await adding(limited(5), json({ detail: 'Slow down' }, 429));
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(materials.pause?.secondsLeft).toBe(30);
+      await vi.advanceTimersByTimeAsync(30_000);
+      await done;
+      expect(statuses(materials)).toEqual(['added', 'added']);
+    });
+
+    it('goes on at once if the computer slept through the wait', async () => {
+      const { materials, done } = await adding(limited(600));
+      vi.setSystemTime(Date.now() + 3_600_000);
+      await vi.advanceTimersByTimeAsync(1_000);
+      await done;
+      expect(statuses(materials)).toEqual(['added', 'added']);
+    });
+
+    it('can be left for later, and then sends the rest', async () => {
+      const { materials, fetch, done } = await adding(IMPORTED, limited(1800));
+      expect(materials.pause?.long).toBe(true);
+      materials.stopWaiting();
+      expect(materials.phase).toBe('done');
+      expect(materials.items[1]!.upload).toEqual({
+        status: 'failed',
+        reason: null,
+        message: t('add.notSent'),
+      });
+
+      // At once, before the old wait notices: it must not send anything on its own.
+      const again = materials.retryFailed();
+      await vi.advanceTimersByTimeAsync(5_000);
+      await Promise.all([done, again]);
+      expect(statuses(materials)).toEqual(['added', 'added']);
+      expect(uploads(fetch)).toBe(3);
+    });
+
+    it('sends nothing more once the screen is left', async () => {
+      const { materials, fetch, done } = await adding(limited(5));
+      materials.dispose();
+      await vi.advanceTimersByTimeAsync(60_000);
+      await done;
+      expect(uploads(fetch)).toBe(1);
+      expect(materials.pause).toBeNull();
+    });
   });
 
   it('says when the Moodle session is over, without sending anything to LAMB', async () => {

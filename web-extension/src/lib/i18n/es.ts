@@ -149,6 +149,14 @@ export const es: Messages = {
   'add.retry': 'Reintentar',
   'add.progress': 'Añadiendo materiales: {done} de {total}',
   'add.adding': 'Añadiendo materiales…',
+  'add.limitShort':
+    'LAMB limita cuántos materiales se pueden añadir por minuto. El resto se añadirá solo: no cierres esta pantalla.',
+  'add.limitLong':
+    'Tu organización ha llegado al límite de LAMB por hora. El resto se añadirá a partir de las {time} si dejas esta pantalla abierta, o puedes dejarlo para después.',
+  'add.resumesIn': 'Seguimos en {time}',
+  'add.stopWaiting': 'Dejarlo para después',
+  'add.notSent': 'Sin enviar',
+  'add.retryAll': 'Reintentar los {count}',
   'add.doneAll': 'LAMB ya tiene los materiales y los está procesando. Estarán listos en unos minutos.',
   'add.doneSome': '{failed} de {total} no se han podido añadir. Reinténtalos o vuelve a la base.',
   'add.backToKb': 'Volver a la base de conocimiento',

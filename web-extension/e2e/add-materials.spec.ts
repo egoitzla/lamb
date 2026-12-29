@@ -196,3 +196,32 @@ test('adds a PDF of the Moodle course to a knowledge base, and LAMB prepares it'
   await panel.getByRole('link', { name: 'Add materials' }).click();
   await expect(panel.getByText('Already in this knowledge base')).toBeVisible({ timeout: 15_000 });
 });
+
+test('waits when LAMB asks to, and then adds the material by itself', async ({
+  context,
+  openSidePanel,
+  moodle,
+}) => {
+  // Only the first answer is simulated: reaching the real limit takes ten imports, and
+  // administrators have none.
+  let refused = 0;
+  await context.route(`${LAMB_URL}/creator/libraries/*/upload`, async (route) => {
+    if (refused > 0 || route.request().method() !== 'POST') return route.fallback();
+    refused++;
+    await route.fulfill({
+      status: 429,
+      headers: { 'Access-Control-Allow-Origin': '*' },
+      json: { detail: 'Library import limit reached. Retry in 4 seconds.' },
+    });
+  });
+
+  const panel: Page = await openSidePanel();
+  await panel.goto(`${panel.url()}#/knowledge-bases/${encodeURIComponent(kbId)}/add`);
+  await moodle.open(COURSE_PATH);
+  await panel.getByRole('checkbox', { name: ACTIVITY }).check({ timeout: 15_000 });
+  await panel.getByRole('button', { name: 'Add 1 material' }).click();
+
+  await expect(panel.getByText(/Resuming in 0:0\d/)).toBeVisible();
+  await expect(panel.getByText(/LAMB has the materials/)).toBeVisible({ timeout: 30_000 });
+  expect(refused).toBe(1);
+});

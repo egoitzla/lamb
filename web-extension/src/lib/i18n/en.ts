@@ -149,6 +149,14 @@ export const en = {
   'add.retry': 'Retry',
   'add.progress': 'Adding materials: {done} of {total}',
   'add.adding': 'Adding materials…',
+  'add.limitShort':
+    'LAMB limits how many materials can be added per minute. The rest will be added by themselves: keep this screen open.',
+  'add.limitLong':
+    'Your organization has reached LAMB’s hourly limit. The rest will be added from {time} if you keep this screen open, or you can leave them for later.',
+  'add.resumesIn': 'Resuming in {time}',
+  'add.stopWaiting': 'Leave them for later',
+  'add.notSent': 'Not sent',
+  'add.retryAll': 'Retry all {count}',
   'add.doneAll': 'LAMB has the materials and is processing them. They will be ready in a few minutes.',
   'add.doneSome': '{failed} of {total} could not be added. Retry them, or go back to the knowledge base.',
   'add.backToKb': 'Back to the knowledge base',

@@ -149,6 +149,14 @@ export const eu: Messages = {
   'add.retry': 'Saiatu berriro',
   'add.progress': 'Materialak gehitzen: {done}/{total}',
   'add.adding': 'Materialak gehitzen…',
+  'add.limitShort':
+    'LAMBek mugatu egiten du minutuko zenbat material gehi daitezkeen. Gainerakoak berez gehituko dira: ez itxi pantaila hau.',
+  'add.limitLong':
+    'Zure erakundea LAMBen orduko mugara iritsi da. Gainerakoak ordu honetatik aurrera gehituko dira: {time}, pantaila hau irekita uzten baduzu, edo geroko utz ditzakezu.',
+  'add.resumesIn': 'Jarraituko dugu: {time}',
+  'add.stopWaiting': 'Geroko utzi',
+  'add.notSent': 'Bidali gabe',
+  'add.retryAll': 'Saiatu berriro guztiekin ({count})',
   'add.doneAll': 'LAMBek materialak jaso ditu eta prozesatzen ari da. Minutu batzuk barru prest egongo dira.',
   'add.doneSome': '{total} materialetatik {failed} ezin izan dira gehitu. Saiatu berriro, edo itzuli ezagutza-basera.',
   'add.backToKb': 'Itzuli ezagutza-basera',

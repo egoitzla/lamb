@@ -149,6 +149,14 @@ export const ca: Messages = {
   'add.retry': 'Torna-ho a provar',
   'add.progress': 'Afegint materials: {done} de {total}',
   'add.adding': 'Afegint materials…',
+  'add.limitShort':
+    'LAMB limita quants materials es poden afegir per minut. La resta s’afegirà sola: no tanquis aquesta pantalla.',
+  'add.limitLong':
+    'La teva organització ha arribat al límit de LAMB per hora. La resta s’afegirà a partir de les {time} si deixes aquesta pantalla oberta, o ho pots deixar per a després.',
+  'add.resumesIn': 'Continuem en {time}',
+  'add.stopWaiting': 'Deixar-ho per a després',
+  'add.notSent': 'Sense enviar',
+  'add.retryAll': 'Torna-ho a provar amb els {count}',
   'add.doneAll': 'LAMB ja té els materials i els està processant. Estaran a punt d’aquí a uns minuts.',
   'add.doneSome': '{failed} de {total} no s’han pogut afegir. Torna-ho a provar o torna a la base.',
   'add.backToKb': 'Torna a la base de coneixement',

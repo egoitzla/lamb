@@ -5,11 +5,12 @@
  * library of the course and added from there to the knowledge base. LAMB does the rest in
  * the background.
  */
-import { LambHttpError, SessionExpiredError } from '../api/errors';
+import { LambHttpError, RateLimitError, SessionExpiredError } from '../api/errors';
 import { addDocuments, fetchKnowledgeBase } from '../api/knowledge-bases';
-import { fetchImportableExtensions, importFile } from '../api/libraries';
+import { fetchImportableExtensions, importFile, type ImportFileRequest } from '../api/libraries';
 import { forEachLimited } from '../async';
 import { auth } from '../auth.svelte';
+import { t } from '../i18n/index.svelte';
 import { readCourseModulesInTab, type CourseModule } from '../moodle/course-modules';
 import { readCourseNameInTab } from '../moodle/course-name';
 import { acquire, detectModule, type Detection } from '../sources/detect';
@@ -21,6 +22,12 @@ import { ensureCourseLibrary, type Course } from './course-library';
 
 /** How many activities are resolved at once, not to flood Moodle with requests. */
 const DETECT_CONCURRENCY = 3;
+
+/** How long to wait when LAMB asks to slow down but does not say for how long. */
+const DEFAULT_WAIT_SECONDS = 30;
+
+/** LAMB's limit per minute never asks for more than this; the one per hour may. */
+const SHORT_WAIT_SECONDS = 60;
 
 export type UploadState =
   | { status: 'idle' }
@@ -50,6 +57,15 @@ export type PageStatus = 'loading' | 'ready' | 'not-a-course' | 'page-unreadable
 /** `choosing` the materials, `adding` them, or `done` (some may have failed). */
 export type Phase = 'choosing' | 'adding' | 'done';
 
+/** A pause because LAMB takes no more imports for now. */
+export interface ImportPause {
+  /** When it ends (ms). */
+  until: number;
+  secondsLeft: number;
+  /** It may take a good part of an hour: the user may prefer to leave it for later. */
+  long: boolean;
+}
+
 /** Whether an item can be added: it is a source the extension knows, of a type LAMB imports. */
 export function canAdd(item: MaterialItem): boolean {
   return item.detection?.status === 'detected' && item.importable === true;
@@ -61,6 +77,8 @@ export class AddMaterials {
   error = $state<string | null>(null);
   items = $state<MaterialItem[]>([]);
   phase = $state<Phase>('choosing');
+  /** Set while `adding` is paused by LAMB's limit of imports. It resumes by itself. */
+  pause = $state.raw<ImportPause | null>(null);
 
   readonly #session: LambSession;
   readonly #kbId: string;
@@ -69,6 +87,8 @@ export class AddMaterials {
   /** Library of that course, once something has been added. */
   #libraryId: string | null = null;
   #lastLoad = 0;
+  /** Changes when the sending under way must not go on. */
+  #run = 0;
 
   constructor(session: LambSession, kbId: string) {
     this.#session = session;
@@ -173,31 +193,92 @@ export class AddMaterials {
     const picked = this.selected.filter(canAdd);
     if (this.phase !== 'choosing' || picked.length === 0) return;
 
-    this.phase = 'adding';
-    for (const item of picked) item.upload = { status: 'waiting' };
-    // One at a time: each is a download plus an upload to LAMB.
-    for (const item of picked) {
-      if (this.phase !== 'adding') return;
-      await this.#send(item);
-    }
-    if (this.phase === 'adding') this.phase = 'done';
+    await this.#sendAll(picked);
   }
 
   /** Sends a failed item again. */
   async retry(item: MaterialItem): Promise<void> {
-    if (this.phase !== 'done' || item.upload.status !== 'failed') return;
-    this.phase = 'adding';
-    await this.#send(item);
-    if (this.phase === 'adding') this.phase = 'done';
+    if (this.phase === 'done' && item.upload.status === 'failed') await this.#sendAll([item]);
+  }
+
+  /** Sends every failed item again. */
+  async retryFailed(): Promise<void> {
+    const failed = this.items.filter((item) => item.upload.status === 'failed');
+    if (this.phase === 'done' && failed.length > 0) await this.#sendAll(failed);
+  }
+
+  /** Gives up waiting during a {@link pause}. What was not sent can be retried later. */
+  stopWaiting(): void {
+    if (!this.pause) return;
+    this.#stop();
+    for (const item of this.items) {
+      if (item.upload.status === 'waiting') {
+        item.upload = { status: 'failed', reason: null, message: t('add.notSent') };
+      }
+    }
   }
 
   /** Stops what is in progress. Call when the screen is left. */
   dispose(): void {
     this.#lastLoad++;
+    this.#stop();
+  }
+
+  #stop(): void {
+    this.#run++;
+    this.pause = null;
     this.phase = 'done';
   }
 
-  async #send(item: MaterialItem): Promise<void> {
+  async #sendAll(items: MaterialItem[]): Promise<void> {
+    const run = ++this.#run;
+    this.phase = 'adding';
+    for (const item of items) item.upload = { status: 'waiting' };
+    // One at a time: each is a download plus an upload to LAMB.
+    for (const item of items) {
+      await this.#send(item, run);
+      if (run !== this.#run) return;
+    }
+    this.phase = 'done';
+  }
+
+  /**
+   * Imports a file, waiting as many times as LAMB asks to: its limits are per user and
+   * minute, and per organization and hour, so colleagues may use up the turn.
+   * @returns Null if it was stopped while waiting.
+   */
+  async #import(item: MaterialItem, run: number, libraryId: string, file: ImportFileRequest) {
+    const { serverUrl, token } = this.#session;
+    for (;;) {
+      try {
+        return await importFile(serverUrl, token, libraryId, file);
+      } catch (error) {
+        if (!(error instanceof RateLimitError)) throw error;
+        if (run !== this.#run) return null;
+        item.upload = { status: 'waiting' };
+        await this.#wait(error.retryAfter ?? DEFAULT_WAIT_SECONDS, run);
+        if (run !== this.#run) return null;
+        item.upload = { status: 'uploading' };
+      }
+    }
+  }
+
+  /** Waits in steps of a second at most, by the clock: timers stop while the computer sleeps. */
+  async #wait(seconds: number, run: number): Promise<void> {
+    const until = Date.now() + Math.max(seconds, 1) * 1000;
+    for (let left = until - Date.now(); left > 0; left = until - Date.now()) {
+      this.pause = {
+        until,
+        secondsLeft: Math.ceil(left / 1000),
+        long: seconds > SHORT_WAIT_SECONDS,
+      };
+      await new Promise((resolve) => setTimeout(resolve, Math.min(left, 1000)));
+      if (run !== this.#run) return;
+    }
+    this.pause = null;
+  }
+
+  async #send(item: MaterialItem, run: number): Promise<void> {
     const { detection } = item;
     const course = this.#course;
     if (detection?.status !== 'detected' || !canAdd(item) || !course) return;
@@ -212,18 +293,19 @@ export class AddMaterials {
       const { serverUrl, token } = this.#session;
       // Not before the first file is at hand, not to leave an empty library.
       this.#libraryId ??= await ensureCourseLibrary(this.#session, course);
-      const { item_id } = await importFile(serverUrl, token, this.#libraryId, {
+      const imported = await this.#import(item, run, this.#libraryId, {
         file: acquired.blob,
         filename: acquired.filename,
         // The activity, also when the content is outside Moodle: it is where students find it.
         sourceUrl: item.module.viewUrl,
       });
-      await addDocuments(serverUrl, token, this.#kbId, this.#libraryId, [item_id]);
+      if (!imported) return;
+      await addDocuments(serverUrl, token, this.#kbId, this.#libraryId, [imported.item_id]);
       item.upload = { status: 'added' };
       item.alreadyIn = true;
     } catch (error) {
       if (error instanceof SessionExpiredError) {
-        this.phase = 'done';
+        this.#stop();
         await auth.logout(error.message);
         return;
       }

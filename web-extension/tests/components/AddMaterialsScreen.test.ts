@@ -30,7 +30,7 @@ afterEach(() => {
  * The Moodle course page is added to the current body rather than replacing it:
  * Testing Library renders into the body it found first.
  */
-function setUp() {
+function setUp(upload = () => json({ item_id: 'item', already_present: false })) {
   const page = new DOMParser().parseFromString(
     moodlePageHtml({
       content: courseSectionHtml([
@@ -53,7 +53,7 @@ function setUp() {
           plugins: [{ name: 'x', supported_source_types: ['file'], supported_file_types: ['pdf'] }],
         });
       }
-      if (pathname.endsWith('/upload')) return json({ item_id: 'item', already_present: false });
+      if (pathname.endsWith('/upload')) return upload();
       if (pathname.endsWith('/libraries')) {
         return json(init?.method === 'POST' ? { id: 'lib' } : { libraries: [] });
       }
@@ -107,5 +107,20 @@ describe('AddMaterialsScreen', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(t('kb.legacyHelp'));
     expect(screen.queryByText(t('add.intro'))).not.toBeInTheDocument();
     expect(screen.queryByRole('checkbox', { name: 'Python sarrera' })).not.toBeInTheDocument();
+  });
+
+  it('tells how long LAMB asks to wait, and lets the teacher leave it for later', async () => {
+    setUp(() => json({ detail: 'Library import limit reached. Retry in 1500 seconds.' }, 429));
+    const { user } = render();
+    const pdf = await screen.findByRole('checkbox', { name: 'Python sarrera' });
+    await waitFor(() => expect(pdf).toBeEnabled());
+    await user.click(pdf);
+    await user.click(screen.getByRole('button', { name: t('add.submitOne') }));
+
+    expect(await screen.findByText(t('add.resumesIn', { time: '25:00' }))).toBeInTheDocument();
+    expect(screen.getByText(/hourly limit/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: t('add.stopWaiting') }));
+    expect(screen.getByText(t('add.notSent'))).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: t('add.retry') })).toBeInTheDocument();
   });
 });

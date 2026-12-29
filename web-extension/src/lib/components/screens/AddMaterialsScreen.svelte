@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { replace } from 'svelte-spa-router';
-  import { formatSize } from '../../format';
+  import { formatCountdown, formatSize } from '../../format';
   import { i18n, t } from '../../i18n/index.svelte';
   import { AddMaterials, canAdd, type MaterialItem } from '../../ingestion/add-materials.svelte';
   import { knowledgeBaseTitle } from '../../knowledge-bases/filter';
@@ -56,6 +56,14 @@
   );
   const failedCount = $derived(sent.filter((item) => item.upload.status === 'failed').length);
   const choosing = $derived(materials.phase === 'choosing');
+
+  const pause = $derived(materials.pause);
+  const pauseText = $derived.by(() => {
+    if (!pause) return '';
+    if (!pause.long) return t('add.limitShort');
+    const time = new Intl.DateTimeFormat(i18n.locale, { timeStyle: 'short' }).format(pause.until);
+    return t('add.limitLong', { time });
+  });
 
   type FileFamily = 'document' | 'slides' | 'sheet';
   const FAMILIES: Record<string, FileFamily> = {
@@ -308,7 +316,22 @@
             style:width="{sent.length ? (finished / sent.length) * 100 : 0}%"
           ></div>
         </div>
-        {#if materials.phase === 'adding'}
+        {#if pause}
+          <!-- Constant while it lasts, so screen readers say it once; the countdown is apart. -->
+          <p class="text-center text-sm leading-snug text-warning-fg" role="status">
+            {pauseText}
+          </p>
+          <p class="text-center text-sm font-semibold text-fg tabular-nums">
+            {t('add.resumesIn', { time: formatCountdown(pause.secondsLeft) })}
+          </p>
+          <button
+            class="h-11 rounded-lg border border-line-strong bg-surface text-[15px] font-semibold text-fg hover:bg-surface-hover focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            type="button"
+            onclick={() => materials.stopWaiting()}
+          >
+            {t('add.stopWaiting')}
+          </button>
+        {:else if materials.phase === 'adding'}
           <p class="text-center text-xs text-subtle tabular-nums" role="status">
             {t('add.progress', { done: finished, total: sent.length })}
           </p>
@@ -332,6 +355,15 @@
               ? t('add.doneSome', { failed: failedCount, total: sent.length })
               : t('add.doneAll')}
           </p>
+          {#if failedCount > 1}
+            <button
+              class="h-11 rounded-lg border border-line-strong bg-surface text-[15px] font-semibold text-fg hover:bg-surface-hover focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              type="button"
+              onclick={() => materials.retryFailed()}
+            >
+              {t('add.retryAll', { count: failedCount })}
+            </button>
+          {/if}
           <button
             class="h-11 rounded-lg bg-accent text-[15px] font-semibold text-white hover:bg-accent-hover focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-accent"
             type="button"

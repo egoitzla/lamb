@@ -33,6 +33,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from lamb.database_manager import LambDatabaseManager
 from lamb.logging_config import get_logger
+from lamb.teams import team_owner
 
 logger = get_logger(__name__, component="AUTH_CTX")
 
@@ -43,6 +44,13 @@ _db = LambDatabaseManager()
 # ---------------------------------------------------------------------------
 # AuthContext dataclass
 # ---------------------------------------------------------------------------
+
+def allows_organization_shares(auth) -> bool:
+    """A Team pays through its host. The person still needs a Creator there to browse its shares."""
+    if getattr(auth, "team", None) is not None:
+        return bool(getattr(auth, "is_host_creator", False))
+    return (getattr(auth, "user", None) or {}).get("auth_provider") != "team"
+
 
 @dataclass
 class AuthContext:
@@ -82,21 +90,27 @@ class AuthContext:
     # Resource-level access checkers (on-demand, query DB per call)
     # ------------------------------------------------------------------
 
-    def can_access_assistant(self, assistant_id: int) -> str:
+    def can_access_assistant(self, assistant_id: int, *, for_completion: bool = False) -> str:
         """Check user's access level for an assistant.
 
         Returns:
             ``"owner"`` | ``"org_admin"`` | ``"shared"`` | ``"none"``
         """
         assistant = _db.get_assistant_by_id_with_publication(assistant_id)
-        if not assistant:
+        # Disabling stops execution. It does not remove editing or transcript rights.
+        if not assistant or (for_completion and not assistant["enabled"]):
             return "none"
 
         # Owner check
         if assistant.get("owner") == self.user.get("email"):
             return "owner"
 
-        # System admin can access anything
+        # A Team can deliberately share with a person who is also an admin.
+        # That grant remains read-only. Administration alone confers no rights.
+        if team_owner(assistant.get("owner")):
+            uid = self.user.get("id")
+            return "shared" if uid and _db.is_assistant_shared_with_user(assistant_id, uid) else "none"
+
         if self.is_system_admin:
             return "org_admin"
 
@@ -111,6 +125,9 @@ class AuthContext:
 
         # Same organization (for usage/chat, not modification)
         if assistant.get("organization_id") == self.organization.get("id"):
+            # A Team is a closed workspace. Publication and explicit sharing still have their own rules.
+            if self.user.get("auth_provider") == "team":
+                return "none"
             return "shared"
 
         return "none"
@@ -118,7 +135,7 @@ class AuthContext:
     def can_modify_assistant(self, assistant_id: int) -> bool:
         """True if the user is the assistant owner or a system admin."""
         level = self.can_access_assistant(assistant_id)
-        return level in ("owner",) or self.is_system_admin
+        return level == "owner" or (level == "org_admin" and self.is_system_admin)
 
     def can_delete_assistant(self, assistant_id: int) -> bool:
         """True if the user is the assistant owner or a system admin."""
@@ -138,9 +155,10 @@ class AuthContext:
         if can_access:
             return access_type
 
-        # System admin override
         if self.is_system_admin:
-            return "owner"
+            entry = _db.get_kb_registry_entry(kb_id)
+            if entry and not team_owner(entry.get("owner_email")):
+                return "owner"
 
         return "none"
 
@@ -185,7 +203,7 @@ class AuthContext:
             # Use 404 to avoid leaking existence information
             raise HTTPException(status_code=404, detail="Assistant not found")
 
-        if level == "owner" and access != "owner" and not self.is_system_admin:
+        if level == "owner" and access != "owner" and not (self.is_system_admin and access == "org_admin"):
             raise HTTPException(status_code=403, detail="Only the assistant owner can perform this action")
 
         if level == "owner_or_admin" and access not in ("owner", "org_admin"):
@@ -224,15 +242,15 @@ class AuthContext:
             return "none"
 
         can_access, access_type = _db.user_can_access_library(library_id, user_id)
+        if access_type == "shared" and not allows_organization_shares(self):
+            return "none"
         if can_access:
             return access_type
 
-        if self.is_system_admin:
-            return "owner"
-
-        if self.is_org_admin:
+        if self.is_system_admin or self.is_org_admin:
             entry = _db.get_library(library_id)
-            if entry and entry['organization_id'] == self.organization.get('id'):
+            if entry and not team_owner(entry.get("owner_email")) and (
+                    self.is_system_admin or entry["organization_id"] == self.organization.get("id")):
                 return "owner"
 
         return "none"
@@ -297,7 +315,7 @@ def apply_account_state(creator_user: Optional[Dict[str, Any]], token_role: Opti
     copy, so disabling or demoting a user takes effect without waiting for logout
     or token expiry. The token role is used only when the account has none stored.
     """
-    if not creator_user or creator_user.get("enabled") is False:
+    if not creator_user or creator_user.get("enabled") is False or creator_user.get("user_type") == "end_user":
         return None
     creator_user["role"] = creator_user.get("role") or token_role or "user"
     return creator_user
@@ -306,17 +324,20 @@ def apply_account_state(creator_user: Optional[Dict[str, Any]], token_role: Opti
 def _build_auth_context(token: str) -> Optional[AuthContext]:
     """Authenticate user from a Bearer token and build a full AuthContext.
 
-    Tries LAMB native JWT first; falls back to OWI token validation for
-    pre-migration tokens.
+    Accepts only a JWT issued by LAMB. Open WebUI tokens are not LAMB sessions.
 
     Returns:
         An ``AuthContext`` instance, or ``None`` if the token is invalid.
     """
-    # --- 1. Decode token (LAMB JWT first, OWI fallback) ---
-    from lamb.auth import decode_token as lamb_decode
+    # --- 1. Decode token (LAMB JWT only) ---
+    from lamb.auth import decode_token as lamb_decode, is_creator_session
 
     payload = lamb_decode(token)
     jwt_role: Optional[str] = None
+
+    if payload and not is_creator_session(payload):
+        logger.warning("Rejected an activity token presented as a Creator session")
+        return None
 
     if payload:
         user_email = payload.get("email", "")
@@ -326,38 +347,27 @@ def _build_auth_context(token: str) -> Optional[AuthContext]:
             return None
         logger.debug(f"LAMB JWT authenticated: {user_email}")
     else:
-        # An ended or expired takeover token (#523) must not fall through to OWI.
-        try:
-            import jwt as _jwt
-            if "takeover" in _jwt.decode(token, options={"verify_signature": False}):
-                return None
-        except Exception:
-            pass
-        # OWI fallback
-        try:
-            from lamb.owi_bridge.owi_users import OwiUserManager
-            owi = OwiUserManager()
-            owi_user = owi.get_user_auth(token)
-            if not owi_user:
-                logger.debug("Both LAMB JWT and OWI token validation failed")
-                return None
-            user_email = owi_user.get("email", "")
-            jwt_role = owi_user.get("role")
-            if not user_email:
-                logger.error("No email in OWI token response")
-                return None
-            # Construct a minimal payload dict for consistency
-            payload = {"email": user_email, "role": jwt_role, "sub": owi_user.get("id")}
-            logger.debug(f"OWI token authenticated: {user_email}")
-        except Exception as e:
-            logger.error(f"OWI fallback failed: {e}")
-            return None
+        # Only a token LAMB issued is a LAMB session. Until December 2026 a token that failed
+        # here was offered to Open WebUI, and whatever Open WebUI accepted (one of its sessions
+        # or one of its API keys) became a LAMB session for the creator with the same address.
+        # That made every way into Open WebUI a way into LAMB, the administrator included.
+        logger.debug("Token is not a valid LAMB token")
+        return None
 
     # --- 2. Load creator user from DB ---
     creator_user = apply_account_state(_db.get_creator_user_by_email(user_email), jwt_role)
     if not creator_user:
         logger.warning(f"Rejected token for missing or disabled creator user: {user_email}")
         return None
+    # Recheck the link on every personal LTI session, including pre-upgrade
+    # tokens. A legacy account with an unresolved origin cannot select a Team.
+    if payload.get("lti_identity") or (creator_user.get("auth_provider") == "lti_creator"
+                                       and payload.get("takeover") is None):
+        from lamb.lti_onboarding import session_identity
+        from lamb.activity_access import creators_for_payload
+        linked = creators_for_payload(_db, session_identity(payload))
+        if not any(row["id"] == creator_user["id"] for row in linked):
+            return None
     effective_role = creator_user["role"]
 
     is_system_admin = effective_role == "admin"
@@ -408,18 +418,37 @@ def _build_auth_context(token: str) -> Optional[AuthContext]:
 # FastAPI dependency functions
 # ---------------------------------------------------------------------------
 
+async def _auth_context(token: str) -> Optional[AuthContext]:
+    """Build the context. Only a LAMB JWT is a session, and it is resolved from LAMB's own
+    database, so nothing here calls Open WebUI or needs to leave the event loop."""
+    return _build_auth_context(token)
+
+
 _bearer = HTTPBearer()
 _bearer_optional = HTTPBearer(auto_error=False)
 
 
+def workspace_context(request, token):
+    """Only the Creator router verifies Team session scope and sets this state."""
+    auth = getattr(request.state, "team_auth", None) if request is not None else None
+    if auth is None:
+        return None
+    from lamb.teams.service import digest
+    from lamb.teams.workspace import Workspace
+    if isinstance(auth, Workspace) and digest(token) == auth.session_digest:
+        return auth
+    return None
+
+
 async def get_auth_context(
     credentials: HTTPAuthorizationCredentials = Depends(_bearer),
+    request: Request = None,
 ) -> AuthContext:
     """Standard auth dependency — most endpoints.
 
     Raises ``HTTPException(401)`` if the token is missing or invalid.
     """
-    ctx = _build_auth_context(credentials.credentials)
+    ctx = workspace_context(request, credentials.credentials) or await _auth_context(credentials.credentials)
     if ctx is None:
         raise HTTPException(status_code=401, detail="Invalid or expired authentication token")
     return ctx
@@ -442,7 +471,7 @@ async def get_optional_auth_context(
         raise HTTPException(status_code=401, detail="Invalid authentication credentials",
                             headers={"WWW-Authenticate": "Bearer"})
 
-    ctx = _build_auth_context(credentials.credentials)
+    ctx = workspace_context(request, credentials.credentials) or await _auth_context(credentials.credentials)
     if ctx is None:
         raise HTTPException(status_code=401, detail="Invalid or expired authentication token",
                             headers={"WWW-Authenticate": "Bearer"})

@@ -11,11 +11,13 @@ import re
 import hmac
 import hashlib
 import base64
+import sqlite3
 import urllib.parse
 from typing import Optional, Dict, List, Any, Tuple
 
+from fastapi import HTTPException
+
 from lamb.database_manager import LambDatabaseManager
-from lamb.owi_bridge.owi_users import OwiUserManager
 from lamb.logging_config import get_logger
 from lamb.lti_oauth import signing_key as oauth_signing_key
 
@@ -28,7 +30,6 @@ class LtiActivityManager:
 
     def __init__(self):
         self.db_manager = LambDatabaseManager()
-        self.owi_user_manager = OwiUserManager()
 
     # =========================================================================
     # Credential Resolution
@@ -68,8 +69,10 @@ class LtiActivityManager:
                                                   base_url, consumer_secret)
         received = post_data.get("oauth_signature", "")
 
-        if computed != received:
-            logger.error(f"OAuth signature mismatch. Computed: {computed}, Received: {received}")
+        # The computed value is the valid signature for this request, so it never reaches the log.
+        from lamb import lti_security
+        if not lti_security.signatures_match(computed, received):
+            logger.error("OAuth signature mismatch on a unified LTI launch")
             return False
 
         logger.debug("OAuth signature validated successfully")
@@ -100,33 +103,45 @@ class LtiActivityManager:
 
     @staticmethod
     def is_instructor(roles_str: str) -> bool:
-        """Check if the LTI roles string indicates an instructor."""
+        """Recognize whole teaching roles in the comma-separated LTI 1.1 list."""
         if not roles_str:
             return False
-        roles_lower = roles_str.lower()
-        instructor_indicators = [
-            'instructor', 'teacher', 'contentdeveloper',
-            'administrator', 'teachingassistant',
-            'urn:lti:role:ims/lis/instructor',
-            'urn:lti:instrole:ims/lis/instructor',
-        ]
-        return any(indicator in roles_lower for indicator in instructor_indicators)
+        from lamb.lti13.protocol import INSTRUCTOR_ROLES
+        names = {"instructor", "teacher", "contentdeveloper", "administrator", "teachingassistant"}
+        for role in roles_str.split(","):
+            role = role.strip()
+            if role in INSTRUCTOR_ROLES:
+                return True
+            name = re.sub(r"^urn:lti:(?:role|instrole|sysrole):ims/lis/", "", role.lower())
+            if name in names or re.fullmatch(
+                r"instructor[/#](?:teachingassistant|lecturer|primaryinstructor|guestinstructor)", name
+            ):
+                return True
+        return False
 
     # =========================================================================
     # Instructor Identification
     # =========================================================================
 
-    def identify_instructor(self, lms_user_id: str,
-                             lms_email: str = None) -> List[Dict[str, Any]]:
+    def identify_instructor(self, lms_user_id: str, lms_instance: str = "") -> List[Dict[str, Any]]:
         """
-        Identify LAMB Creator users matching an LMS identity.
-        Uses waterfall: email match → lti_user_id match → identity links.
-        Returns list of Creator user dicts (may span multiple orgs).
+        The LAMB accounts an LTI launch may act as: the one way every LTI endpoint identifies
+        an instructor.
+
+        Identity is the LMS user, never the email the LMS sends. Only LTI creator accounts
+        take part: an account that signs in with a password has nothing to do with LTI
+        endpoints. The identity is the user id together with the LMS installation, because
+        every LMS numbers its own users, and it is the same on LTI 1.1 and on LTI 1.3 (#579).
+        `lms_instance` is what the LMS calls itself on LTI 1.1 and the handle of the session
+        on LTI 1.3: the handle also limits the accounts to the organizations of its
+        registration. Returns enabled accounts, possibly in several organizations. ValueError
+        when the registration of an LTI 1.3 session is no longer enabled.
         """
-        return self.db_manager.get_creator_users_by_lms_identity(
-            lms_user_id=lms_user_id,
-            lms_email=lms_email
-        )
+        from lamb import lms_identity, lti_access
+        from lamb.lti13.store import installation_of
+        accounts = lms_identity.accounts(self.db_manager, installation_of(lms_instance, self.db_manager), lms_user_id)
+        return [account for account in accounts if lti_access.organization_allowed(
+            self.db_manager, account["organization_id"], lms_instance)]
 
     def link_identity(self, lms_user_id: str, creator_user_id: int,
                        lms_email: str = None) -> Optional[int]:
@@ -136,33 +151,6 @@ class LtiActivityManager:
             creator_user_id=creator_user_id,
             lms_email=lms_email
         )
-
-    def verify_creator_credentials(self, email: str, password: str) -> Optional[Dict[str, Any]]:
-        """
-        Verify Creator user credentials for the identity-linking flow.
-        Returns a normalized Creator user dict if valid, None otherwise.
-        Keys: id, organization_id, user_email, user_name, user_type, enabled
-        """
-        # Check password via OWI
-        verified = self.owi_user_manager.verify_user(email, password)
-        if not verified:
-            return None
-        # Get the Creator user from LAMB DB
-        creator_user = self.db_manager.get_creator_user_by_email(email)
-        if not creator_user:
-            return None
-        if not creator_user.get('enabled', True):
-            return None
-        # Normalize field names (get_creator_user_by_email uses 'email'/'name',
-        # but the rest of the LTI code uses 'user_email'/'user_name')
-        return {
-            'id': creator_user['id'],
-            'organization_id': creator_user['organization_id'],
-            'user_email': creator_user.get('email') or creator_user.get('user_email'),
-            'user_name': creator_user.get('name') or creator_user.get('user_name'),
-            'user_type': creator_user.get('user_type', 'creator'),
-            'enabled': creator_user.get('enabled', True),
-        }
 
     # =========================================================================
     # Published Assistants
@@ -233,8 +221,13 @@ class LtiActivityManager:
             logger.error(f"Failed to create LTI activity record for {resource_link_id}")
             return None
 
-        # Store assistant links
-        self.db_manager.add_assistants_to_activity(activity_id, assistant_ids)
+        try:
+            self.db_manager.set_activity_assistants(activity_id, assistant_ids)
+        except sqlite3.Error as error:
+            # Students would find an activity without assistants. The instructor can try again.
+            logger.error(f"Could not save the assistants of {resource_link_id}: {error}")
+            self.db_manager.delete_lti_activity(activity_id)
+            return None
 
         return self.db_manager.get_lti_activity_by_resource_link(resource_link_id)
 
@@ -249,23 +242,12 @@ class LtiActivityManager:
         by the module's on_activity_reconfigured() hook.
         Returns (added_ids, removed_ids).
         """
-        activity_id = activity['id']
-
-        current_assistants = self.db_manager.get_activity_assistants(activity_id)
-        current_ids = {a['id'] for a in current_assistants}
-        new_ids = set(new_assistant_ids)
-
-        to_add = list(new_ids - current_ids)
-        to_remove = list(current_ids - new_ids)
-
-        # Update DB
-        if to_remove:
-            self.db_manager.remove_assistants_from_activity(activity_id, to_remove)
-        if to_add:
-            self.db_manager.add_assistants_to_activity(activity_id, to_add)
-
-        self.db_manager.update_lti_activity(activity_id, status='active')
-        return to_add, to_remove
+        # Changing a class list must never reactivate a disabled activity.
+        try:
+            return self.db_manager.set_activity_assistants(activity['id'], new_assistant_ids)
+        except sqlite3.Error as error:
+            logger.error(f"Could not change the assistants of activity {activity['id']}: {error}")
+            raise HTTPException(503, "The assistants were not changed. Try again in a moment.") from error
 
     # =========================================================================
     # Student / User Launch
@@ -284,29 +266,23 @@ class LtiActivityManager:
         return f"{safe_user}_{safe_rlid}@lamb-lti.local"
 
     def determine_is_owner(self, activity: Dict[str, Any],
-                            lms_user_id: str, lms_email: str = None) -> bool:
+                            lms_user_id: str, lms_instance: str = "") -> bool:
         """
-        Check if the LMS user is the owner of the activity by resolving
-        their LMS identity to a Creator user and comparing with owner_email.
-        Fixes the pre-existing bug where lms_email != lti_creator email.
+        Whether this launch is the owner of the activity: one of the LTI creator accounts the
+        launch identifies (identify_instructor) is the account that set the activity up, in
+        the activity's organization. The email of the launch plays no part: it changes with
+        the LMS's privacy settings, and it is a statement by the LMS, not a proof.
         """
         owner_email = activity.get('owner_email')
         if not owner_email:
             return False
 
-        # Quick check: direct email match (works for regular password creators)
-        if lms_email and lms_email == owner_email:
-            return True
-
-        # Full resolution: find Creator users for this LMS identity
-        creator_users = self.db_manager.get_creator_users_by_lms_identity(
-            lms_user_id=lms_user_id,
-            lms_email=lms_email
-        )
-        return any(
-            cu.get('user_email') == owner_email
-            for cu in (creator_users or [])
-        )
+        try:
+            accounts = self.identify_instructor(lms_user_id, lms_instance)
+        except ValueError:
+            return False
+        return any(cu.get('user_email') == owner_email and cu.get('organization_id') == activity.get('organization_id')
+                   for cu in accounts)
 
     # =========================================================================
     # URL helpers
@@ -338,9 +314,9 @@ class LtiActivityManager:
     # =========================================================================
 
     def get_dashboard_students(self, activity_id: int, page: int = 1,
-                                per_page: int = 20) -> Dict[str, Any]:
-        """Get student list for the dashboard with real names from the LMS."""
-        data = self.db_manager.get_activity_students(activity_id, page, per_page)
+                                per_page: int = 20, *, include_names: bool = True) -> Dict[str, Any]:
+        """Return the learner count and, where permitted, names for the current page."""
+        data = self.db_manager.get_activity_students(activity_id, page, per_page, include_names=include_names)
         students = []
         for student in data['students']:
             students.append({

@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import json
 import os
 from typing import Optional
+from urllib.parse import quote
 
 import typer
 from rich.progress import BarColumn, Progress, TextColumn
@@ -52,11 +52,20 @@ ITEM_DETAIL_FIELDS = [
     ("file_size", "Size"),
     ("import_plugin", "Plugin"),
     ("status", "Status"),
+    ("error_message", "Error"),
     ("page_count", "Pages"),
     ("image_count", "Images"),
+    ("summary", "Summary"),
     ("permalink_base", "Permalink"),
     ("created_at", "Created"),
     ("updated_at", "Updated"),
+]
+
+FIGURE_COLUMNS = [
+    ("name", "Figure"),
+    ("page", "Page"),
+    ("description", "Description"),
+    ("corrected", "Corrected"),
 ]
 
 PLUGIN_COLUMNS = [
@@ -149,6 +158,7 @@ def upload_files(
             print_error(f"File not found: {fp}")
             raise typer.Exit(1)
 
+    present = 0
     with get_client(timeout=120.0) as client:
         with Progress(
             TextColumn("[progress.description]{task.description}"),
@@ -170,9 +180,12 @@ def upload_files(
                 )
                 item_id = resp.get("item_id", "?") if isinstance(resp, dict) else "?"
                 progress.update(task, advance=1)
-                print_success(f"  {os.path.basename(fp)} → item {item_id}")
+                already = isinstance(resp, dict) and resp.get("already_present")
+                present += bool(already)
+                print_success(f"  {os.path.basename(fp)} → item {item_id}"
+                              + (" (already in this library)" if already else ""))
 
-    count = len(files)
+    count = len(files) - present
     print_success(f"Uploaded {count} file{'s' if count != 1 else ''} to library {library_id}.")
 
 
@@ -251,7 +264,74 @@ def get_item(
     fmt = output or get_output_format()
     with get_client() as client:
         data = client.get(f"/creator/libraries/{library_id}/items/{item_id}")
+    if fmt != "json" and isinstance(data.get("summary"), dict):
+        data["summary"] = data["summary"]["text"] or data["summary"]["problem"] or data["summary"]["status"]
     format_output(data, ITEM_LIST_COLUMNS, fmt, detail_fields=ITEM_DETAIL_FIELDS)
+
+
+@app.command("figures")
+def list_figures(
+    library_id: str = typer.Argument(..., help="Library ID."),
+    item_id: str = typer.Argument(..., help="Item ID."),
+    output: str = typer.Option(None, "-o", "--output", help="Output format: table, json, plain."),
+) -> None:
+    """List the figures of a document and the description an assistant reads for each one."""
+    fmt = output or get_output_format()
+    with get_client() as client:
+        data = client.get(f"/creator/libraries/{library_id}/items/{item_id}/figures")
+    format_output(data.get("figures", []), FIGURE_COLUMNS, fmt)
+
+
+@app.command("describe-figure")
+def describe_figure(
+    library_id: str = typer.Argument(..., help="Library ID."),
+    item_id: str = typer.Argument(..., help="Item ID."),
+    name: str = typer.Argument(..., help="Name of the figure, as `library figures` lists it."),
+    output: str = typer.Option(None, "-o", "--output", help="Output format: table, json, plain."),
+) -> None:
+    """Send a figure to the organization's model for figures and show the description it suggests. Nothing is saved."""
+    fmt = output or get_output_format()
+    with get_client() as client:
+        data = client.post(f"/creator/libraries/{library_id}/items/{item_id}/figures/{quote(name, safe='')}/description")
+    if fmt == "json":
+        format_output(data, [], fmt)
+    else:
+        typer.echo(data.get("description") or "(a decoration: an empty description leaves it out)")
+
+
+@app.command("update-item")
+def update_item(
+    library_id: str = typer.Argument(..., help="Library ID."),
+    item_id: str = typer.Argument(..., help="Item ID."),
+    title: Optional[str] = typer.Option(None, "--title", "-t", help="New title."),
+    summary: Optional[str] = typer.Option(None, "--summary", help="What the document is about. Empty takes it away."),
+    figure: Optional[str] = typer.Option(None, "--figure", help="Name of a figure, as `library figures` lists it."),
+    description: Optional[str] = typer.Option(
+        None, "--description", "-d", help="What an assistant reads for the figure. Empty leaves it out."),
+    original: bool = typer.Option(False, "--original", help="Bring back the description of the import."),
+) -> None:
+    """Correct the title or the summary of a document, or the description of a figure. The original does not change."""
+    if title is None and summary is None and figure is None:
+        raise typer.BadParameter("Provide --title, --summary, or --figure with --description.")
+    if (description is not None) + original != (figure is not None):
+        raise typer.BadParameter("Provide --figure with either --description or --original.")
+    body: dict = {name: value for name, value in (("title", title), ("summary", summary)) if value is not None}
+    if figure is not None:
+        body["figures"] = {figure: description}
+    with get_client() as client:
+        client.put(f"/creator/libraries/{library_id}/items/{item_id}", json=body)
+    print_success("Item corrected. The Knowledge Bases that use it are being updated.")
+
+
+@app.command("summarize")
+def summarize_item(
+    library_id: str = typer.Argument(..., help="Library ID."),
+    item_id: str = typer.Argument(..., help="Item ID."),
+) -> None:
+    """Ask the organization's fast model for a new summary of a document, if the administrator allows it."""
+    with get_client() as client:
+        client.post(f"/creator/libraries/{library_id}/items/{item_id}/summary")
+    print_success("Summary requested. See it with `lamb library item`.")
 
 
 @app.command("delete-item")
@@ -296,13 +376,10 @@ def show_import_config(
 @app.command("set-import-config")
 def set_import_config(
     library_id: str = typer.Argument(..., help="Library ID."),
-    image_descriptions: Optional[str] = typer.Option(None, "--image-descriptions", help="basic or llm."),
     crawl_depth: Optional[int] = typer.Option(None, "--crawl-depth", help="Max URL crawl depth."),
 ) -> None:
     """Update the import configuration for a library."""
     config: dict = {}
-    if image_descriptions is not None:
-        config["image_descriptions"] = image_descriptions
     if crawl_depth is not None:
         config["max_discovery_depth"] = crawl_depth
     if not config:

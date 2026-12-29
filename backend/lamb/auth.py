@@ -6,7 +6,6 @@ independent of Open WebUI. Uses the same bcrypt configuration as the OWI
 bridge for hash compatibility during the migration period.
 """
 
-import os
 import warnings
 from datetime import datetime, timedelta, timezone
 from typing import Optional
@@ -36,13 +35,13 @@ DEFAULT_TOKEN_EXPIRY = timedelta(days=7)
 def _get_jwt_secret() -> str:
     """Return JWT signing secret, raising at call time (not import time).
 
-    Resolution order: LAMB_JWT_SECRET → WEBUI_SECRET_KEY (from config.py).
+    Use the LAMB signing secret resolved by config.py.
     """
     import config
     secret = config.LAMB_JWT_SECRET
     if not secret:
         raise RuntimeError(
-            "No JWT secret available. Set LAMB_JWT_SECRET or WEBUI_SECRET_KEY "
+            "No JWT secret available. Set LAMB_JWT_SECRET "
             "in backend/.env"
         )
     return secret
@@ -74,10 +73,23 @@ def create_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
         Encoded JWT string.
     """
     to_encode = data.copy()
+    from lamb.lti13.store import session_claims
+    to_encode.update(session_claims(data))
     expire = datetime.now(timezone.utc) + (expires_delta or DEFAULT_TOKEN_EXPIRY)
     to_encode["exp"] = expire
     to_encode["iat"] = datetime.now(timezone.utc)
     return jwt.encode(to_encode, _get_jwt_secret(), algorithm="HS256")
+
+
+# Claims that mark a token as issued for one LTI activity or module page (setup, dashboard,
+# file evaluation, LLM access, transcript notice). Those tokens are signed with the same key
+# as Creator sessions, so every Creator entry point must refuse them explicitly.
+ACTIVITY_TOKEN_CLAIMS = ("scope", "lti_type")
+
+
+def is_creator_session(payload: Optional[dict]) -> bool:
+    """True when a decoded LAMB JWT is a Creator session and not an activity or module token."""
+    return bool(payload) and not any(claim in payload for claim in ACTIVITY_TOKEN_CLAIMS)
 
 
 def decode_token(token: str) -> Optional[dict]:
@@ -103,4 +115,7 @@ def decode_token(token: str) -> Optional[dict]:
         if not isinstance(takeover, dict) or not is_active(str(takeover.get("id", ""))):
             logger.debug("Takeover token no longer active")
             return None
+    from lamb.lti13.store import session_active
+    if not session_active(payload):
+        return None
     return payload

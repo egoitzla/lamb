@@ -16,6 +16,7 @@ The loop:
 from __future__ import annotations
 
 import json
+import re
 import anyio
 from contextlib import aclosing
 import time
@@ -28,17 +29,24 @@ from typing import Any, AsyncIterator
 
 from openai import AsyncOpenAI
 
-from lamb.aac.authorization import ActionAuthorizer, DEFAULT_POLICY, classify_user_confirmation
-from lamb.aac.liteshell.shell import LiteShell, CommandContext, ShellResult, prepare_command
+from lamb.aac.authorization import ActionAuthorizer, classify_user_confirmation
+from lamb.aac.authorization import DEFAULT_POLICY  # noqa: F401  tool_policy reads it from this module, where tests may patch it
+from lamb.aac.liteshell.shell import LiteShell, ShellResult, prepare_command
 from lamb.aac.context_metrics import ContextSizeError, is_context_rejection, request_sizes, usage_counts
+from lamb.aac.context_budget import BudgetSizeError, OutputLimitError, observe, prepare as prepare_request
 from lamb.aac.session_logger import SessionLogger
+from lamb.aac.learning_scenarios import adopt_created
 from lamb.aac.skill_routing import SkillRouting, catalogue_prompt
+from lamb.aac.agent.summarize import summarize_result as _summarize_result
+from lamb.aac.agent.tool_policy import decide_policy, skill_gate
+from lamb.aac.agent.tool_queue import queue_action
+from lamb.aac.agent.tool_exec import execute_action
 from lamb.logging_config import get_logger
 
 logger = get_logger(__name__, component="AAC")
 
 from lamb.aac.pack_loader import load_pack
-DEFAULT_SYSTEM_PROMPT = load_pack(version='1.0.0').text('persona.md')
+DEFAULT_SYSTEM_PROMPT = load_pack().text('persona.md')  # an agent given no pack speaks as the stable one
 
 # Bounded process-local capability cache, keyed by endpoint and model, never token.
 _STREAM_USAGE_UNSUPPORTED = OrderedDict()
@@ -66,6 +74,32 @@ TOOL_DEFINITIONS = [
         },
     }
 ]
+# A plan is given as fields, not as commands quoted inside JSON inside a command (#568).
+from lamb.aac.structured import PLAN_TOOL
+TOOL_DEFINITIONS.append(PLAN_TOOL)
+
+
+def model_command(tool_call: Any) -> str:
+    """The command a tool call stands for, for labels and saved results. Empty when it cannot be read."""
+    try:
+        if tool_call.function.name == "prepare_plan":
+            return "lamb plan extend" if json.loads(tool_call.function.arguments).get("extend") is True else "lamb plan prepare"
+        command = json.loads(tool_call.function.arguments).get("command", "")
+        return command if isinstance(command, str) else ""
+    except (ValueError, AttributeError, TypeError):
+        return ""
+
+
+def unparsed_command_error(command: str, error: str) -> str:
+    """Say what is wrong with a command that could not even be split, instead of the parser's two words."""
+    if error not in ("No closing quotation", "No escaped character"):
+        return error
+    if _parse_action_key(command) in ("plan.prepare", "plan.extend"):
+        return ("The command text has an unbalanced quotation mark, so it could not be read. Nothing was executed and "
+                "nothing changed. Do not shorten, rename or rewrite the content to work around this: call the "
+                "prepare_plan tool instead, which takes the title and each step as fields and needs no quoting.")
+    return ("The command text has an unbalanced quotation mark, so it could not be read. Nothing was executed. "
+            "Send the same command again with every quoted value closed; keep the text as you intended it.")
 
 # Human-readable descriptions for tool calls shown during streaming
 _TOOL_LABELS = {
@@ -83,10 +117,25 @@ _TOOL_LABELS = {
     "assistant.publish": "Publishing assistant",
     "assistant.unpublish": "Unpublishing assistant",
     "assistant.delete": "Deleting assistant",
+    "assistant.move": "Checking what an assistant uses",
+    "assistant.move-prepare": "Building new knowledge bases",
+    "assistant.move-switch": "Changing to the new knowledge bases",
+    "assistant.move-back": "Going back to the old material",
     "rubric.list": "Loading rubrics",
     "rubric.get": "Reading rubric",
     "kb.list": "Loading knowledge bases",
     "kb.get": "Reading knowledge base",
+    "kb.documents": "Checking the documents of a knowledge base",
+    "kb.add": "Adding documents to a knowledge base",
+    "kb.passages": "Reading passages",
+    "kb.query": "Searching a knowledge base",
+    "library.list": "Loading libraries",
+    "library.items": "Loading documents",
+    "library.item": "Reading a document's details",
+    "library.figures": "Reading the figures of a document",
+    "library.update-item": "Correcting a document",
+    "library.summarize": "Asking for a summary of a document",
+    "library.describe-figure": "Asking for the description of a figure",
     "assistant.list-published": "Loading published assistants",
     "template.list": "Loading templates",
     "assistant.chat": "Chatting with assistant",
@@ -122,82 +171,15 @@ def _parse_action_key(cmd: str) -> str:
 def _describe_tool_call(tc: Any) -> str:
     """Extract a human-readable description from a tool call."""
     try:
-        args = json.loads(tc.function.arguments)
-        cmd = args.get("command", "")
+        cmd = model_command(tc)
         key = _parse_action_key(cmd)
         label = _TOOL_LABELS.get(key, cmd[:50])
         # Add bypass note if present
-        if "--bypass" in cmd:
+        if "--bypass" in cmd or "--debug" in cmd:
             label += " (pipeline debug)"
         return label
     except Exception:
         return "Executing command"
-
-
-def _summarize_result(action_key: str, result: Any) -> str:
-    """Generate a one-line summary of a tool call result."""
-    if result is None:
-        return ""
-    if hasattr(result, "error") and result.error:
-        return f"error: {result.error[:80]}"
-    if not hasattr(result, "data") or result.data is None:
-        return ""
-
-    d = result.data
-    if not isinstance(d, dict):
-        if isinstance(d, list):
-            return f"{len(d)} items"
-        return str(d)[:80]
-
-    try:
-        if action_key == "assistant.get":
-            return f"name={d.get('name','?')}, llm={d.get('llm','?')}, rag={d.get('rag_processor','none')}"
-        elif action_key == "assistant.create":
-            return f"created id={d.get('assistant_id','?')}, name={d.get('name','?')}"
-        elif action_key == "assistant.update":
-            return f"updated {', '.join(d.get('updated_fields', []))}" if 'updated_fields' in d else "updated"
-        elif action_key in {"assistant.publish", "assistant.unpublish"}:
-            return f"assistant {d.get('id', '?')}: published={d.get('published')}"
-        elif action_key == "assistant.delete":
-            return d.get("message", "deleted")
-        elif action_key == "assistant.config":
-            caps = d.get("capabilities", d)
-            connectors = caps.get("connectors", {})
-            models = sum(len(v) if isinstance(v, list) else 0 for v in connectors.values())
-            return f"{len(connectors)} connectors, {models} models"
-        elif action_key == "assistant.debug":
-            resp = d.get("response", "")
-            return f"context: {len(resp)} chars" if resp else "empty response"
-        elif action_key == "rubric.get":
-            rd = d.get("rubric_data", {})
-            criteria = rd.get("criteria", [])
-            return f"title={d.get('title','?')}, {len(criteria)} criteria"
-        elif action_key == "test.run":
-            if isinstance(d, list):
-                return f"{len(d)} runs"
-            tok = d.get("token_usage", {}).get("total_tokens", 0)
-            return f"tokens={tok}, {d.get('elapsed_ms',0):.0f}ms" if tok else f"{d.get('elapsed_ms',0):.0f}ms"
-        elif action_key in {"test.scenarios", "test.cases"}:
-            return f"{len(d)} test cases" if isinstance(d, list) else ""
-        elif action_key == "test.add":
-            return f"title={d.get('title', '?')}"
-        elif action_key == "test.evaluate":
-            return f"verdict={d.get('verdict', '?')}"
-        elif action_key == "model.list":
-            return f"{len(d)} models" if isinstance(d, list) else ""
-        elif action_key == "kb.list":
-            return f"{len(d)} knowledge bases" if isinstance(d, list) else ""
-        elif action_key == "kb.get":
-            files = d.get("files", [])
-            return f"name={d.get('name','?')}, {len(files)} files"
-    except Exception:
-        pass
-
-    # Fallback: show key count or first key
-    if isinstance(d, dict):
-        keys = list(d.keys())[:3]
-        return f"keys: {', '.join(keys)}"
-    return ""
 
 
 def _extract_artifacts(cmd: str, result: Any) -> list[dict]:
@@ -286,6 +268,8 @@ class AgentLoop(SkillRouting):
     skill_state: dict | None = None
     pack: Any = None
     session_id: str = ""  # current AAC session ID (for self-referencing commands like session.rename)
+    auto_work: Any = None
+    checkpoint: Any = None
 
     _turn_id: str = field(default="", init=False)
     _tool_rounds: int = field(default=0, init=False)
@@ -354,20 +338,31 @@ class AgentLoop(SkillRouting):
             async for event in events:
                 yield event
 
+    def _preflight(self, kwargs, request_id):
+        budget = getattr(self.llm_client, "_lamb_context_budget", None)
+        if not isinstance(budget, dict):
+            return None
+        estimate = prepare_request(kwargs, budget, self.skill_state, base_url=getattr(self.llm_client, "base_url", None))
+        if self.session_logger and self.session_logger.enabled:
+            self.session_logger.log("context_preflight", {
+                "turn_id": self._turn_id, "request_id": request_id, "tool_round": self._tool_rounds,
+                **estimate, **request_sizes(kwargs, [{}] + self.conversation),
+            })
+        if not estimate["allowed"]:
+            raise BudgetSizeError(self.skill_state)
+        return estimate
+
     async def _request_message(self, messages: list[dict], tools_enabled: bool,
                                streaming: bool) -> AsyncIterator[dict | str]:
         """One provider request, with the same message result for both consumers."""
-        self.record_request_prefix(messages, TOOL_DEFINITIONS if tools_enabled else None)
         kwargs = {"model": self.model, "messages": messages}
         if tools_enabled:
             kwargs.update(tools=TOOL_DEFINITIONS, tool_choice="auto")
-        # GPT-5.6 defaults to medium reasoning, which rejects function tools
-        # on Chat Completions. Scope this compatibility option to that provider
-        # and model family; Ollama and older OpenAI models keep their contract.
+        # Only OpenAI knows this option. Ollama and older models keep their contract.
         driver = getattr(self.llm_client, '_lamb_aac_driver', {})
-        if (tools_enabled and isinstance(driver, dict) and driver.get('provider') == 'openai'
-                and (self.model == 'gpt-5.6' or self.model.startswith('gpt-5.6-'))):
-            kwargs['reasoning_effort'] = 'none'
+        if tools_enabled and isinstance(driver, dict) and driver.get('provider') == 'openai':
+            from lamb.aac.helper_model import tool_options
+            kwargs.update(tool_options(self.model))
         if streaming:
             kwargs['stream'] = True
             endpoint = getattr(self.llm_client, 'base_url', None)
@@ -375,25 +370,37 @@ class AgentLoop(SkillRouting):
             if not getattr(self.llm_client, '_lamb_no_stream_usage', False) and driver_key not in _STREAM_USAGE_UNSUPPORTED:
                 kwargs['stream_options'] = {"include_usage": True}
         request_id = str(uuid.uuid4())
-        observation = {'usage': None, 'request_id': request_id}
+        estimate = self._preflight(kwargs, request_id)
+        prefix_preserved = self.record_request_prefix(messages, TOOL_DEFINITIONS if tools_enabled else None)
+        observation = {'usage': None, 'request_id': request_id, 'estimate': estimate}
         started = time.monotonic()
         outcome = 'interrupted'
         slog = self.session_logger
         if slog and slog.enabled:
             slog.log('context_request', {**request_sizes(kwargs, [{}] + self.conversation), 'request_id': request_id,
                 'turn_id': self._turn_id, 'model': self.model, 'streaming': streaming,
-                'tool_round': self._tool_rounds, 'tools_enabled': tools_enabled})
+                'tool_round': self._tool_rounds, 'tools_enabled': tools_enabled,
+                'prefix_preserved': prefix_preserved})
         try:
             async with aclosing(self._provider_message(kwargs, tools_enabled, streaming, observation)) as events:
                 async for event in events:
                     yield event
             outcome = 'completed'
+        except OutputLimitError:
+            outcome = 'output_limited'
+            raise
+        except BudgetSizeError:
+            outcome = 'preflight_rejected'
+            raise
         except Exception as error:
             outcome = 'context_rejected' if is_context_rejection(error) else 'error'
             if outcome == 'context_rejected':
                 raise ContextSizeError(self.skill_state) from error
             raise
         finally:
+            if observation["estimate"]:
+                observe(self.skill_state, self.llm_client._lamb_context_budget,
+                        observation["estimate"], observation["usage"], kwargs)
             if slog:
                 slog.log('context_response', {'request_id': observation['request_id'], 'turn_id': self._turn_id,
                     'elapsed_ms': round((time.monotonic()-started)*1000, 1),
@@ -403,6 +410,8 @@ class AgentLoop(SkillRouting):
         if not streaming:
             response = await self.llm_client.chat.completions.create(**kwargs)
             observation['usage'] = usage_counts(getattr(response, 'usage', None))
+            if getattr(response.choices[0], "finish_reason", None) == "length":
+                raise OutputLimitError(self.skill_state)
             message = response.choices[0].message
             yield {"_message": {
                 "role": "assistant", "content": message.content or "",
@@ -429,6 +438,7 @@ class AgentLoop(SkillRouting):
                     'turn_id': self._turn_id, 'outcome': 'unsupported_stream_options', 'usage': None})
             observation['request_id'] = str(uuid.uuid4())
             kwargs = {k: v for k, v in kwargs.items() if k != 'stream_options'}
+            observation['estimate'] = self._preflight(kwargs, observation['request_id'])
             if self.session_logger and self.session_logger.enabled:
                 self.session_logger.log('context_request', {**request_sizes(kwargs, [{}] + self.conversation),
                     'request_id': observation['request_id'], 'turn_id': self._turn_id, 'model': self.model,
@@ -443,6 +453,8 @@ class AgentLoop(SkillRouting):
                     observation["usage"] = usage
                 if not chunk.choices:
                     continue
+                if getattr(chunk.choices[0], "finish_reason", None) == "length":
+                    raise OutputLimitError(self.skill_state)
                 delta = chunk.choices[0].delta
                 if delta.content:
                     text += delta.content
@@ -522,11 +534,23 @@ class AgentLoop(SkillRouting):
                     last = self.conversation[-1] if self.conversation else {}
                     if partial and not (last.get('role') == 'assistant' and last.get('content') == partial):
                         self.conversation.append({'role': 'assistant', 'content': partial})
+                    # A partial response is visible in history but does not close
+                    # the turn for projection. Persist only the affected indexes.
+                    if partial and self.skill_state is not None:
+                        interrupted = [i for i in range(start, len(self.conversation))
+                                       if self.conversation[i].get("role") == "tool"]
+                        if interrupted:
+                            self.skill_state.setdefault("interrupted_tool_indexes", []).extend(interrupted)
 
     async def _generate_agent_events(self, streaming: bool) -> AsyncIterator[dict | str]:
         """Shared legacy turn control; transport does not change tool semantics."""
+        from lamb.aac.turn_projection import for_turn
+
+        projection = await for_turn(self.conversation, self.skill_state, self.shell)
+        reduction_logged = False
         tool_rounds = 0
         announced_nudge = False  # at most one 'act or say what blocks you' follow-up per turn
+        listing_nudge = False  # at most one 'pages of this listing were skipped' follow-up per turn
         while True:
             if self.pending_action:
                 from lamb.aac.approvals import explain_pending_action
@@ -544,7 +568,8 @@ class AgentLoop(SkillRouting):
                 yield {"status": "approval", "approval": card(self.pending_action, self.skill_state)}
                 return
             yield {"status": "thinking"}
-            tools_enabled = tool_rounds < self.max_tool_rounds and not self.pending_action
+            round_limit = 80 if self.auto_work and self.auto_work.enabled else self.max_tool_rounds
+            tools_enabled = tool_rounds < round_limit and not self.pending_action
             if not tools_enabled:
                 from lamb.aac.language import budget_notice, budget_model_note
                 notice = budget_notice(self)
@@ -561,7 +586,10 @@ class AgentLoop(SkillRouting):
                 # a new partial response rather than duplicating that notice.
                 yield {"status": "thinking"}
             from lamb.aac.result_store import provider_messages
-            conversation = provider_messages(self.conversation)
+            conversation = provider_messages(self.conversation, projection.replacements)
+            if projection.replacements and self.session_logger and not reduction_logged:
+                self.session_logger.log("context_reduction", {"turn_id": self._turn_id, **projection.metrics()})
+                reduction_logged = True
             if self.pack and self.skill_state.get('brief'):
                 from lamb.aac.glossary import model_messages
                 conversation = model_messages(conversation, self.skill_state['brief']['glossary'])
@@ -607,20 +635,21 @@ class AgentLoop(SkillRouting):
                     else:
                         result = await self._execute_tool(tc)
                     waiting = waiting or bool(result.get("awaiting_user_confirmation") or result.get("skill_loaded"))
-                    try:
-                        model_command = json.loads(tc.function.arguments).get('command', '')
-                        if not isinstance(model_command, str): model_command = ''
-                    except (ValueError, AttributeError, TypeError):
-                        model_command = ''
-                    self.conversation.append(self._result_message(result, model_command, role="tool", tool_call_id=tc.id))
+                    issued = model_command(tc)
+                    self.conversation.append(self._result_message(result, issued, role="tool", tool_call_id=tc.id))
                     yield {"status": "tool_done", "command": command, "success": result.get("success", False),
                            "awaiting_user_confirmation": bool(result.get("awaiting_user_confirmation"))}
                     if result.get("success") and not result.get("awaiting_user_confirmation"):
                         from lamb.aac.language import changed_test_assistant
-                        changed = changed_test_assistant(model_command)
+                        changed = changed_test_assistant(issued)
                         if changed is not None:
                             # An open test tab for this assistant reloads its cases and runs.
                             yield {"status": "tests_changed", "assistant_id": changed}
+                due = getattr(self, '_unguided_note_due', None)
+                if due:
+                    # After the whole round, so tool results stay next to their calls.
+                    self.conversation.append({"role": "user", "content": "[System: Working without a guide]\n" + due})
+                    self._unguided_note_due = None
                 continue
 
             # A provider that ignores the no-tools request must not execute more work.
@@ -630,6 +659,16 @@ class AgentLoop(SkillRouting):
                 from lamb.aac.language import budget_empty_answer
                 reads = [t['command'] for t in self.tool_audit[-self.max_tool_rounds * 4:] if t.get('success') and t.get('phase') == 'completed']
                 text = budget_empty_answer(self, reads)
+            if tools_enabled and not calls and not self.pending_action and not listing_nudge:
+                from lamb.aac.liteshell.commands import unread_listing_pages
+                gaps = unread_listing_pages(getattr(self.shell, 'knowledge', None))
+                if gaps:
+                    # JAP PAG-04, round 5: after pages 1, 8 and 9 of 8 the model answered past the unread
+                    # pages 2-7 in two of three runs. The held-back reply is dropped; the model answers again.
+                    from lamb.aac.language import unread_listing_note
+                    listing_nudge = True
+                    self._followup_note = unread_listing_note(gaps)
+                    continue
             if tools_enabled and not calls and not self.pending_action and not announced_nudge:
                 from lamb.aac.language import announces_unfinished_work, ANNOUNCED_WORK_NOTE
                 if announces_unfinished_work(text):
@@ -685,8 +724,14 @@ class AgentLoop(SkillRouting):
             message['tool_call_id'] = tool_call_id
         projector = getattr(self.shell, 'model_result', None)
         if callable(projector):
-            from lamb.aac.result_store import encode
+            from lamb.aac.result_store import RESULT_BYTES
             projected = projector(command, payload)
+            reminder = self.activity_scope_note(result_key, payload)
+            if reminder:
+                # The note comes from the installed pack. Keep the actual tool result intact.
+                candidate = {**projected, 'workflow_reminder': reminder}
+                if len(encode(candidate)) <= RESULT_BYTES:
+                    projected = candidate
             message['_aac_model_content'] = prefix + encode(projected).decode() + suffix
             if projected.get('context_result') and self.session_logger:
                 try: key = prepare_command(command)[0]
@@ -696,8 +741,71 @@ class AgentLoop(SkillRouting):
                     'model_bytes':len(encode(projected)), 'stored':projected['context_result']['stored']})
         return message
 
+    def unavailable_reason(self, key: str) -> str:
+        """Say why an installed command is not offered to this user. A missing guide is never the reason."""
+        if key.startswith('moodle.'):
+            if 'moodle' not in ((self.skill_state or {}).get('integrations') or []):
+                return ('Moodle is not connected for this account, or the organization has not enabled it. '
+                        'The command was not executed. The user connects Moodle on the Moodle page.')
+            return ("This Moodle operation is not enabled for this account by the organization's Moodle settings "
+                    '(for example, writing is off), or this LAMB version does not have it. It was not executed.')
+        return 'This command is outside your role; ask the appropriate administrator'
+
+    async def _prepare_structured_plan(self, tool_call: Any) -> dict:
+        """A plan given as fields. LAMB writes its commands, then it follows the path of every plan:
+        the same validation, the same approval, the same execution (#568)."""
+        from types import SimpleNamespace
+        from lamb.aac.auto_work import PLAN_ATTEMPTS
+        from lamb.aac.structured import plan_from_structure, rejection, command_for
+        work = self.auto_work
+        if work is None:
+            return {"success": False, "executed": False, "error": "Plans are prepared inside a LEGATUS conversation."}
+        if work.rejections >= PLAN_ATTEMPTS:
+            return rejection([], attempt=work.rejections + 1, limit=PLAN_ATTEMPTS)
+        try:
+            plan, extend, problems = plan_from_structure(json.loads(tool_call.function.arguments))
+        except (json.JSONDecodeError, TypeError):
+            plan, extend, problems = None, False, [{"step": None, "field": "plan", "problem": "The tool arguments are not valid JSON."}]
+        if not problems:
+            call = SimpleNamespace(id=tool_call.id, function=SimpleNamespace(
+                name="execute_command", arguments=json.dumps({"command": command_for(plan, extend)})))
+            result = await self._execute_tool(call)
+            if result.get("success") or result.get("awaiting_user_confirmation"):
+                return result
+            # The plan machinery names the step it refused as "Step ID: reason".
+            match = re.fullmatch(r"Step ([a-z#][a-z0-9_]*): (.*)", result.get("error") or "", flags=re.S)
+            problems = [{"step": match.group(1) if match else None, "field": "operation" if match else "plan",
+                         "problem": match.group(2) if match else (result.get("error") or "Not accepted.")}]
+        else:
+            work.rejections += 1
+        if self.session_logger:
+            self.session_logger.log("plan_rejected", {"attempt": work.rejections, "problems": [
+                {"step": p.get("step"), "field": p.get("field")} for p in problems]})
+        return rejection(problems, attempt=work.rejections, limit=PLAN_ATTEMPTS)
+
+    async def _test_subject(self, action_key, args, kwargs):
+        """The name of the assistant a test command works on, for its approval card (#588). It is
+        read with the teacher's own access and is not a command: nothing runs before the approval.
+        No name is shown when it cannot be read."""
+        from lamb.aac.approvals import assistant_argument
+        import re
+        assistant = assistant_argument(action_key, list(args or []), dict(kwargs or {}))
+        reader = getattr(self.shell, 'assistant_name', None)
+        if not assistant or len(str(assistant)) > 200 or reader is None:
+            return None
+        try:
+            name = await reader(assistant)
+        except Exception:
+            return None
+        if not isinstance(name, str) or not name.strip():
+            return None
+        # Stored names carry the owner's number in front ("133_stats_tutor"); teachers do not see it elsewhere.
+        return {'assistant': re.sub(r'^\d+_', '', name.strip())[:200]}
+
     async def _execute_tool(self, tool_call: Any) -> dict:
         """Execute a tool call, checking authorization policy."""
+        if tool_call.function.name == "prepare_plan":
+            return await self._prepare_structured_plan(tool_call)
         if tool_call.function.name != "execute_command":
             return {"success": False, "error": "Unknown tool function"}
         try:
@@ -713,147 +821,40 @@ class AgentLoop(SkillRouting):
 
         # Reject unsupported/malformed commands before they can become pending writes.
         try:
+            if self.auto_work:
+                command = await self.auto_work.normalize(command)
             action_key, parsed_args, parsed_kwargs, help_requested = prepare_command(command, getattr(self.shell, "allowlist", None))
         except ValueError as error:
-            result = ShellResult(False, error=str(error), command=command)
+            result = ShellResult(False, error=unparsed_command_error(command, str(error)), command=command)
+            if self.auto_work and result.error != str(error) and _parse_action_key(command) in ("plan.prepare", "plan.extend"):
+                self.auto_work.rejections += 1  # a plan that could not be read counts as a rejected proposal
             self._record_audit(command, None, False, 0, result)
             if self.session_logger:
                 self.session_logger.log_tool_call(command=command, success=False, elapsed_ms=0, error=result.error)
             return result.to_dict()
         allowed = getattr(self.shell, 'allowed_commands', None)
         if allowed is not None and action_key not in allowed:
-            return {'success':False, 'error':'This command is outside your role; ask the appropriate administrator'}
-        policy = "auto" if help_requested else self.authorizer.check(action_key)
-        interpretations = (self.skill_state or {}).get('translation_interpretations', [])
-        # Even otherwise automatic resource writes require a reviewed interpretation.
-        translated_writes = {key for key, value in DEFAULT_POLICY.items() if value == 'ask'} | {
-            'test.add', 'test.run', 'test.evaluate', 'assistant.chat', 'session.rename'}
-        if interpretations and policy == 'auto' and not help_requested and action_key in translated_writes:
-            policy = 'ask'
-
-        if self.skill_state is not None and not help_requested:
-            if self.pending_action and action_key == "skill.load":
-                return {"success": False, "error": "Resolve the pending confirmation before switching workflows."}
-            try:
-                if action_key == "skill.load":
-                    context = dict(self.skill_state.get("context", {}))
-                    if "assistant" in parsed_kwargs or "a" in parsed_kwargs:
-                        context["assistant_id"] = parsed_kwargs.get("assistant", parsed_kwargs.get("a"))
-                    if "language" in parsed_kwargs:
-                        context["language"] = parsed_kwargs["language"]
-                    text = self.activate_skill(parsed_args[0], context)
-                    self._record_audit(command, action_key, True, 0, ShellResult(True, data={"skill_id": self.skill_state["skill_id"]}))
-                    return {"success": True, "data": text, "action_executed": False, "skill_loaded": self.skill_state["skill_id"]}
-                if policy != "never" and not self.pending_action:
-                    instructions = self.required_skill(action_key, parsed_args, parsed_kwargs)
-                    if instructions:
-                        self._record_audit(command, action_key, False, 0, ShellResult(False, error="Required workflow loaded; command not executed."))
-                        return {"success": False, "error": "Required workflow loaded. The requested command was NOT executed. Read the recipe and reconsider the command before retrying.",
-                                "skill_loaded": self.skill_state["skill_id"], "instructions": instructions}
-            except ValueError as error:
-                return {"success": False, "error": str(error)}
+            return {'success':False, 'error':self.unavailable_reason(action_key)}
+        decision = await decide_policy(self, command, action_key, parsed_args, parsed_kwargs, help_requested)
+        if isinstance(decision, dict):
+            return decision
+        refusal = skill_gate(self, command, action_key, parsed_args, parsed_kwargs, help_requested, decision.policy)
+        if refusal is not None:
+            return refusal
 
         # Self-referencing commands: inject current session_id
         if action_key == "session.rename" and self.session_id and "--session" not in command:
             command = f"{command} --session {self.session_id}"
 
-        if policy == "never":
+        if decision.policy == "never":
             return {"success": False, "error": f"Action '{action_key}' is not allowed"}
-
-        if policy == "ask" and self.pending_action:
-            return {"success": False, "awaiting_user_confirmation": True,
-                    "error": "An action is already awaiting confirmation"}
-        if policy == "ask":
-            review = None
-            if action_key == 'moodle.folder.finish':
-                import shlex
-                current = await self.shell.execute('moodle folder status ' + shlex.quote(parsed_kwargs['batch_id']))
-                if not current.success or current.data.get('status') == 'completed':
-                    # A completed batch has no remaining write to authorize.
-                    self._record_audit(command, action_key, current.success, current.elapsed_ms, current)
-                    return dict(current.to_dict(), action_executed=False)
-            if action_key == "moodle.assign.grade":
-                import asyncio
-                try:
-                    review = await asyncio.to_thread(self.shell.moodle.prepare_grade, parsed_kwargs)
-                except Exception as exc:
-                    return {"success": False, "error": str(exc)}
-            from lamb.moodle.document_contract import IMPORT_KEYS
-            if action_key.removeprefix('moodle.') in IMPORT_KEYS and action_key.startswith('moodle.'):
-                import asyncio
-                try:
-                    review = await asyncio.to_thread(self.shell.moodle.prepare_import, action_key.removeprefix('moodle.'), parsed_kwargs)
-                except Exception as exc:
-                    return {'success': False, 'error': str(exc)}
-            # Queue the command, don't execute
-            import uuid
-            self.pending_action = {
-                "nonce": str(uuid.uuid4()),
-                "command": command,
-                "action_key": action_key,
-                "machine_translation_interpretations": [dict(item) for item in interpretations],
-                "tool_call_id": tool_call.id,
-            }
-            if review is not None:
-                self.pending_action['moodle_review'] = review
-            self._record_audit(command, action_key, True, 0, None, queued=True)
-            if self.session_logger:
-                self.session_logger.log("action_queued", {
-                    "command": command,
-                    "action_key": action_key,
-                })
-            return {
-                "success": True,
-                "awaiting_user_confirmation": True,
-                "action": action_key,
-                "command": command,
-                "machine_translation_interpretations": interpretations,
-                "message": (
-                    "This action needs user approval. Briefly describe what will change (1-2 lines). "
-                    "Then ask for confirmation IN THE USER'S LANGUAGE using a yes/no format. "
-                    "Do NOT use numbered options. Examples by language:\n"
-                    "  English: **Approve? (y)es / (n)o / tell me more**\n"
-                    "  Spanish: **Confirmar? (s)i / (n)o / cuéntame más**\n"
-                    "  Catalan: **Confirmar? (s)í / (n)o / explica'm més**\n"
-                    "  Basque: **Onartu? (b)ai / (e)z / gehiago kontatu**\n"
-                    "Use the language you have been speaking in this conversation."
-                ),
-            }
-
+        if decision.policy == "ask":
+            return await queue_action(self, tool_call, command, action_key, parsed_args, parsed_kwargs, decision)
         # policy == "auto" — execute directly
-        try:
-            result = await self.shell.execute(command)
-        except BaseException:
-            self._record_interrupted(command, action_key)
-            raise
-        self._record_audit(command, action_key, result.success, result.elapsed_ms, result)
-        if self.session_logger:
-            self.session_logger.log_tool_call(
-                command=command,
-                success=result.success,
-                elapsed_ms=result.elapsed_ms,
-                data=result.data,
-                error=result.error,
-            )
-
-        # Special handling for skill.load — return the skill prompt to legacy direct callers
-        # The actual injection happens through the normal tool result flow (no direct conversation manipulation)
-        if action_key == "skill.load" and result.success and isinstance(result.data, dict):
-            skill_data = result.data
-            parts = []
-            parts.append(
-                f"Skill '{skill_data.get('name', '?')}' loaded MID-CONVERSATION. "
-                f"Follow these instructions from now on, but do NOT restart the conversation. "
-                f"Do NOT greet the user again. Do NOT repeat any startup analysis. "
-                f"Continue naturally from where you were — the user already told you what they need. "
-                f"CRITICAL: The skill instructions below are in English for clarity, but you MUST "
-                f"CONTINUE responding in the SAME LANGUAGE you were using before. Do NOT switch to English."
-            )
-            parts.append(f"\n--- SKILL INSTRUCTIONS ---\n{skill_data.get('prompt', '')}")
-
-            return {"success": True, "data": "\n".join(parts)}
-
-        return result.to_dict()
+        result = await execute_action(self, command, action_key, decision.covered)
+        from lamb.aac.skill_routing import unguided_turn_note
+        unguided_turn_note(self, action_key, help_requested, result)
+        return result
 
     async def _resolve_pending_action(self, user_message: str, events=None) -> str | None:
         """Check if user approved/rejected the pending action.
@@ -868,11 +869,14 @@ class AgentLoop(SkillRouting):
             prepare_command(action["command"], getattr(self.shell, "allowlist", None))
         except ValueError as error:
             self.pending_action = None
+            self.note_unguided(action.get('unguided'), 'failed')
             result = ShellResult(False, error=str(error), command=action["command"])
             self._record_audit(action["command"], action.get("action_key"), False, 0, result)
             self.conversation.append({"role": "user", "content": f"[System: Removed invalid pending action; nothing executed. {error}]"})
             return None
-        classification = self.approval_decision or classify_user_confirmation(user_message)
+        classification = self.approval_decision or classify_user_confirmation(
+            user_message, action.get("action_key") or self.authorizer.resolve_action_key(action["command"]) or ""
+        )
         self.approval_decision = None
         if classification in {'reject', 'edit'} and action.get('moodle_review') and getattr(self.shell, 'moodle', None):
             from lamb.moodle.imports import discard_preparation
@@ -884,6 +888,7 @@ class AgentLoop(SkillRouting):
                 logger.warning('Unused Moodle preparation retained for scheduled cleanup')
         if classification == 'edit':
             self.pending_action = None
+            self.note_unguided(action.get('unguided'), 'cancelled')
             self.conversation.append({'role': 'user', 'content':
                 '[System: The user is revising the proposal. Nothing was executed. Prepare a new action with their changes; do not ask for a preliminary approval.]'})
             return None
@@ -891,19 +896,35 @@ class AgentLoop(SkillRouting):
         if classification == "approve":
             # Execute the queued command
             self.pending_action = None
+            self.shell.approved = action.get('names')
             try:
-                if action.get("action_key") == "moodle.assign.grade" or action.get("moodle_review") is not None:
+                if action.get('plan') and self.auto_work:
+                    action['plan']['names'] = action.get('names')
+                    self.auto_work.approve(action['plan'])
+                    result = ShellResult(True, data={'plan_id': action['plan']['id'], 'next': 'Run lamb plan execute now, then analyze, evaluate, save report and finish without further permission.'})
+                elif self.auto_work:
+                    if action.get('call_limit'):
+                        self.auto_work.task['call_limit'] = max(action['call_limit'], self.auto_work.task['call_limit'])
+                        self.auto_work.save()
+                    result = await self.auto_work.execute(action['command'], confirmed=True, review=action.get('moodle_review'), batch_snapshot=action.get('batch_snapshot'))
+                elif action.get("action_key") == "moodle.assign.grade" or action.get("moodle_review") is not None:
                     result = await self.shell.execute(action["command"], confirmed=True, review=action.get('moodle_review'))
                 elif (action.get("action_key") or "").startswith("moodle."):
                     result = await self.shell.execute(action["command"], confirmed=True)
                 else:
                     result = await self.shell.execute(action["command"])
+            except Exception as error:
+                result = ShellResult(False, error=str(error), command=action['command'])
             except BaseException:
+                self.note_unguided(action.get('unguided'), 'interrupted')
                 self._record_interrupted(action["command"], action.get("action_key"))
                 self.conversation.append({"role": "user", "content": user_message})
                 self.conversation.append({"role": "user", "content":
                     "[System: Approved action interrupted. Outcome may be unknown. Read back state before retrying: " + action['command'] + "]"})
                 raise
+            partial = isinstance(result.data, dict) and result.data.get('status') == 'partial'
+            self.note_unguided(action.get('unguided'), 'succeeded' if result.success and not partial else 'failed')
+            adopt_created(self, action.get("action_key"), result)
             self._record_audit(action["command"], action.get("action_key"), result.success, result.elapsed_ms, result)
 
             if self.session_logger:
@@ -930,6 +951,7 @@ class AgentLoop(SkillRouting):
 
         elif classification == "reject":
             self.pending_action = None
+            self.note_unguided(action.get('unguided'), 'rejected')
 
             if self.session_logger:
                 self.session_logger.log_user_message(user_message)
@@ -964,7 +986,7 @@ class AgentLoop(SkillRouting):
         """Record a structured tool use event."""
         from datetime import datetime
         intent = _TOOL_LABELS.get(action_key or "", command[:50])
-        if "--bypass" in command:
+        if "--bypass" in command or "--debug" in command:
             intent += " (pipeline debug)"
         if queued:
             intent += " [awaiting confirmation]"
@@ -983,7 +1005,11 @@ class AgentLoop(SkillRouting):
         self.tool_audit.append(event)
 
     def reset(self) -> None:
+        if self.pending_action:
+            self.note_unguided(self.pending_action.get('unguided'), 'cancelled')
         self.conversation.clear()
+        if self.skill_state is not None:
+            self.skill_state.pop("interrupted_tool_indexes", None)
         self.pending_action = None
         self.tool_audit.clear()
 

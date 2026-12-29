@@ -7,7 +7,7 @@ and then applying LangChain's text splitters for chunking.
 
 import os
 from pathlib import Path
-from typing import Dict, List, Any, Optional
+from typing import Dict, List, Any
 import json
 import markdown2
 from urllib.parse import urlparse, urlunparse
@@ -1265,6 +1265,9 @@ class MarkItDownIngestPlugin(IngestPlugin):
         except Exception as e:
             raise ValueError(f"Error converting file to Markdown: {str(e)}")
         
+        from services.moodle_workload import verify
+        verify(kwargs, content)
+
         # Report: Conversion complete (stage 2 of 4)
         self.report_progress(kwargs, 1, 4, f"Conversion complete, generating HTML preview...")
         
@@ -1357,6 +1360,7 @@ class MarkItDownIngestPlugin(IngestPlugin):
             chunks = text_splitter.split_text(content)
         except Exception as e:
             raise ValueError(f"Error splitting content into chunks: {str(e)}")
+        verify(kwargs, content, chunks)
         
         # Report: Chunks created (stage 4 of 4)
         self.report_progress(kwargs, 3, 4, f"Created {len(chunks)} chunks, finalizing...")

@@ -15,6 +15,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import RedirectResponse, JSONResponse
 from lamb.database_manager import LambDatabaseManager
 from lamb.logging_config import get_logger
+from lamb.lti_activity_manager import LtiActivityManager
 import hmac
 from lamb.lti_oauth import signing_key as oauth_signing_key
 import hashlib
@@ -84,6 +85,42 @@ def sanitize_lti_user_id(lti_user_id: str, max_length: int = 120) -> str:
     return sanitized[:max_length]
 
 
+def creator_redirect(request: Request, org: dict, lti_user_id: str, user_name: str, lms_email: str, lms_instance: str):
+    """Open an existing personal Creator. A placement by itself cannot create a personal account."""
+    from lamb import lms_identity
+    from lamb.lti13.store import installation_of
+    name = installation_of(lms_instance, db_manager)
+    lms_identity.enter(db_manager, lms_instance, lti_user_id)
+    creator_user = next((account for account in lms_identity.accounts(db_manager, name, lti_user_id)
+                         if account["organization_id"] == org["id"]), None)
+    if not creator_user:
+        raise HTTPException(403, "Use your organization's code or enter a colleague's activity as an instructor")
+    user_email = creator_user["user_email"]
+    if not creator_user.get('enabled', True):
+        logger.warning(f"Disabled LTI creator user attempted login: {user_email}")
+        raise HTTPException(status_code=403, detail="Account has been disabled")
+    from lamb import auth as lamb_auth
+    import time as _time
+    auth_token = lamb_auth.create_token({
+        "sub": str(creator_user['id']),
+        "email": user_email,
+        "role": creator_user.get('role', 'user'),
+        # An LTI creator of this tool may switch among their own organizations in Creator (#562)
+        "lti_identity": {"lms_user_id": lti_user_id,
+                         "lms_email": (lms_email or "").strip().lower(),
+                         "lms_instance": lms_instance,
+                         "launched_at": int(_time.time())},
+    })
+    if not auth_token:
+        raise HTTPException(status_code=500, detail="Failed to generate authentication token")
+    proto = request.headers.get("X-Forwarded-Proto", request.url.scheme)
+    host = request.headers.get("Host", request.url.hostname)
+    prefix = request.headers.get('X-Forwarded-Prefix', '')
+    public_base_url = os.getenv("LAMB_PUBLIC_BASE_URL") or f"{proto}://{host}{prefix}"
+    logger.info(f"LTI creator login successful for {user_email}")
+    return RedirectResponse(url=f"{public_base_url}/assistants?token={auth_token}", status_code=303)
+
+
 @router.post("/launch")
 async def lti_creator_launch(request: Request):
     """
@@ -92,7 +129,7 @@ async def lti_creator_launch(request: Request):
     Flow:
     1. Validate OAuth signature using org-specific consumer secret
     2. Resolve organization from consumer key
-    3. Create or fetch LTI creator user
+    3. Find the authorized personal Creator for this origin
     4. Generate JWT token
     5. Redirect to Creator UI with token
     
@@ -112,13 +149,14 @@ async def lti_creator_launch(request: Request):
             logger.error("Missing oauth_consumer_key in LTI launch")
             raise HTTPException(status_code=400, detail="Missing oauth_consumer_key")
         
-        logger.info(f"LTI creator launch attempt with consumer key: {oauth_consumer_key}")
+        logger.info("LTI creator launch attempt")
         
         # Look up organization by consumer key
         org = db_manager.get_organization_by_lti_consumer_key(oauth_consumer_key)
         if not org:
             logger.error(f"No organization found for consumer key: {oauth_consumer_key}")
-            raise HTTPException(status_code=401, detail="Invalid consumer key")
+            from lamb import lti_problem
+            return lti_problem.page(request, post_data, "creator_key", 401)
         
         # Reject system org
         if org.get('is_system'):
@@ -130,6 +168,19 @@ async def lti_creator_launch(request: Request):
         if not consumer_secret:
             logger.error(f"No consumer secret configured for org {org['slug']}")
             raise HTTPException(status_code=500, detail="LTI not properly configured")
+
+        # The signature is the only proof a launch carries: a public or trivial secret proves nothing.
+        from lamb import lti_security
+        refusal = lti_security.launch_refusal(consumer_secret, oauth_consumer_key)
+        if refusal:
+            logger.error(f"LTI creator launch refused for org {org['slug']}: {refusal}. "
+                         "Set a strong secret in the organization's LTI settings and in the LMS.")
+            from lamb import lti_problem
+            return lti_problem.page(request, post_data, "creator_weak_secret", 503)
+        tolerated = lti_security.weak_but_allowed(consumer_secret, oauth_consumer_key)
+        if tolerated:
+            logger.warning(f"LTI creator launch for org {org['slug']} accepted although {tolerated}: "
+                           f"{lti_security.ALLOW_WEAK_ENV} is set")
         
         # Construct base URL for signature validation
         proto = request.headers.get("X-Forwarded-Proto", request.url.scheme)
@@ -145,12 +196,37 @@ async def lti_creator_launch(request: Request):
         )
         received_signature = post_data.get("oauth_signature")
         
-        if computed_signature != received_signature:
-            logger.error(f"OAuth signature mismatch. Computed: {computed_signature}, Received: {received_signature}")
-            raise HTTPException(status_code=401, detail="Invalid OAuth signature")
-        
+        # The computed value is the valid signature for this request, so it never reaches the log.
+        if not lti_security.signatures_match(computed_signature, received_signature):
+            logger.error(f"OAuth signature mismatch on an LTI creator launch for org {org['slug']}")
+            from lamb import lti_problem
+            return lti_problem.page(request, post_data, "creator_secret", 401)
+
+        # A valid signature on an old or repeated launch is a copy of somebody's launch.
+        stale = lti_security.stale_launch(post_data)
+        if stale:
+            logger.warning(f"LTI creator launch refused for org {org['slug']}: {stale}")
+            from lamb import lti_problem
+            return lti_problem.page(request, post_data, "stale_launch", 401)
+
         logger.debug("OAuth signature validated successfully")
+        from lamb import lti_access
+        try:
+            lms_instance = lti_access.instance_id(post_data)
+            lti_access.require_global(db_manager, lms_instance)
+        except ValueError as exc:
+            raise HTTPException(403, str(exc)) from exc
+        try:
+            lti_access.require_organization(db_manager, org, lms_instance)
+        except ValueError as exc:
+            raise HTTPException(403, str(exc)) from exc
         
+        # LMS placement can change. Check the current course role on every launch,
+        # including a return by a teacher who already has a Creator account.
+        if not LtiActivityManager.is_instructor(post_data.get("roles", "")):
+            from lamb import lti_problem
+            return lti_problem.page(request, post_data, "not_instructor", 403)
+
         # Extract user identity from LTI
         lti_user_id = post_data.get("user_id")
         if not lti_user_id:
@@ -165,65 +241,9 @@ async def lti_creator_launch(request: Request):
             "LTI User"
         )
         
-        # Generate email for this LTI creator user
-        # Format: lti_creator_{org_slug}_{user_id}@lamb-lti.local
-        sanitized_lti_user_id = sanitize_lti_user_id(lti_user_id)
-        user_email = f"lti_creator_{org['slug']}_{sanitized_lti_user_id}@lamb-lti.local"
-        
-        logger.info(f"LTI creator user: {user_email}, name: {user_name}, org: {org['slug']}")
-        
-        # Get or create LTI creator user
-        creator_user = db_manager.get_creator_user_by_lti(org['id'], lti_user_id)
-        
-        if not creator_user:
-            logger.info(f"Creating new LTI creator user for {lti_user_id} in org {org['slug']}")
-            user_id = db_manager.create_lti_creator_user(
-                organization_id=org['id'],
-                lti_user_id=lti_user_id,
-                user_email=user_email,
-                user_name=user_name
-            )
-            
-            if not user_id:
-                logger.error(f"Failed to create LTI creator user for {lti_user_id}")
-                raise HTTPException(status_code=500, detail="Failed to create user")
-            
-            creator_user = db_manager.get_creator_user_by_lti(org['id'], lti_user_id)
-        else:
-            logger.info(f"Found existing LTI creator user: {creator_user['email']}")
-            user_email = creator_user['email']
-        
-        # Check if user is enabled
-        if not creator_user.get('enabled', True):
-            logger.warning(f"Disabled LTI creator user attempted login: {user_email}")
-            raise HTTPException(status_code=403, detail="Account has been disabled")
-        
-        # Generate LAMB JWT for creator interface
-        from lamb import auth as lamb_auth
-        auth_token = lamb_auth.create_token({
-            "sub": str(creator_user['id']),
-            "email": user_email,
-            "role": creator_user.get('role', 'user')
-        })
-        if not auth_token:
-            logger.error(f"Failed to generate LAMB JWT for LTI creator user: {user_email}")
-            raise HTTPException(status_code=500, detail="Failed to generate authentication token")
-        
-        logger.info(f"LTI creator login successful for {user_email}")
-        
-        # Get the public base URL for redirect
-        # Use LAMB_PUBLIC_BASE_URL if set, otherwise construct from request
-        public_base_url = os.getenv("LAMB_PUBLIC_BASE_URL")
-        if not public_base_url:
-            public_base_url = f"{proto}://{host}{prefix}"
-        
-        # Redirect to Creator UI with token
-        # The frontend will store this token and use it for API calls
-        redirect_url = f"{public_base_url}/assistants?token={auth_token}"
-        
-        logger.debug(f"Redirecting to Creator UI: {redirect_url}")
-        return RedirectResponse(url=redirect_url, status_code=303)
-        
+        return creator_redirect(request, org, lti_user_id, user_name,
+                                post_data.get("lis_person_contact_email_primary") or "", lms_instance)
+
     except HTTPException:
         raise
     except Exception as e:
@@ -251,7 +271,7 @@ async def lti_creator_info():
         ],
         "notes": [
             "Consumer key and secret are configured per-organization in LAMB admin settings",
-            "Users are identified by user_id across LTI instances",
-            "LTI creator users are created as members by default but can be promoted to org admin by a system admin"
+            "Users are identified by user_id within the organization's LMS",
+            "This link opens an existing Creator account; it does not create one. A system admin can make its owner an organization administrator"
         ]
     })

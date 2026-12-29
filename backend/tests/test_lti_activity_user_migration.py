@@ -3,7 +3,6 @@
 Run from backend: python -m unittest tests.test_lti_activity_user_migration -v
 No provider, browser, or application startup is required.
 """
-import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -31,6 +30,9 @@ class ActivityUserMigrationTest(unittest.TestCase):
         with conn:
             conn.execute('CREATE TABLE QA_lti_activities (id INTEGER PRIMARY KEY)')
             conn.execute('INSERT INTO QA_lti_activities VALUES (1)')
+            # A database recorded at v1-30 has run migration 8 (lamb_chats); migration 35 (#553)
+            # attaches its prompt-filter deletion trigger to that table.
+            self.runner._migration_8(conn.cursor())
             self.runner._migration_15(conn.cursor())
             self.runner._ensure_schema_version_table(conn.cursor())
             for version in range(1, 31):

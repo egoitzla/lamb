@@ -1,5 +1,5 @@
 """
-LTI 1.1 grade passback to Moodle.
+Grade passback through LTI 1.1 Outcomes or LTI 1.3 AGS.
 
 OAuth 1.0a signature generation + IMS LTI XML format ported **verbatim** from
 LAMBA ``lti_service.py``. Only the credential source changed: LAMB uses
@@ -13,8 +13,10 @@ import urllib.parse
 import uuid
 import requests
 from xml.sax.saxutils import escape
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 from lamb.logging_config import get_logger
+from . import publication
+from .grade_service import valid_score
 
 logger = get_logger(__name__, component="FILE_EVAL")
 
@@ -66,7 +68,9 @@ class LTIGradePassback:
     @staticmethod
     def create_outcome_xml(sourcedid: str, score: float, comment: str) -> str:
         message_id = str(uuid.uuid4())
-        normalized_score = max(0.0, min(1.0, float(score) / 10.0))
+        if not valid_score(score):
+            raise ValueError("Enter a grade from 0 to 10.")
+        normalized_score = score / 10.0
         return f"""<?xml version="1.0" encoding="UTF-8"?>
 <imsx_POXEnvelopeRequest xmlns="http://www.imsglobal.org/services/ltiv1p1/xsd/imsoms_v1p0">
     <imsx_POXHeader>
@@ -155,15 +159,34 @@ class LTIGradePassback:
             msg = f"Connection error: {exc}"
             url_l = (lis_outcome_service_url or "").lower()
             if "localhost" in url_l or "127.0.0.1" in lis_outcome_service_url:
-                msg += (
-                    " | Moodle envió lis_outcome_service_url con localhost: desde Docker (o otro host), "
-                    "'localhost' es la propia máquina del backend, no tu PC. "
-                    "Configura Moodle con una URL pública del LMS (p. ej. https://moodle.tudominio/...) "
-                    "o usa host.docker.internal / la IP del host en lugar de localhost en la URL base del sitio."
-                )
+                # The pages translate the advice from the code `lms_unreachable` (#586).
+                msg += " | The LMS announced an address on localhost, which the LAMB server cannot reach."
             return {"success": False, "status_code": None, "error_message": msg}
         except Exception as exc:
             return {"success": False, "status_code": None, "error_message": f"Unexpected error: {exc}"}
+
+    # ── What went wrong, as a code the pages translate (#586) ─────────────
+
+    @staticmethod
+    def problem_code(message: Optional[str]) -> str:
+        """A grade that did not reach the LMS, named so that the teacher's page can say what to
+        do in its own language. The message itself stays in the result for the detail."""
+        text = (message or "").lower()
+        for code, marks in (
+            ("invalid_score", ("enter a grade from 0 to 10",)),
+            ("identity_review", ("verify the learner in the lms",)),
+            ("stale_grade", ("changed during grade return",)),
+            ("no_grade_service", ("no lis_outcome_service_url",)),
+            ("lti_not_configured", ("lti credentials not configured",)),
+            ("no_targets", ("no graded submissions",)),
+            ("lms_unreachable", ("connection error",)),
+            ("lms_refused_signature", ("signature",)),
+            ("student_must_reopen", ("relaunch from the lms", "no validated lti 1.3 grade target")),
+            ("grades_not_enabled", ("did not grant", "supplied no grade column")),
+        ):
+            if any(mark in text for mark in marks):
+                return code
+        return "other"
 
     # ── Bulk send for an activity ─────────────────────────────────────────
 
@@ -176,9 +199,6 @@ class LTIGradePassback:
         db = LambDatabaseManager()
         manager = LtiActivityManager()
         consumer_key, consumer_secret = manager.get_lti_credentials()
-
-        if not consumer_key or not consumer_secret:
-            return {"success": False, "error": "LTI credentials not configured", "sent": 0, "failed": 0}
 
         conn = db.get_connection()
         if not conn:
@@ -194,48 +214,97 @@ class LTIGradePassback:
             if not activity:
                 return {"success": False, "error": "Activity not found", "sent": 0, "failed": 0}
 
+            # A learner's grade returns through the service of their most recent launch: the
+            # LTI 1.3 grade service when they last came in on LTI 1.3, Basic Outcomes when on
+            # LTI 1.1. An LMS that changes version changes it learner by learner (#579).
+            from lamb.activity_access import scope_instance
+            from lamb.lti_access import same_instance
+            origin = scope_instance(db, activity.get("lms_scope")) or activity.get("lms_origin") or ""
             lis_outcome_url = activity.get("lis_outcome_service_url")
-            if not lis_outcome_url:
-                return {"success": False, "error": "No lis_outcome_service_url on activity", "sent": 0, "failed": 0}
 
-            rows = conn.execute("""
-                SELECT ss.id AS ss_id, ss.lis_result_sourcedid, ss.student_id,
-                       g.score, g.comment
+            rows = conn.execute(f"""
+                SELECT ss.id AS ss_id, ss.student_id, fs.id AS file_submission_id,
+                       learner.lms_user_id, learner.installation, learner.protocol,
+                       CASE WHEN learner.protocol='1.1' AND learner.sourcedid=ss.lis_result_sourcedid
+                            THEN learner.sourcedid END AS lis_result_sourcedid,
+                       endpoint.subject AS ags_subject, endpoint.registration_id AS ags_registration,
+                       endpoint.deployment_id AS ags_deployment, endpoint.endpoint AS ags_endpoint,
+                       g.score, g.comment, {publication.GRADE_JSON} AS grade_json
                   FROM mod_file_eval_student_submissions ss
                   JOIN mod_file_eval_submissions fs ON ss.file_submission_id = fs.id
                   JOIN mod_file_eval_grades g ON fs.id = g.file_submission_id
-                 WHERE ss.activity_id = ?
-                   AND ss.lis_result_sourcedid IS NOT NULL
-                   AND TRIM(ss.lis_result_sourcedid) != ''
+                  LEFT JOIN mod_file_eval_learners learner
+                    ON learner.activity_id=ss.activity_id AND learner.student_id=ss.student_id
+                  LEFT JOIN {pfx}lti13_grade_endpoints endpoint
+                    ON endpoint.resource_link_id=? AND endpoint.student_email=learner.student_id
+                 WHERE ss.activity_id = ? AND fs.activity_id = ss.activity_id
                    AND g.score IS NOT NULL
-            """, (activity_id,)).fetchall()
+            """, (activity["resource_link_id"], activity_id)).fetchall()
+            for row in rows:
+                row["resource_link_id"] = activity["resource_link_id"]
+                row["outcome_url"] = lis_outcome_url
+                row["lti13"] = row["protocol"] == "1.3"
+                row["review"] = (
+                    not row["lms_user_id"] or not same_instance(row["installation"], origin)
+                    or (row["lti13"] and row["ags_subject"] not in (None, row["lms_user_id"]))
+                )
+            review = any(row["review"] for row in rows)
+            has_target = any(row["lti13"] or (row["lis_result_sourcedid"] or "").strip() for row in rows)
+            basic_outcomes_error = None
+            if not consumer_key or not consumer_secret:
+                basic_outcomes_error = "LTI credentials not configured"
+            elif not lis_outcome_url:
+                basic_outcomes_error = "No lis_outcome_service_url on activity"
+            if not review and basic_outcomes_error and not any(row["lti13"] for row in rows):
+                return {"success": False, "error": basic_outcomes_error, "sent": 0, "failed": len(rows),
+                        "error_code": LTIGradePassback.problem_code(basic_outcomes_error)}
 
-            if not rows:
-                return {"success": False, "error": "No graded submissions with sourcedid", "sent": 0, "failed": 0}
+            if not review and not has_target:
+                return {"success": False, "error": "No graded submissions with a grade-return target", "sent": 0, "failed": len(rows),
+                        "error_code": "no_targets"}
 
             sent, failed, results = 0, 0, []
-            now = int(_time.time())
             for row in rows:
-                res = LTIGradePassback.send_grade_to_moodle(
-                    lis_result_sourcedid=row["lis_result_sourcedid"],
-                    lis_outcome_service_url=lis_outcome_url,
-                    consumer_key=consumer_key,
-                    consumer_secret=consumer_secret,
-                    score=row["score"],
-                    comment=row["comment"] or "Grade sent automatically",
-                )
+                changed = "Submission, grade or destination changed during grade return. Review the current submission before retrying."
+                if row["review"]:
+                    res = {"success": False, "error_message": "Verify the learner in the LMS before returning this grade."}
+                elif not valid_score(row["score"]):
+                    res = {"success": False, "error_message": "Enter a grade from 0 to 10."}
+                elif ((row["lti13"] and not row["ags_subject"]) or
+                      (not row["lti13"] and not (row["lis_result_sourcedid"] or "").strip())):
+                    res = {"success": False, "error_message": "No grade target. The student must relaunch from the LMS."}
+                elif not publication.current(conn, row, pfx):
+                    res = {"success": False, "error_message": changed}
+                elif row["lti13"]:
+                    from lamb.lti13.grades import send_score
+                    res = send_score(activity['resource_link_id'], row['student_id'],
+                                     row['score'], row['comment'] or 'Grade sent automatically',
+                                     expected_subject=row['lms_user_id'], expected_installation=row['installation'],
+                                     still_current=lambda item=row: publication.current(conn, item, pfx))
+                elif basic_outcomes_error:
+                    res = {"success": False, "status_code": None, "error_message": basic_outcomes_error}
+                else:
+                    res = LTIGradePassback.send_grade_to_moodle(
+                        lis_result_sourcedid=row["lis_result_sourcedid"],
+                        lis_outcome_service_url=lis_outcome_url,
+                        consumer_key=consumer_key,
+                        consumer_secret=consumer_secret,
+                        score=row["score"],
+                        comment=row["comment"] or "Grade sent automatically",
+                    )
+                # Never hold the SQLite writer while waiting for an LMS. Commit
+                # each receipt before the next request, including in a group.
+                if res["success"] and not publication.confirm(conn, row, int(_time.time()), pfx):
+                    res = {"success": False, "status_code": res.get("status_code"), "error_message": changed}
                 err_detail = res.get("error_message")
                 results.append({
                     "student_id": row["student_id"],
                     "success": res["success"],
                     "error": err_detail,
+                    "error_code": None if res["success"] else LTIGradePassback.problem_code(err_detail),
                     "status_code": res.get("status_code"),
                 })
                 if res["success"]:
-                    conn.execute(
-                        "UPDATE mod_file_eval_student_submissions SET sent_to_moodle = 1, sent_to_moodle_at = ? WHERE id = ?",
-                        (now, row["ss_id"]),
-                    )
                     sent += 1
                 else:
                     failed += 1
@@ -246,14 +315,15 @@ class LTIGradePassback:
                         err_detail,
                     )
 
-            conn.commit()
             all_ok = failed == 0
             summary_error = None
+            summary_code = None
             if not all_ok:
                 bad = [r for r in results if not r.get("success")]
                 if bad:
                     first = bad[0]
                     summary_error = f"{first.get('student_id', '?')}: {first.get('error') or 'unknown'}"
+                    summary_code = first.get("error_code")
                     if len(bad) > 1:
                         summary_error += f" (+{len(bad) - 1} more)"
 
@@ -262,6 +332,7 @@ class LTIGradePassback:
                 "sent": sent,
                 "failed": failed,
                 "error": summary_error,
+                "error_code": summary_code,
                 "results": results,
             }
 

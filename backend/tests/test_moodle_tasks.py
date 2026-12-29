@@ -88,7 +88,7 @@ def test_discussion_paging_includes_later_pages():
     result = run(raw)
     assert len(result['posts']) == 51
     assert result['coverage']['complete']
-    assert [p['page'] for f, p in raw.calls if f == 'mod_forum_get_forum_discussions'] == [0, 1, 2, 0, 1, 2]
+    assert [p['page'] for f, p in raw.calls if f == 'mod_forum_get_forum_discussions'] == [0, 1, 2, 1, 0]
 
 
 @pytest.mark.parametrize('guard,limit', [({'max_calls': 4}, 'request_or_time_limit'), ({'max_seconds': 0}, None)])
@@ -245,3 +245,136 @@ def test_shell_cancellation_signals_the_worker_before_more_reads():
 
 
 from tests.test_moodle_store import stores
+
+
+def test_retention_uses_locked_order_even_for_equal_clock_and_filesystem_times(tmp_path):
+    import os
+    import time
+    import uuid
+    st = store(tmp_path)
+    stamp = time.time_ns()
+    # Reverse lexical order makes falling back to filenames observable.
+    keys = [uuid.UUID(int=n) for n in (33,22,11)]
+    with patch('lamb.moodle.results.MAX_RESULTS', 2), patch('lamb.moodle.results.time.time_ns',return_value=stamp), \
+         patch('lamb.moodle.results.uuid.uuid4',side_effect=keys):
+        first = st.save({'n':1})
+        second = store(tmp_path).save({'n':2})
+        for identity in (first,second):
+            os.utime(st.folder/(identity+'.json'), ns=(stamp,stamp))
+        third = store(tmp_path).save({'n':3})
+    with pytest.raises(PermissionError):
+        st.read(first)
+    assert st.read(second) == {'n':2}
+    assert st.read(third) == {'n':3}
+
+
+def test_result_publication_failure_preserves_previous_legacy_snapshot(tmp_path):
+    from lamb.private_storage import atomic_json, read_json
+    st = store(tmp_path)
+    first = st.save({'n':1})
+    path = st.folder / (first+'.json')
+    legacy = read_json(path,4096)
+    legacy.pop('saved_ns')
+    atomic_json(path,legacy)
+    with patch('lamb.moodle.results.MAX_RESULTS',1):
+        with patch('lamb.moodle.results.atomic_json', side_effect=OSError('full')),pytest.raises(OSError):
+            st.save({'n':2})
+        assert st.read(first) == {'n':1}
+        new = st.save({'n':3})
+    assert st.read(new) == {'n':3}
+    with pytest.raises(PermissionError):
+        st.read(first)
+
+
+def test_activity_order_handles_old_pins_favourites_and_historical_windows():
+    raw = Fixture()
+    raw.courses = [1]
+    normal = raw.call
+    before = STAMP - 90 * 86400
+    after = STAMP + 90 * 86400
+    def listing(fn, **kw):
+        if fn != 'mod_forum_get_forum_discussions':
+            return normal(fn, **kw)
+        assert kw['sortorder'] == 1
+        def row(n, created, modified, **flags):
+            return {'id': n * 10, 'discussion': n, 'created': created, 'timemodified': modified,
+                    'pinned': False, **flags}
+        if kw['page'] == 0:
+            return {'discussions': [row(100, before, before, pinned=True),
+                                    row(101, before, before, starred=True)]}
+        assert kw['page'] == 1
+        return {'discussions': [row(102, after, after), row(103, before, after), row(104, before, before)]}
+    raw.call = listing
+    result = run(raw)
+    assert result['coverage']['complete']
+    assert [row['id'] for row in result['posts']] == [1030]
+    assert [params['discussionid'] for fn, params in raw.calls if fn == 'mod_forum_get_discussion_posts'] == [103]
+
+
+@pytest.mark.parametrize('moves', [1, 2])
+def test_one_move_rescans_and_a_second_marks_coverage_partial(moves):
+    raw = Fixture()
+    raw.courses = [1]
+    normal = raw.call
+    pages = []
+    def listing(fn, **kw):
+        if fn != 'mod_forum_get_forum_discussions':
+            return normal(fn, **kw)
+        assert kw['page'] == 0
+        pages.append(kw['page'])
+        return {'discussions': [
+            {'id': n * 10, 'discussion': n, 'created': STAMP - 90 * 86400, 'pinned': False,
+             'timemodified': STAMP if n <= 100 + min(moves, len(pages)//2) else STAMP - 90 * 86400}
+            for n in (100, 101, 102, 103)]}
+    raw.call = listing
+    result = run(raw)
+    assert result['coverage']['complete'] == (moves == 1)
+    assert sorted(row['id'] for row in result['posts']) == [1000, 1010]
+    if moves == 2:
+        assert result['courses'][0]['forums'][0]['reason'] == 'discussion_paging_changed'
+
+
+def listed_forum(pages):
+    raw = Fixture()
+    raw.courses = [1]
+    normal = raw.call
+
+    def listing(fn, **kw):
+        if fn != 'mod_forum_get_forum_discussions':
+            return normal(fn, **kw)
+        return {'discussions': [{'id': n * 10, 'discussion': n, 'pinned': False, **row}
+                                for n, row in (pages[kw['page']] if kw['page'] < len(pages) else {}).items()]}
+    raw.call = listing
+    return raw
+
+
+OLD = STAMP - 90 * 86400
+
+
+@pytest.mark.parametrize('first', [
+    {'created': OLD, 'timemodified': OLD, 'timestart': STAMP + 90 * 86400},  # scheduled for later
+    {'created': OLD, 'timemodified': OLD, 'timestart': STAMP},               # opened inside the window
+])
+def test_a_scheduled_discussion_does_not_hide_newer_activity(first):
+    result = run(listed_forum([{100: first}, {101: {'created': OLD, 'timemodified': STAMP, 'timestart': 0}}]))
+    assert result['coverage']['complete']
+    assert [row['id'] for row in result['posts']] == [1010]
+
+
+def test_a_page_with_an_undated_discussion_does_not_end_the_search():
+    old = {'created': OLD, 'timemodified': OLD}
+    result = run(listed_forum([{100: old, 101: {}}, {102: {'created': OLD, 'timemodified': STAMP}}]))
+    assert [row['id'] for row in result['posts']] == [1010, 1020]
+
+
+def test_a_rescan_keeps_the_cutoff_of_the_forums_already_read(monkeypatch):
+    from datetime import datetime, timezone
+    from lamb.moodle import forum_traversal
+    state = forum_traversal.initial_state({**PARAMS, 'month': datetime.now(timezone.utc).strftime('%Y-%m')})
+    before = state['snapshot']['window']['observed_before']
+    state['cursor'] = {}
+    monkeypatch.setattr(forum_traversal.time, 'time', lambda: datetime.now(timezone.utc).timestamp() + 60)
+    entry = {'status': 'running', 'discussions_checked': 3}
+    forum_traversal.moved(state, entry, True)
+    assert state['cursor']['rescan'] and entry == {'status': 'running', 'discussions_checked': 0}
+    assert state['snapshot']['window']['observed_before'] == before

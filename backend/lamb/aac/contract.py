@@ -21,6 +21,13 @@ def command_reference(allowed=None):
         prefix = '' if key.startswith('frontend-manage.') else 'lamb '
         options = ' '.join('--'+f.replace('_','-') if len(f)>1 else '-'+f for f in flags.split())
         rows.append(f'- {prefix}{command}: args={minimum}..{maximum}; options={options or "none"}; policy={ActionAuthorizer().check(key)}. {description}')
+    if allowed is None or {"notepad.list", "notepad.get", "assistant.create"} <= set(allowed):
+        rows.append("Notepads are Creator documents. Keep them separate from LEGATUS session notes. "
+                    "The installed page filter adds a whole page to the system prompt once per conversation. "
+                    "Use the returned Notepad ID with --notepad exercises=ID and {{PAGE:exercises:1}} or "
+                    "{{PAGE:exercises:Heat}}. For {{PAGE:exercises:{{RANDOM:1-3}}}} also pass --random-filter. "
+                    "Check that every number exists. A new conversation draws again. Previewing is a sample. "
+                    "Keep personal data out of prompts and pages.")
     return '\n'.join(rows)
 
 
@@ -43,7 +50,7 @@ def validate_skill_contracts(pack):
             # Use the production parser, substituting only authored placeholder
             # identifiers. No handler or HTTP operation is executed by preflight.
             try:
-                example = re.sub(r'\b(?:RUBRIC_ID|LEARNING_SCENARIO_ID|CHART_ID)\b', '00000000-0000-0000-0000-000000000001', command)
+                example = re.sub(r'\b(?:RUBRIC_ID|LIBRARY_ID|LEARNING_SCENARIO_ID|CHART_ID)\b', '00000000-0000-0000-0000-000000000001', command)
                 example = re.sub(r'\b(?:ASSISTANT|KB|SCENARIO|CASE|RUN|CHAT|TEMPLATE|JOB)_ID\b', '1', example)
                 example = re.sub(r'\{assistant_id\}|<assistant_id>|<id>', '1', example)
                 example = re.sub(r'\b(?:COURSE|FORUM|DISCUSSION|POST|CONTEXT|ASSIGNMENT|USER|MODULE)_ID\b', '1', example)

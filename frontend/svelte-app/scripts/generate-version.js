@@ -44,8 +44,10 @@ function getGitCommitDate() {
 }
 
 const version = {
-  version: '0.8',
-  commit: getGitCommitHash(),
+  version: '0.9-dev.1',
+  commit: /^[0-9a-f]{40}$/i.test(process.env.LAMB_BUILD_REVISION || '')
+    ? process.env.LAMB_BUILD_REVISION.slice(0, 8)
+    : getGitCommitHash(),
   branch: getGitBranch(),
   commitDate: getGitCommitDate(),
   buildDate: new Date().toISOString().split('T')[0]

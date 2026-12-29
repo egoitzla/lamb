@@ -18,9 +18,12 @@ logger = get_logger(__name__, component="AAC")
 
 
 class APIResponseError(ValueError):
-    def __init__(self, status_code, detail):
+    def __init__(self, status_code, detail, headers=None):
         self.status_code = status_code
         self.detail = detail
+        self.reason = (headers or {}).get('X-LAMB-Error')
+        wait = (headers or {}).get('Retry-After') or ''
+        self.retry_after = int(wait) if wait.isdecimal() else None
         super().__init__(f"API error ({status_code}): {detail}")
 
 
@@ -48,6 +51,9 @@ class AsyncLambClient:
             )
         return self._client
 
+    def for_worker(self):
+        return AsyncLambClient(self._token)
+
     async def close(self):
         if self._client:
             await self._client.aclose()
@@ -71,6 +77,14 @@ class AsyncLambClient:
     async def _request(self, method: str, path: str, **kwargs: Any) -> Any:
         client = await self._get_client()
         try:
+            if method == 'POST' and kwargs.get('headers', {}).get('Idempotency-Key'):
+                try:
+                    first = await client.request(method, path, **kwargs)
+                except httpx.TransportError:
+                    pass
+                else:
+                    if first.status_code < 500:
+                        return self._handle_response(first)
             resp = await client.request(method, path, **kwargs)
         except httpx.TimeoutException as exc:
             raise ValueError(f"Request timed out: {exc}") from exc
@@ -91,4 +105,4 @@ class AsyncLambClient:
             detail = resp.json().get("detail", resp.text)
         except Exception:
             detail = resp.text or f"HTTP {resp.status_code}"
-        raise APIResponseError(resp.status_code, detail)
+        raise APIResponseError(resp.status_code, detail, resp.headers)

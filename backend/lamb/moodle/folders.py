@@ -1,15 +1,18 @@
 """Deterministic, bounded Moodle Folder inventory and approved batch imports."""
-from collections import Counter
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 import time
+import asyncio
 from .document_sources import digest, modules
-from .documents import KB_TYPES, MAX_BYTES, session_scope, Download
+from .documents import DOCUMENT_TYPES, MAX_BYTES, session_scope, Download
 from .scope import MoodleScope
-from .imports import PreparedImport, prepared_source, store_for_runtime, public_receipt
+from .imports import PreparedImport, ResumeImport, prepared_source, store_for_runtime, same_import_account
+from .batch_status import status
 from .import_store import ImportStore
+from .destination import bounded, check_batch, create_library, destination_for, require_library, require_new_name
 
 MAX_FILES = 20
+LIBRARY_PAUSE = 90  # Seconds that a batch waits for the Library limit. A longer wait ends this run.
 MAX_ENTRIES = 100
 MAX_BATCH_BYTES = 20 * 1024 * 1024
 
@@ -17,6 +20,8 @@ MAX_BATCH_BYTES = 20 * 1024 * 1024
 def clean_path(path, directory=False):
     if not isinstance(path, str) or not path.startswith('/') or '\\' in path or any(c in path for c in '\r\n\x00'):
         raise ValueError('Use an absolute Moodle folder path, for example /readings/')
+    if len(path) > 2048 or path.count('/') > 64:
+        raise ValueError('Moodle folder paths must fit 2048 characters and 64 levels')
     if any(part in {'.', '..'} for part in path.split('/')):
         raise ValueError('Moodle folder paths cannot contain traversal components')
     normalized = '/' + '/'.join(part for part in path.split('/') if part)
@@ -42,24 +47,31 @@ def listing(client, record, context, course):
         ref = 'mfld_' + digest([session_scope(context), course, module['id']])[:24]
         context.setdefault('folders', {})[ref] = source
         result.append(dict(source, source_ref=ref,
-                           file_count=sum(e.get('type') == 'file' for e in module.get('contents', []))))
+                           file_count=sum(e.get('type') == 'file' for e in bounded(module.get('contents', [])))))
     context['course_id'] = int(course)
     return result
 
 
-def folder_files(client, base_url, owner, proof):
-    module = next((m for m in folder_modules(client, proof['course_id'], owner)
+def folder_files(client, base_url, owner, proof, *, selection='/', module=None):
+    module = module or next((m for m in folder_modules(client, proof['course_id'], owner)
                    if int(m['id']) == proof['module_id'] and int(m['instance']) == proof['item_id']), None)
     if not module: raise PermissionError('Moodle Folder is no longer accessible in this instructor course')
     source = folder_source(module, proof['course_id'], base_url)
     result, paths = [], set()
-    for entry in module.get('contents', []):
+    exact = proof.get('source_path') if proof.get('kind') == 'folder_file' else None
+    for entry in bounded(module.get('contents', [])):
+        if not isinstance(entry, dict):
+            raise ValueError('Malformed Moodle Folder entry. Inspect the source before importing.')
         if entry.get('type') != 'file': continue
         name = entry.get('filename', '')
-        if not name or PurePosixPath(name).name != name or '\\' in name:
+        if not isinstance(name, str) or not name or len(name) > 255 or PurePosixPath(name).name != name or '\\' in name:
             raise ValueError('Invalid Moodle Folder filename')
         path = clean_path(entry.get('filepath', '/'), True) + name
         path = clean_path(path)
+        if not path.startswith(selection) or (exact is not None and path != exact):
+            continue
+        if len(result) >= MAX_ENTRIES:
+            raise ValueError(f'Folder inventory exceeds {MAX_ENTRIES} files. Select a smaller --path.')
         if path in paths: raise ValueError('Moodle returned duplicate folder paths; import withheld')
         paths.add(path)
         file = {'filename': name, 'url': entry.get('fileurl', ''),
@@ -76,11 +88,9 @@ def inventory(runtime, client, record, params, saved=None):
     proof = saved or runtime.context.get('folders', {}).get(params['source_ref'])
     if not proof or (not saved and proof['course_id'] != runtime.context.get('course_id')):
         raise PermissionError('List this Moodle Folder in this conversation and selected instructor course first')
-    source, files = folder_files(client, record['base_url'], record['moodle_user_id'], proof)
     path = clean_path(params.get('path', '/'), True)
-    excluded = {clean_path(p, p.endswith('/')) for p in params.get('exclude', [])}
-    files = [f for f in files if f['source_path'].startswith(path)]
-    if len(files) > MAX_ENTRIES: raise ValueError('Folder inventory exceeds 100 files; select a smaller --path')
+    excluded = {clean_path(p, p.endswith('/')) for p in bounded(params.get('exclude', []), MAX_ENTRIES, 'exclusions')}
+    source, files = folder_files(client, record['base_url'], record['moodle_user_id'], proof, selection=path)
     if not files: raise ValueError('No files found beneath this Moodle folder path')
     if any(not any(f['source_path'] == p or (p.endswith('/') and f['source_path'].startswith(p)) for f in files)
            for p in excluded):
@@ -90,7 +100,7 @@ def inventory(runtime, client, record, params, saved=None):
         p = file['source_path']
         reason = ('excluded_by_user' if any(p == x or (x.endswith('/') and p.startswith(x)) for x in excluded) else
                   'external_repository_file' if file['external'] else
-                  'unsupported_format' if PurePosixPath(p).suffix.lower() not in KB_TYPES else
+                  'unsupported_format' if PurePosixPath(p).suffix.lower() not in DOCUMENT_TYPES else
                   'over_10_MiB' if file['size_bytes'] > MAX_BYTES else None)
         if reason: skipped.append({'path': p, 'bytes': file['size_bytes'], 'reason': reason})
         else: included.append(file)
@@ -102,18 +112,14 @@ def inventory(runtime, client, record, params, saved=None):
 
 
 def build(runtime, client, record, token, params, saved=None):
+    destination = destination_for(runtime, params)
     inv, sources = inventory(runtime, client, record, params, saved)
     if not inv['ready']:
         raise ValueError('Choose 1-20 supported files totalling at most 20 MiB; narrow --path or use --exclude')
-    destination = {'single_file': False, 'kb_id': params['kb_id']}
-    if params.get('new_kb'):
-        destination.update(new_kb=params['new_kb'], description=params.get('description', ''))
-    children, size = [], 0
+    children = []
     for source in sources:
-        child = prepared_source(runtime, record, token, 'import.folder-file', params, source, None, destination)
-        size += sum(len(ImportStore.decode(v)) for v in child['originals'].values())
-        if size > MAX_BATCH_BYTES: raise ValueError('Downloaded folder exceeds 20 MiB; nothing imported')
-        children.append(child)
+        children.append(prepared_source(runtime, record, token, 'import.folder-file', params, source, None, destination))
+        check_batch(children, MAX_FILES, MAX_BATCH_BYTES)
     review = {**inv, 'kind': 'folder', 'destination': destination,
               'bytes': sum(c['review']['bytes'] for c in children),
               'files': [dict(c['review'], path=c['source']['source_path']) for c in children],
@@ -123,6 +129,7 @@ def build(runtime, client, record, token, params, saved=None):
 
 
 def prepare_folder(runtime, client, record, token, params):
+    require_new_name(runtime, params)
     review, children = build(runtime, client, record, token, params)
     storage = store_for_runtime(runtime)
     child_ids = [storage.review(c)['review_id'] for c in children]
@@ -136,9 +143,11 @@ class PreparedFolder:
     ticket: dict
     children: list
     store: ImportStore
+    resume_binding: dict | None = None
+    blocked: dict | None = None
 
 
-def confirm_folder(runtime, client, record, token, params, review, resume=False):
+def confirm_folder(runtime, client, record, token, params, review):
     if not review: raise PermissionError('Inspect and approve the exact folder inventory first')
     storage = store_for_runtime(runtime)
     ticket = storage.get('reviews', review.get('review_id'))
@@ -149,10 +158,7 @@ def confirm_folder(runtime, client, record, token, params, review, resume=False)
         raise PermissionError('Folder selection changed after review')
     if not ticket.get('approved') and review['expires_at'] < time.time():
         raise PermissionError('Folder review expired; inspect it again')
-    fresh, children = build(runtime, client, record, token, params, saved=review['source'] if resume else None)
-    for old, current in zip(review.get('files', []), fresh.get('files', [])):
-        if 'ingestion' not in old:
-            current.pop('ingestion', None)
+    fresh, children = build(runtime, client, record, token, params)
     if fresh != {k:v for k,v in review.items() if k not in {'review_id','expires_at'}}:
         raise PermissionError('Folder contents changed after review; no further files imported. Review again.')
     for child, key in zip(children, ticket['children']):
@@ -160,69 +166,93 @@ def confirm_folder(runtime, client, record, token, params, review, resume=False)
     return PreparedFolder(ticket, children, storage)
 
 
-def load_batch(runtime, batch_id):
-    ticket = store_for_runtime(runtime).get('reviews', batch_id)
-    if ticket.get('key') not in {'import.folder', 'import.course'} or not ticket.get('approved'):
-        raise PermissionError('Unknown approved folder or course batch')
-    if ticket['binding'] != runtime.result_binding() or ticket['scope'] != session_scope(runtime.context):
-        raise PermissionError('Folder batch belongs to another session or connection')
-    return ticket
+async def deliver_folder(prepared, http, runtime, emit=None):
+    """Keep the original signed-in client alive across a browser disconnect."""
+    from .batch_worker import run_batch
+    return await run_batch(prepared, http, runtime, emit)
 
 
-def status(runtime, ticket):
-    storage = store_for_runtime(runtime)
-    files = []
-    for identity in ticket['children']:
-        child = storage.get('reviews', identity)
-        receipt = storage.get('receipts', child['import_id']) if child.get('import_id') else None
-        row = {'path': child['source']['source_path'], 'status': receipt['status'] if receipt else 'not_started',
-               'import_id': child.get('import_id'), 'result': public_receipt(receipt)['result'] if receipt else None}
-        if row['status'] != 'completed' and ticket.get('errors', {}).get(identity): row['error'] = ticket['errors'][identity]
-        files.append(row)
-    counts = dict(Counter(f['status'] for f in files))
-    done = counts.get('completed', 0) == len(files)
-    creation = ticket.get('kb_creation')
-    destination = ticket['review']['destination']
-    if creation and creation.get('kb_id'):
-        destination = {'single_file': False, 'kb_id': creation['kb_id'], 'name': destination['new_kb']}
-    return {'batch_id': ticket['review']['review_id'], 'status': 'completed' if done else 'partial',
-            'source': ticket['review']['source'], 'destination': destination,
-            **({'kb_creation': creation} if creation else {}),
-            'files': files, 'counts': counts, 'skipped': ticket['review']['skipped'],
-            'next_command': None if done else 'moodle folder finish ' + ticket['review']['review_id']}
-
-
-async def deliver_folder(prepared, http, runtime, owner):
-    from .import_delivery import deliver
+async def transfer(prepared, http, runtime, emit, stopped):
+    from .import_delivery import deliver, limited, seconds_left
     storage, ticket = prepared.store, prepared.ticket
     identity = ticket['review']['review_id']
     with storage.lock():
         ticket = storage.get('reviews', identity)
+        if ticket['review'] != prepared.ticket['review']:
+            raise PermissionError('Batch review changed before delivery')
+        if prepared.resume_binding is not None:
+            if not ticket.get('approved') or not same_import_account(ticket['binding'], prepared.resume_binding):
+                raise PermissionError('Unknown batch for this Moodle account')
+            ticket['binding'] = prepared.resume_binding
         if runtime.result_binding() != ticket['binding']:
             raise PermissionError('Moodle connection changed before folder delivery')
+        require_library(runtime, ticket['review']['destination'])
         ticket['approved'] = True
+        ticket.setdefault('blocked', {}).update(prepared.blocked or {})
         storage.put('reviews', identity, ticket)
-    if ticket['review']['destination'].get('new_kb'):
-        from .folder_destination import create_destination
-        if not await create_destination(storage, identity, http, runtime):
-            return status(runtime, storage.get('reviews', identity))
-        ticket = storage.get('reviews', identity)
-    started = time.monotonic()
-    for child in prepared.children:
-        if time.monotonic() - started > 60: break
-        if runtime.result_binding() != ticket['binding']: raise PermissionError('Moodle connection changed; inspect batch status')
-        if ticket.get('kb_creation'):
-            # The approved virtual destination stays in the immutable review.
-            # Receipts bind its actual created id for uploads and future refreshes.
-            child = dict(child, destination={'single_file': False, 'kb_id': ticket['kb_creation']['kb_id']})
-        download = Download(child['filename'], storage.decode(child['content']), child['content_type'])
+    if not prepared.children:
+        return status(runtime, ticket)
+    destination = ticket['review']['destination']
+    library_id = destination.get('library_id')
+    name = destination.get('name') or destination['new_library']
+    if not library_id:
         try:
-            await deliver(PreparedImport(download, child, storage), http, runtime, owner)
+            created = await create_library(storage, identity, http, runtime)
         except Exception:
-            # Receipts distinguish an unstarted file from an uncertain upload.
-            # Do not claim that an HTTP error means the remote write failed.
+            if runtime.result_binding() != ticket['binding']:
+                raise
+            created = False
+        ticket = storage.get('reviews', identity)
+        if not created:
+            return status(runtime, ticket)
+        library_id = ticket['library_creation']['library_id']
+    scope = dict(ticket['binding'], course_id=ticket['review']['source']['course_id'])
+    total = len(ticket['children'])
+    waiting = list(prepared.children)
+    while waiting:
+        child = waiting[0]
+        if stopped():
+            break
+        if runtime.result_binding() != ticket['binding']:
+            raise PermissionError('Moodle connection changed. Inspect batch status.')
+        await asyncio.to_thread(runtime.validate_result_binding, scope, 'moodle.folder.status')
+        if stopped():
+            break
+        if isinstance(child, ResumeImport):
+            delivery = child
+            review_id = child.receipt['review']['review_id']
+        else:
+            # The review stays immutable. The receipt holds the Library that was created.
+            child = dict(child, destination={'library_id': library_id, 'name': name})
+            download = Download(child['filename'], storage.decode(child['content']), child['content_type'])
+            delivery = PreparedImport(download, child, storage)
+            review_id = child['review']['review_id']
+        if review_id not in ticket['children']:
+            raise PermissionError('This file was not part of the approved list')
+        if emit:
+            await emit({'status': 'moodle_batch', 'batch_id': identity,
+                        'current': ticket['children'].index(review_id) + 1, 'total': total})
+        if stopped():
+            break
+        try:
+            receipt = await deliver(delivery, http, runtime)
+            if limited(receipt):
+                pause = seconds_left(receipt)
+                if pause > LIBRARY_PAUSE:
+                    break  # The status says when the rest can go.
+                until = time.monotonic() + pause
+                while time.monotonic() < until and not stopped():
+                    await asyncio.sleep(min(1, max(0, until - time.monotonic())))
+                continue  # The same file, after the same checks.
+            waiting.pop(0)
+        except Exception:
+            waiting.pop(0)
+            # The receipt tells an interrupted upload from a file that was never sent.
             with storage.lock():
                 ticket = storage.get('reviews', identity)
-                ticket.setdefault('errors', {})[child['review']['review_id']] = 'Delivery interrupted or failed; inspect this file receipt/job before retrying.'
-                storage.put('reviews', identity, ticket)
+                ticket.setdefault('blocked', {})[review_id] = 'retryable'
+                try:
+                    storage.put('reviews', identity, ticket)
+                except ValueError:
+                    break  # Storage is full. The receipt still says what happened.
     return status(runtime, storage.get('reviews', identity))

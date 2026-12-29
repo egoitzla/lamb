@@ -27,7 +27,16 @@
     "rubrics.form.criteria": "Assessment Criteria",
     "rubrics.form.weight": "Weight (%)",
     "rubrics.form.performanceLevels": "Performance Levels",
-    "rubrics.form.addCriterion": "Add Criterion"
+    "rubrics.form.addCriterion": "Add Criterion",
+    "assistants.detail.analysisTab": "Activity analysis",
+    "nav.sources": "Sources of Knowledge",
+    "libraries.title": "Libraries",
+    "libraries.createNew": "New Library",
+    "libraries.uploadFile": "Upload file",
+    "libraries.importContent": "Import URL / YouTube",
+    "knowledge.add": "Add documents",
+    "knowledge.try": "Try a question",
+    "knowledge.passages": "Passages"
   },
   "terms": [
     {
@@ -44,6 +53,13 @@
             "s"
           ]
         }
+      ]
+    },
+    {
+      "english": "library",
+      "forms": [
+        "library",
+        "libraries"
       ]
     },
     {

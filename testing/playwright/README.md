@@ -10,10 +10,37 @@ Automated browser tests for the LAMB platform.
 | ------------------------------------------------ | --------------------------------------------------------------------------------------- |
 | `tests/admin_and_sharing_flow.spec.js`           | Combined admin & sharing flow: user/org CRUD + assistant sharing                        |
 | `tests/admin_role_lifecycle.spec.js`              | Admin role lifecycle (issue #245): create admin, verify capabilities, disable, cleanup   |
-| `tests/creator_flow.spec.js`                      | Creator flow: Create KB → ingest file → query → create assistant                        |
+| `tests/creator_flow.spec.js`                      | Creator flow: Import a file → create KB → add the document → ask → create assistant                        |
 | `tests/moodle_lti.spec.js`                        | Moodle LTI integration: login via Moodle, click LTI activity and verify redirect to OWI |
 | `tests/org_no_admin_and_role_promotion.spec.js`  | Org without admin + role promotion (issue #249): create org without admin, promote/demote members |
 | `tests/access_control_and_user_dashboard.spec.js` | Access control & admin user dashboard: read-only view, owner full access, profile API validation |
+
+### Libraries in Creator
+
+Use a disposable organization and a test Creator account with permission to
+create and share a library. The organization must allow
+`simple_import`. The test uses the normal global login and its saved session.
+It creates a uniquely named library, imports a text file, reads the metadata,
+downloads the original, checks validation, toggles sharing and removes its data.
+
+From `testing/playwright`, with the usual test login environment, run
+
+```sh
+npm test -- tests/library_ui.spec.js --workers=1
+```
+
+By default only the denied URL import uses a simulated 403 so a general test
+organization can run the check without contacting an outside site. The spec
+skips when Libraries are disabled.
+
+For the full permissions check, use a test organization whose
+`allowed_import_plugins` contains only `simple_import`. This mode requires
+Libraries to be enabled and checks the real refusal of `url_import`.
+Run five times with no retries using
+
+```sh
+LAMB_LIBRARY_RESTRICTED=1 npm test -- tests/library_ui.spec.js --workers=1 --repeat-each=5 --retries=0
+```
 
 ### Moodle LTI test
 

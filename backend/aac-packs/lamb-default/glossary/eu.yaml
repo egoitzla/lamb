@@ -2,7 +2,7 @@
   "language": "eu",
   "ui": {
     "nav.assistants": "Laguntzaileak",
-    "nav.rubrics": "Ebaluazio-eskalak",
+    "nav.rubrics": "Errubrikak",
     "assistants.title": "Ikaskuntza Laguntzaileak",
     "assistants.myAssistantsTab": "Nire Laguntzaileak",
     "assistants.sharedWithMeTab": "Nirekin Partekatuak",
@@ -27,7 +27,16 @@
     "rubrics.form.criteria": "Ebaluazio Irizpideak",
     "rubrics.form.weight": "Pisua (%)",
     "rubrics.form.performanceLevels": "Errendimendu Mailak",
-    "rubrics.form.addCriterion": "Gehitu Irizpidea"
+    "rubrics.form.addCriterion": "Gehitu Irizpidea",
+    "assistants.detail.analysisTab": "Jardueraren analisia",
+    "nav.sources": "Ezagutza Iturriak",
+    "libraries.title": "Liburutegiak",
+    "libraries.createNew": "Liburutegi Berria",
+    "libraries.uploadFile": "Fitxategia igo",
+    "libraries.importContent": "Inportatu URL / YouTube",
+    "knowledge.add": "Gehitu dokumentuak",
+    "knowledge.try": "Probatu galdera bat",
+    "knowledge.passages": "Pasarteak"
   },
   "terms": [
     {
@@ -48,6 +57,14 @@
             "ekin"
           ]
         }
+      ]
+    },
+    {
+      "english": "library",
+      "forms": [
+        "liburutegi",
+        "liburutegia",
+        "liburutegiak"
       ]
     },
     {

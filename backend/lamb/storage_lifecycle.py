@@ -12,6 +12,7 @@ from pathlib import Path
 import time
 
 from lamb.private_storage import data_root, file_lock, read_json, atomic_json, sync_directory, private_directory
+from lamb.moodle import forum_records
 from lamb.moodle.import_store import ImportStore, MAX_OWNER_BYTES, MAX_RECORDS, CATEGORIES
 
 logger = logging.getLogger(__name__)
@@ -62,9 +63,10 @@ class OwnerStorage:
             'evidence': (self.tasks / 'results', 16 * 4 * 1024 * 1024, '24h; live run references protected from quota eviction'),
             'runs': (self.tasks / 'runs', 4 * 8 * 1024 * 1024, '24h; live runs not evicted'),
             'charts': (self.moodle / 'charts' / str(self.org) / str(self.owner), 100 * 128 * 1024, 'durable; no automatic expiry'),
-            'course_cache': (self.tasks / 'course-cache', None, 'rebuildable; retained until explicit source refresh'),
         }
-        inventory = {}
+        inventory = {
+            'forum_outcomes': forum_records.inventory(forum_records.folder(self.moodle, self.org, self.owner))
+        }
         for name, (folder, cap, policy) in stores.items():
             with file_lock(folder, blocking=False):
                 entries = files(folder)
@@ -91,8 +93,8 @@ class OwnerStorage:
             result['removed_records'] += 1
             result['reclaimed_bytes'] += size
 
-        def temporaries(folder):
-            for pattern in ('.pending-*', '.checkpoint.tmp', '.write-*'):
+        def temporaries(folder, patterns=('.pending-*', '.checkpoint.tmp', '.write-*')):
+            for pattern in patterns:
                 for path in files(folder, pattern):
                     if path.stat().st_mtime + TEMP_TTL <= now:
                         remove(path)
@@ -145,6 +147,16 @@ class OwnerStorage:
                     result['compacted_reviews'] += 1
             for cat in CATEGORIES:
                 temporaries(store.root / cat)
+
+        charts = self.moodle / 'charts' / str(self.org) / str(self.owner)
+        # A pending forum outcome is durable even if the teacher is inactive.
+        # Only a staged atomic write is eligible for the existing cleanup rule.
+        outcomes = forum_records.folder(self.moodle, self.org, self.owner)
+        for folder, pattern in ((charts, '.pending-*'),
+                                (outcomes, '.pending-*')):
+            if folder.exists():
+                with file_lock(folder, blocking=False):
+                    temporaries(folder, (pattern,))
         return result
 
     @staticmethod
@@ -224,7 +236,8 @@ class OwnerStorage:
 
 def owners(root):
     """Streaming discovery; never follow links or walk arbitrary document trees."""
-    for base in (root / 'aac_results', root / 'moodle', root / 'moodle' / 'imports'):
+    for base in (root / 'aac_results', root / 'moodle', root / 'moodle' / 'imports',
+                 root / 'moodle' / 'charts', root / 'moodle' / forum_records.DIRECTORY):
         if not base.exists():
             continue
         if base.is_symlink():
@@ -252,8 +265,15 @@ def sweep_batch(iterator, root, limit=16):
     return False
 
 
-async def cleanup_loop(root):
+async def cleanup_loop(root, db=None):
     while True:
+        if db is not None:
+            import sqlite3
+            from lamb.creation_request import expire_creations
+            try:
+                await asyncio.to_thread(expire_creations, db)
+            except sqlite3.Error:
+                logger.warning('Could not expire creation numbers during this sweep')
         iterator = owners(root)
         try:
             while True:

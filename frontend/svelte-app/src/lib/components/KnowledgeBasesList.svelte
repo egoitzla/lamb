@@ -1,4 +1,5 @@
 <script>
+    import { teamMember, workspace } from '$lib/session/team';
     import { onMount } from 'svelte';
     import { getUserKnowledgeBases, getSharedKnowledgeBases, deleteKnowledgeBase, toggleKBSharing } from '$lib/services/knowledgeBaseService';
     import { _ } from '$lib/i18n';
@@ -13,20 +14,7 @@
     import FilterBar from './common/FilterBar.svelte';
     import { processListData } from '$lib/utils/listHelpers';
     
-    /**
-     * @typedef {Object} KnowledgeBase
-     * @property {string} id
-     * @property {string} name
-     * @property {string} [description]
-     * @property {string} owner
-     * @property {number} created_at
-     * @property {Object} [metadata]
-     * @property {string} [metadata.access_control]
-     * @property {boolean} [is_owner] - Whether user owns this KB
-     * @property {boolean} [is_shared] - Whether KB is shared
-     * @property {boolean} [can_modify] - Whether user can modify KB
-     * @property {string} [shared_by] - Name of user who shared this KB
-     */
+    /** @typedef {import('$lib/services/knowledgeBaseService').KnowledgeBase} KnowledgeBase */
     
     // Tab state
     let currentTab = $state('my'); // 'my' | 'shared'
@@ -42,7 +30,6 @@
     let displayKnowledgeBases = $state([]);
     let loading = $state(true);
     let error = $state('');
-    let serverOffline = $state(false);
     let successMessage = $state('');
     
     // Filter/sort state
@@ -70,80 +57,77 @@
     const dispatch = createEventDispatcher();
     
     // Load knowledge bases on component mount
-    onMount(async () => {
-        await loadKnowledgeBases();
+    let mounted = false;
+    let loadId = 0;
+    let ownedFailed = $state(false);
+    let sharedFailed = $state(false);
+    const unavailable = $derived(currentTab === 'my' ? ownedFailed : sharedFailed);
+    let oldServerDown = $state(false);
+    /** @type {ReturnType<typeof setTimeout> | undefined} */
+    let successTimer;
+    /** @type {ReturnType<typeof setTimeout> | undefined} */
+    let errorTimer;
+
+    onMount(() => {
+        mounted = true;
+        void loadKnowledgeBases();
+        return () => {
+            mounted = false;
+            clearTimeout(successTimer);
+            clearTimeout(errorTimer);
+        };
     });
-    
-    // Function to load knowledge bases from API
-    async function loadKnowledgeBases() {
-        // Reset states
-        loading = true;
+
+    /** @param {string} message */
+    function showSuccess(message) {
+        clearTimeout(successTimer);
         error = '';
-        serverOffline = false;
-        
+        successMessage = message;
+        successTimer = setTimeout(() => { successMessage = ''; }, 4500);
+    }
+
+    /** @param {string} message */
+    function actionError(message) {
+        clearTimeout(errorTimer);
+        successMessage = '';
+        error = message;
+        errorTimer = setTimeout(() => { error = ''; }, 8000);
+    }
+
+    async function loadKnowledgeBases() {
+        const run = ++loadId;
+        clearTimeout(errorTimer);
+        loading = true;
+        successMessage = '';
+        error = '';
         try {
-            // Check if user is logged in
             if (!$user.isLoggedIn) {
                 error = "You must be logged in to view knowledge bases.";
-                loading = false;
                 return;
             }
-            
-            // Fetch owned and shared KBs separately. Track errors per side
-            // so the UI can distinguish "you really have no KBs" from "the
-            // request failed". Previously both errors were swallowed and the
-            // user saw an empty list with no indication anything went wrong
-            // (#352, H10).
-            const [ownedResult, sharedResult] = await Promise.allSettled([
+            const [owned, shared] = await Promise.allSettled([
                 getUserKnowledgeBases(),
-                getSharedKnowledgeBases(),
+                getSharedKnowledgeBases()
             ]);
-
-            ownedKnowledgeBases = ownedResult.status === 'fulfilled' ? (ownedResult.value || []) : [];
-            sharedKnowledgeBases = sharedResult.status === 'fulfilled' ? (sharedResult.value || []) : [];
-
-            // If both halves failed, surface the error so the user knows
-            // to retry or check connectivity. If only one failed, log it
-            // and keep the partial list visible.
-            if (ownedResult.status === 'rejected' && sharedResult.status === 'rejected') {
-                const ownedErr = ownedResult.reason;
-                error = ownedErr instanceof Error ? ownedErr.message : 'Failed to load knowledge bases';
-                if (ownedErr instanceof Error && ownedErr.message.includes('server offline')) {
-                    serverOffline = true;
-                }
-            } else {
-                if (ownedResult.status === 'rejected') {
-                    console.warn('Error fetching owned KBs:', ownedResult.reason);
-                }
-                if (sharedResult.status === 'rejected') {
-                    console.warn('Error fetching shared KBs:', sharedResult.reason);
-                }
-            }
-
+            if (!mounted || run !== loadId) return;
+            ownedFailed = owned.status === 'rejected';
+            sharedFailed = shared.status === 'rejected';
+            ownedKnowledgeBases = owned.status === 'fulfilled' ? owned.value : [];
+            sharedKnowledgeBases = shared.status === 'fulfilled' ? shared.value : [];
+            oldServerDown = [owned, shared].some((list) => list.status === 'fulfilled' && 'oldServerDown' in list.value && list.value.oldServerDown);
             allKnowledgeBases = [...ownedKnowledgeBases, ...sharedKnowledgeBases];
-            console.log(`Owned: ${ownedKnowledgeBases.length}, Shared: ${sharedKnowledgeBases.length}`);
-
-            // Apply filters and pagination after data is loaded
-            applyFiltersAndPagination();
-
-        } catch (/** @type {unknown} */ err) {
-            console.error('Error loading knowledge bases:', err);
-            error = err instanceof Error ? err.message : 'Failed to load knowledge bases';
-            
-            // Check if server is offline based on error message
-            if (err instanceof Error && err.message.includes('server offline')) {
-                serverOffline = true;
+            if (owned.status === 'rejected' && sharedFailed) {
+                error = $_('knowledgeBases.list.bothFailed');
             }
-            allKnowledgeBases = [];
-            ownedKnowledgeBases = [];
-            sharedKnowledgeBases = [];
-            displayKnowledgeBases = [];
+            applyFiltersAndPagination();
+        } catch {
+            if (!mounted || run !== loadId) return;
+            error = $_('knowledgeBases.list.bothFailed');
         } finally {
-            loading = false;
+            if (mounted && run === loadId) loading = false;
         }
     }
-    
-    // Get current tab's KBs
+
     let currentTabKBs = $derived(
         currentTab === 'my' ? ownedKnowledgeBases : sharedKnowledgeBases
     );
@@ -210,7 +194,7 @@
     
     /**
      * Format timestamp to readable date
-     * @param {number} timestamp - Unix timestamp in seconds
+     * @param {number | undefined} timestamp - Unix timestamp in seconds
      * @returns {string} Formatted date string
      */
     function formatDate(timestamp) {
@@ -252,6 +236,7 @@
         isDeleting = true;
         try {
             await deleteKnowledgeBase(deleteTarget.id);
+            if (!mounted) return;
             // Optimistic removal
             allKnowledgeBases = allKnowledgeBases.filter(k => k.id !== deleteTarget.id);
             ownedKnowledgeBases = ownedKnowledgeBases.filter(k => k.id !== deleteTarget.id);
@@ -259,14 +244,13 @@
             applyFiltersAndPagination();
             showDeleteModal = false;
             deleteTarget = { id: null, name: '' };
-            successMessage = $_('knowledgeBases.list.deleteSuccess', { default: 'Knowledge base deleted.' });
-            setTimeout(() => { successMessage = ''; }, 4000);
+            showSuccess($_('knowledgeBases.list.deleteSuccess', { default: 'Knowledge base deleted.' }));
         } catch (e) {
-            console.error('Error deleting knowledge base:', e);
-            error = e instanceof Error ? e.message : 'Deletion failed';
-            setTimeout(() => { error = ''; }, 8000);
+            if (!mounted) return;
+            showDeleteModal = false;
+            actionError(e instanceof Error ? e.message : 'Deletion failed');
         } finally {
-            isDeleting = false;
+            if (mounted) isDeleting = false;
         }
     }
 
@@ -284,6 +268,7 @@
         
         try {
             await toggleKBSharing(kb.id, newSharingState);
+            if (!mounted) return;
             
             // Optimistic update
             kb.is_shared = newSharingState;
@@ -301,45 +286,18 @@
             // Update display
             applyFiltersAndPagination();
             
-            successMessage = newSharingState 
-                ? $_('knowledgeBases.list.shareSuccess', { default: `"${kb.name}" is now shared with your organization.` })
-                : $_('knowledgeBases.list.unshareSuccess', { default: `"${kb.name}" is now private.` });
-            setTimeout(() => { successMessage = ''; }, 4000);
+            showSuccess(newSharingState
+                ? $_('knowledgeBases.list.shareSuccess', { values: { name: kb.name }, default: `"${kb.name}" is now shared with your organization.` })
+                : $_('knowledgeBases.list.unshareSuccess', { values: { name: kb.name }, default: `"${kb.name}" is now private.` }));
         } catch (e) {
-            // Extract error message from response
-            const errorMsg = e instanceof Error ? e.message : 
-                (e.response?.data?.detail || e.response?.data?.message || 'Failed to toggle sharing');
-            error = errorMsg;
-            setTimeout(() => { error = ''; }, 8000);
+            if (mounted) actionError(e instanceof Error ? e.message : 'Failed to toggle sharing');
         }
     }
     
-    /**
-     * Handle successful knowledge base creation event
-     * @param {CustomEvent<{id: string, name: string, message?: string}>} event - The creation event
-     */
-    async function handleKnowledgeBaseCreated(event) {
-        const { id, name, message } = event.detail;
-        
-        // Show success message
-        successMessage = message || $_('knowledgeBases.createSuccess', { 
-            values: { name }, 
-            default: `Knowledge base "${name}" created successfully!` 
-        });
-        
-        // Hide message after 5 seconds
-        setTimeout(() => {
-            successMessage = '';
-        }, 5000);
-        
-        // Refresh the list - catch errors to avoid showing error after successful creation
-        try {
-            await loadKnowledgeBases();
-        } catch (err) {
-            // KB was created successfully, just log refresh error without showing to user
-            console.warn('KB created successfully but list refresh failed:', err);
-            // Keep the success message visible
-        }
+    /** An empty one is of no use. Open it, to add its documents.
+     * @param {CustomEvent<{id: string}>} event */
+    function handleKnowledgeBaseCreated(event) {
+        viewKnowledgeBase(event.detail.id);
     }
 </script>
 
@@ -349,17 +307,17 @@
             {$_('knowledgeBases.list.title', { default: 'Knowledge Bases' })}
         </h3>
         <div class="mt-3 sm:mt-0 sm:ml-4">
-            <button
+            {#if !workspace?.support}<button
                 onclick={showCreateModal}
                 class="inline-flex items-center px-4 py-2 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-brand hover:bg-brand-hover focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-brand"
             >
                 {$_('knowledgeBases.list.createButton', { default: 'Create Knowledge Base' })}
-            </button>
+            </button>{/if}
         </div>
     </div>
 
     {#if successMessage}
-        <div class="p-4 bg-green-50 border-b border-green-100">
+        <div role="status" class="p-4 bg-green-50 border-b border-green-100">
             <div class="text-sm text-green-700">
                 {successMessage}
             </div>
@@ -373,20 +331,9 @@
             </div>
         </div>
     {:else if error}
-        <div class="p-6 text-center">
+        <div role="alert" class="p-6 text-center">
             <div class="text-red-500">
-                {#if serverOffline}
-                    <div>
-                        <p class="font-bold mb-2">
-                            {$_('knowledgeBases.list.serverOffline', { default: 'Knowledge Base Server Offline' })}
-                        </p>
-                        <p>
-                            {$_('knowledgeBases.list.tryAgainLater', { default: 'Please try again later or contact an administrator.' })}
-                        </p>
-                    </div>
-                {:else}
-                    {error}
-                {/if}
+                {error}
             </div>
             <button
                 onclick={() => loadKnowledgeBases()}
@@ -404,8 +351,8 @@
                     class="px-4 py-2 text-sm font-medium rounded-md {currentTab === 'my' ? 'bg-brand text-white' : 'text-gray-600 hover:text-gray-900'}"
                 >
                     {$_('knowledgeBases.list.myKBs', { default: 'My Knowledge Bases' })}
-                    {#if currentTab === 'my'}
-                        <span class="ml-2 bg-white bg-opacity-30 text-white py-0.5 px-2 rounded-full text-xs">
+                    {#if currentTab === 'my' && !ownedFailed}
+                        <span class="ml-2 bg-white/30 text-white py-0.5 px-2 rounded-full text-xs">
                             {ownedKnowledgeBases.length}
                         </span>
                     {/if}
@@ -415,8 +362,8 @@
                     class="px-4 py-2 text-sm font-medium rounded-md {currentTab === 'shared' ? 'bg-brand text-white' : 'text-gray-600 hover:text-gray-900'}"
                 >
                     {$_('knowledgeBases.list.sharedKBs', { default: 'Shared Knowledge Bases' })}
-                    {#if currentTab === 'shared'}
-                        <span class="ml-2 bg-white bg-opacity-30 text-white py-0.5 px-2 rounded-full text-xs">
+                    {#if currentTab === 'shared' && !sharedFailed}
+                        <span class="ml-2 bg-white/30 text-white py-0.5 px-2 rounded-full text-xs">
                             {sharedKnowledgeBases.length}
                         </span>
                     {/if}
@@ -424,6 +371,22 @@
             </div>
         </div>
         
+        {#if oldServerDown}
+            <div class="mx-6 mt-4 mb-4 p-3 bg-amber-50 text-amber-900 rounded-md" role="alert">
+                {$_('knowledge.oldServerDown')}
+                <button class="ml-2 underline" onclick={() => loadKnowledgeBases()}>{$_('knowledgeBases.list.retry')}</button>
+            </div>
+        {/if}
+        {#if ownedFailed || sharedFailed}
+            <div class="mx-6 mt-4 mb-4 p-3 bg-amber-50 text-amber-900 rounded-md" role="alert">
+                {$_(ownedFailed ? 'knowledgeBases.list.ownedFailed' : 'knowledgeBases.list.sharedFailed')}
+                <button class="ml-2 underline" onclick={() => loadKnowledgeBases()}>
+                    {$_('knowledgeBases.list.retry')}
+                </button>
+            </div>
+        {/if}
+
+        {#if !unavailable}
         <!-- Info message for shared tab -->
         {#if currentTab === 'shared'}
             <div class="mx-6 mt-4 mb-4 p-3 bg-blue-50 border border-blue-200 rounded-md">
@@ -528,7 +491,7 @@
                                       {kb.name}
                                     </button>
                                 </div>
-                                <div class="text-sm text-gray-500">{kb.id}</div>
+                                {#if kb.legacy}<span class="rounded bg-amber-100 px-2 py-0.5 text-xs text-amber-900">{$_('knowledge.legacy')}</span>{/if}
                                 {#if kb.shared_by && !kb.is_owner}
                                     <div class="text-xs text-gray-400 mt-1">
                                         {$_('knowledgeBases.list.sharedBy', { values: { name: kb.shared_by }, default: `Shared by ${kb.shared_by}` })}
@@ -554,15 +517,15 @@
                             </td>
                             <td class="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
                                 <div class="flex items-center justify-end gap-2">
-                                    {#if kb.is_owner}
+                                    {#if !workspace?.support && kb.is_owner}
                                         <!-- Sharing toggle for owners -->
-                                        <button
+                                        {#if !teamMember}<button
                                             onclick={() => handleToggleSharing(kb)}
                                             class="text-sm px-2 py-1 rounded border {kb.is_shared ? 'border-green-300 text-green-700 bg-green-50 hover:bg-green-100' : 'border-gray-300 text-gray-700 bg-gray-50 hover:bg-gray-100'}"
                                             title={kb.is_shared ? $_('knowledgeBases.list.makePrivate', { default: 'Make private' }) : $_('knowledgeBases.list.shareWithOrg', { default: 'Share with organization' })}
                                         >
                                             {kb.is_shared ? '🔒 Unshare' : '🔓 Share'}
-                                        </button>
+                                        </button>{/if}
                                     {/if}
                                     <button 
                                         onclick={() => viewKnowledgeBase(kb.id)}
@@ -570,7 +533,7 @@
                                     >
                                         {$_('knowledgeBases.list.viewButton', { default: 'View' })}
                                     </button>
-                                    {#if kb.is_owner}
+                                    {#if !workspace?.support && kb.is_owner}
                                         <button 
                                             type="button"
                                             onclick={() => viewKnowledgeBase(kb.id)}
@@ -606,8 +569,9 @@
             />
         {/if}
         {/if}
+        {/if}
     {/if}
-    
+
     <!-- Create Knowledge Base Modal -->
     <CreateKnowledgeBaseModal 
         bind:this={createModal} 

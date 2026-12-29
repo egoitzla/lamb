@@ -10,16 +10,33 @@ message is classified as approval/rejection before the action executes.
 
 from __future__ import annotations
 
-import os
-import re
-from typing import Any
+import unicodedata
 
+from lamb.aac.liteshell.libraries import POLICY as LIBRARY_POLICY
 from lamb.logging_config import get_logger
 
 logger = get_logger(__name__, component="AAC")
 
+# Role layer a command needs. This is LAMB's policy (issue #567): a knowledge pack carries
+# guidance, never permission. A command not listed here is offered to every creator; its
+# endpoint still checks ownership and role, and writes still pass the confirmation below.
+COMMAND_LAYERS: dict[str, str] = {}
+
+
+def allowed_commands(layers) -> set[str]:
+    """Installed commands offered to a user holding these role layers."""
+    from lamb.aac.liteshell.shell import COMMAND_CONTRACTS
+    return {key for key in COMMAND_CONTRACTS if COMMAND_LAYERS.get(key, 'creator') in layers}
+
+
 # Default policy: which commands need confirmation
 DEFAULT_POLICY: dict[str, str] = {
+    **LIBRARY_POLICY,
+    'plan.prepare': 'ask', 'plan.execute': 'auto', 'plan.status': 'auto', 'plan.finish': 'auto',
+    'plan.allow-calls': 'ask', 'report.save': 'ask', 'report.get': 'auto',
+    'plan.cancel': 'auto', 'plan.reconcile': 'auto',
+    'plan.extend': 'ask',
+    'change.list': 'auto', 'change.get': 'auto', 'change.restore': 'ask',
     'document.list': "auto",
     'document.open': "auto",
     'document.read': "auto",
@@ -43,16 +60,10 @@ DEFAULT_POLICY: dict[str, str] = {
     'translate': 'auto',
     'assistant.export': 'auto',
     'kb.list-shared': 'auto',
-    'kb.plugins': 'auto',
-    'kb.query-plugins': 'auto',
     'kb.update': 'ask',
     'kb.delete': 'ask',
     'kb.delete-file': 'ask',
     'kb.share': 'ask',
-    'kb.ingest': 'ask',
-    'job.get': 'auto',
-    'job.retry': 'ask',
-    'job.cancel': 'ask',
     'rubric.delete': 'ask',
     'rubric.duplicate': 'ask',
     'rubric.share': 'ask',
@@ -71,9 +82,11 @@ DEFAULT_POLICY: dict[str, str] = {
     'test.delete-scenario': 'ask',
 
     "frontend-manage.current": "auto", "frontend-manage.open": "auto",
-    "kb.jobs": "auto", "kb.status": "auto",
     "kb.create": "ask", "kb.query": "auto",
     "rubric.create": "ask", "rubric.update": "ask", "test.evaluations": "auto",
+    "analytics.analysis-context": "auto",
+    "analytics.reports": "auto",
+    "analytics.report": "auto",
     "analytics.chats": "auto",
     "analytics.chat-detail": "auto",
     "analytics.stats": "auto",
@@ -103,16 +116,21 @@ DEFAULT_POLICY: dict[str, str] = {
     "docs.read": "auto",
     # Chat — auto (user explicitly requests it, uses tokens but that's expected)
     "assistant.chat": "auto",
-    # Test commands — auto (low risk, user explicitly requests tests)
+    # Test resources: reads are automatic; saved cases, runs and judgments need approval.
     "test.scenarios": "auto",
-    "test.add": "auto",
+    "test.add": "ask",
     "test.update": "ask",
-    "test.run": "auto",
+    "test.run": "ask",
     "test.runs": "auto",
     "test.run-detail": "auto",
-    "test.evaluate": "auto",
+    "test.evaluate": "ask",
     # Debug — auto (read-only, zero tokens for bypass)
     "assistant.debug": "auto",
+    "assistant.preview-filters": "auto",
+    "notepad.list": "auto",
+    "notepad.get": "auto",
+    "notepad.create": "ask",
+    "notepad.add-page": "ask",
     # Writes — ask by default
     "assistant.create": "ask",
     "assistant.update": "ask",
@@ -133,7 +151,9 @@ _APPROVAL_WORDS = {
 
 _APPROVAL_PHRASES = {
     "go ahead", "do it", "go for it", "sounds good", "that works",
-    "yes please", "yes do it", "ok go ahead", "yeah sure",
+    "yes please", "yes do it", "ok go ahead", "yeah sure", "ok do it",
+    "yes go ahead", "yes proceed", "ok proceed", "ok please",
+    "sí adelante", "sí hazlo", "sí endavant", "bai aurrera",
     "por supuesto", "de acuerdo", "hazlo", "adelante", "dale",
     "sí que sí", "está bien", "me parece bien",
     "fes-ho", "d'acord", "tira endavant", "molt bé",
@@ -150,9 +170,23 @@ _REJECTION_WORDS = {
 
 _REJECTION_PHRASES = {
     "no thanks", "not now", "hold on", "never mind", "forget it",
+    "do not", "do not do it", "don't do it", "no cancel", "no stop",
     "clear", "clear it", "clear pending action", "clear the pending action",
     "no gracias", "ahora no", "déjalo", "olvídalo",
     "no gràcies", "ara no", "deixa-ho",
+}
+
+
+# A teacher who names the operation is answering only that proposal.
+_NAMED_APPROVALS = {
+    "yes publish it": "assistant.publish",
+    "yes unpublish it": "assistant.unpublish",
+    "yes update it": "assistant.update",
+    "yes create it": "assistant.create",
+    "yes delete it": "assistant.delete",
+    "sí publícalo": "assistant.publish",
+    "sí publica'l": "assistant.publish",
+    "bai argitaratu": "assistant.publish",
 }
 
 
@@ -174,7 +208,6 @@ class ActionAuthorizer:
             if key in document_specs(): return document_specs()[key].policy
             from lamb.moodle.task_contract import task_specs
             if key in task_specs(): return 'auto'
-            if key in {'sync','cache.show'}: return 'auto'
             if key=='import.file': return 'ask'
             spec=command_specs().get(key)
             return spec.policy if spec else 'never'
@@ -192,54 +225,30 @@ class ActionAuthorizer:
         return tokens[0]
 
 
-def classify_user_confirmation(message: str) -> str:
-    """Classify a user message as 'approve', 'reject', or 'other'.
+def classify_user_confirmation(message: str, action_key: str | None = None) -> str:
+    """Decide only a complete reply. Leave questions and conditions on the card.
 
-    Strategy: normalize the message, then check against known approval/rejection
-    words and phrases. Short messages (< 8 words) that contain approval/rejection
-    signals are classified. Longer messages are treated as 'other' since the user
-    is probably saying something more nuanced.
+    The teacher may type a standalone confirmation in any supported language.
+    An affirmative word inside another sentence gives no reliable decision.
+    Approval buttons use their own action-bound decision.
     """
-    text = message.strip().rstrip("!.,;:").lower()
-    words = [word.strip("!.,;:?") for word in text.split()]
-
-    # Empty
-    if not words:
+    text = unicodedata.normalize("NFC", message.strip().casefold()).replace("’", "'")
+    text = " ".join(text.removeprefix("¡").rstrip("!.").strip().split())
+    if not text or any(mark in text for mark in ("?", "¿", "？")):
         return "other"
+    # Accept both “yes, please” and “yes please”, without joining arbitrary clauses.
+    first, comma, rest = text.partition(",")
+    if comma and (first.strip() in _APPROVAL_WORDS or first.strip() in _REJECTION_WORDS):
+        text = first.strip() + " " + rest.strip()
 
-    # Long messages are probably not simple yes/no
-    if len(words) > 8:
-        return "other"
-
-    # Contradictory short replies must never approve a pending write.
-    approval_signals = [w for i,w in enumerate(words) if w in _APPROVAL_WORDS
-                        and not (w == "do" and i + 1 < len(words) and words[i + 1] == "not")]
-    if approval_signals and any(w in _REJECTION_WORDS for w in words):
-        return "other"
-
-    if words[:2] == ["do", "not"]:
-        return "reject"
-
-    # Check exact phrase match first
-    if text in _APPROVAL_PHRASES:
+    if text in _APPROVAL_WORDS or text in _APPROVAL_PHRASES:
         return "approve"
-    if text in _REJECTION_PHRASES:
+    if text in _NAMED_APPROVALS:
+        return "approve" if action_key in (None, _NAMED_APPROVALS[text]) else "other"
+    if text in _REJECTION_WORDS or text in _REJECTION_PHRASES:
         return "reject"
-
-    # Check if first word is a strong signal
-    first = words[0]
-    if first in approval_signals:
-        return "approve"
-    if first in _REJECTION_WORDS:
+    # Preserve natural refusals without treating “yes, do not …” as a decision.
+    refusal = text.removeprefix("no ")
+    if refusal.startswith(("do not ", "don't ", "dont ")):
         return "reject"
-
-    # Check if any word is a strong approval/rejection signal (for short messages)
-    if len(words) <= 4:
-        for w in words:
-            if w in approval_signals:
-                return "approve"
-        for w in words:
-            if w in _REJECTION_WORDS:
-                return "reject"
-
     return "other"

@@ -15,7 +15,7 @@ def action_id(action):
     # New proposals carry a nonce. The content digest also invalidates a card if
     # its command/review changes. Older saved proposals remain usable.
     return hashlib.sha256(json.dumps([action.get('nonce'), action.get('tool_call_id'),
-        action['command'], action.get('moodle_review')], sort_keys=True).encode()).hexdigest()
+        action['command'], action.get('moodle_review'), action.get('plan'), action.get('call_limit'), action.get('batch_snapshot'), action.get('change_review')], sort_keys=True).encode()).hexdigest()
 
 
 def card(action, state=None):
@@ -25,7 +25,7 @@ def card(action, state=None):
     language = state.get('response_language_policy', {}).get('effective_language', state.get('ui_language', 'en'))
     labels = LABELS.get(language, LABELS['en'])
     destination = (action.get('moodle_review') or {}).get('destination', {})
-    index = 2 if destination.get('new_kb') else 1 if (action.get('action_key') or '').endswith('.create') else 0
+    index = 2 if destination.get('new_library') else 1 if (action.get('action_key') or '').endswith('.create') else 0
     return {'action_id': action_id(action), 'approve_label': labels[index], 'edit_label': labels[3],
             'cancel_label': labels[4], 'edit_hint': labels[5]}
 
@@ -37,7 +37,7 @@ def validate_decision(session, body):
     if decision is None:
         return None
     if (not isinstance(decision, dict) or set(decision) != {'action_id', 'decision'}
-            or decision.get('decision') not in {'approve', 'reject', 'edit'}):
+            or decision.get('decision') not in ('approve', 'reject', 'edit')):
         raise HTTPException(400, 'Invalid approval decision')
     action = session.get('pending_action')
     if not action or decision['action_id'] != action_id(action):

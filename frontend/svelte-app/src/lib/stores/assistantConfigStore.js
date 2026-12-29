@@ -1,3 +1,4 @@
+import { activeToken, activeEmail } from '$lib/session/team';
 import { writable } from 'svelte/store';
 import { browser } from '$app/environment';
 import { getApiUrl } from '$lib/config';
@@ -8,12 +9,16 @@ import { reconcileModelDefaults } from '$lib/utils/assistantModelConfig.js';
  * @typedef {Object} SystemCapabilities
  * @property {string[]} [prompt_processors]
  * @property {Object.<string, any>} [connectors]
+ * @property {Record<string, {connector: string, llm: string, uses_default?: boolean} | null>} [model_roles]
+ * @property {Record<string, string[] | null>} [enabled_text_models]
  * @property {string[]} [rag_processors]
+ * @property {boolean} [retrieved_images] Whether the organization lets an assistant receive figures
+ * @property {import('$lib/components/assistants/logic/promptStarters').Starters} [rag_prompt_starters]
  */
 
 /**
  * @typedef {Object} ConfigDefaults
- * @property {{system_prompt?: string, prompt_template?: string, prompt_processor?: string, connector?: string, llm?: string, rag_processor?: string, RAG_Top_k?: string}} [config]
+ * @property {{system_prompt?: string, prompt_template?: string, prompt_processor?: string, connector?: string, llm?: string, rag_processor?: string, RAG_Top_k?: string, rag_placeholders?: string[]}} [config]
  */
 
 /**
@@ -38,8 +43,10 @@ const CACHE_DURATION_MS = 60 * 60 * 1000; // Cache for 1 hour
  */
 function getUserScopedCacheKey(prefix) {
 	if (!browser) return prefix;
-	const email = localStorage.getItem('userEmail');
-	return `${prefix}_v2_${getApiUrl('')}_${email || ''}`;
+	const email = activeEmail();
+	// Never rehydrate the old sample instructions from a previous defaults cache.
+	const version = prefix === DEFAULTS_CACHE_PREFIX ? 'v3' : 'v2';
+	return `${prefix}_${version}_${getApiUrl('')}_${email || ''}`;
 }
 
 /** @type {AssistantConfigState} */
@@ -51,29 +58,21 @@ const initialState = {
 	lastLoadedTimestamp: null // Restore timestamp
 };
 
-// Helper to get fallback defaults matching legacy code
 /** @returns {ConfigDefaults} */
 function getFallbackDefaults() {
-	console.warn('Using hardcoded fallback defaults');
-	// Ensure the structure matches ConfigDefaults type
-	const defaults = {
+	return {
 		config: {
-			// Correctly nested under 'config' key
-			// "lamb_helper_assistant": "lamb_assistant.1", // Remove non-defined property
-			system_prompt:
-				'You are a wise surfer dude and a helpful teaching assistant that uses Retrieval-Augmented Generation (RAG) to improve your answers.',
-			prompt_template:
-				'You are a wise surfer dude and a helpful teaching assistant that uses Retrieval-Augmented Generation (RAG) to improve your answers.\nThis is the user input: {user_input}\nThis is the context: {context}\nNow answer the question:',
+			system_prompt: '',
+			// No prompt_template key. A new draft follows the selected source's
+			// starter, while an explicit empty organization template stays empty.
 			prompt_processor: 'simple_augment',
 			connector: 'openai',
 			llm: 'gpt-4o-mini',
-			rag_processor: 'no_rag', // Use consistent key format
+			rag_processor: 'no_rag',
 			RAG_Top_k: '3',
 			rag_placeholders: ['--- {context} --- ', '--- {user_input} ---']
 		}
 	};
-	// Cast to the defined type to help type checker
-	return /** @type {ConfigDefaults} */ (defaults);
 }
 
 // Helper to get fallback capabilities when API is unreachable.
@@ -85,7 +84,7 @@ function getFallbackCapabilities() {
 	const capabilities = {
 		prompt_processors: ['simple_augment'],
 		connectors: {},
-		rag_processors: ['no_rag', 'simple_rag', 'context_aware_rag', 'single_file_rag']
+		rag_processors: ['no_rag', 'context_aware_rag', 'rubric_rag']
 	};
 	return capabilities;
 }
@@ -108,7 +107,7 @@ async function fetchSystemCapabilities() {
 		const capabilitiesUrl = getApiUrl('/assistant/capabilities');
 		console.log(`assistantConfigStore: Fetching capabilities from: ${capabilitiesUrl}`);
 
-		const token = browser ? localStorage.getItem('userToken') : null;
+		const token = browser ? activeToken() : null;
 		const headers = token ? { Authorization: `Bearer ${token}` } : {};
 
 		const capsResponse = await axios.get(capabilitiesUrl, { headers });
@@ -144,7 +143,7 @@ async function fetchStaticDefaults() {
 async function fetchOrganizationDefaults() {
 	if (!browser) return null;
 
-	const token = localStorage.getItem('userToken');
+	const token = activeToken();
 	if (!token) {
 		console.warn(
 			'assistantConfigStore: No auth token found; skipping organization defaults fetch.'
@@ -283,6 +282,22 @@ function createAssistantConfigStore() {
 				...staticConfig,
 				...(organizationOverrides || {})
 			};
+			// A partial or malformed configuration must still open a working editor.
+			if (typeof mergedConfig.system_prompt !== 'string') mergedConfig.system_prompt = '';
+			if (typeof mergedConfig.prompt_template !== 'string') delete mergedConfig.prompt_template;
+			if (typeof mergedConfig.rag_processor !== 'string' || !mergedConfig.rag_processor.trim()) {
+				mergedConfig.rag_processor = 'no_rag';
+			}
+			if (typeof mergedConfig.prompt_processor !== 'string' || !mergedConfig.prompt_processor.trim()) {
+				mergedConfig.prompt_processor = 'simple_augment';
+			}
+			// The bundled processor cannot use a nonempty static template that drops
+			// the question. Leave explicit organization policy and custom processors alone.
+			if (mergedConfig.prompt_processor === 'simple_augment' &&
+				typeof organizationOverrides?.prompt_template !== 'string' &&
+				mergedConfig.prompt_template?.trim() && !mergedConfig.prompt_template.includes('{user_input}')) {
+				delete mergedConfig.prompt_template;
+			}
 			const defaults = { config: reconcileModelDefaults(mergedConfig, capabilities) };
 			setCachedData(defaultsCacheKey, defaults);
 

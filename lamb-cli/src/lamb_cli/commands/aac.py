@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import json
-import sys
 from typing import Optional
 
 import typer
@@ -41,6 +39,37 @@ SESSION_DETAIL_FIELDS = [
     ("updated_at", "Updated"),
     ("_turn_count", "Turns"),
 ]
+
+
+@app.command('mode')
+def execution_mode(session_id: str, mode: str) -> None:
+    """Set auto or guided execution for this conversation; does not approve a plan."""
+    if mode not in ('auto', 'guided'):
+        print_error('Mode must be auto or guided.')
+        raise typer.Exit(1)
+    with get_client() as client:
+        print_json(client.put(f'/creator/aac/sessions/{session_id}/execution', json={'mode': mode}))
+
+
+@app.command('new-task')
+def new_task(session_id: str) -> None:
+    """Explicitly start a different task and its ten-call allowance; history stays saved."""
+    with get_client() as client:
+        print_json(client.put(f'/creator/aac/sessions/{session_id}/execution', json={'new_task': True}))
+
+
+@app.command('report')
+def saved_report(session_id: str, report_id: str) -> None:
+    """Read a saved LEGATUS report without a model call."""
+    with get_client() as client:
+        print_json(client.get(f'/creator/aac/sessions/{session_id}/reports/{report_id}'))
+
+
+@app.command('changes')
+def saved_changes(session_id: str) -> None:
+    """Read the session's change journal, including available prior values."""
+    with get_client() as client:
+        print_json(client.get(f'/creator/aac/sessions/{session_id}/changes'))
 
 
 def _enrich_session(s: dict) -> dict:
@@ -447,7 +476,7 @@ def attach_file(
     file: str = typer.Argument(..., help="Local txt, md, json or pdf file to stage for AAC."),
     output: str = typer.Option(None, "-o", "--output", help="Output format."),
 ):
-    """Upload a file; use the returned path with AAC kb upload or assistant --file-path."""
+    """Upload a file for LEGATUS to read or to import into a library. Write the returned reference in your message."""
     from pathlib import Path
     if not Path(file).is_file():
         print_error("File not found")

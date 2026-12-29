@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import json
-import os
 from typing import Optional
 
 import typer
@@ -82,7 +80,6 @@ def create_user(
     email: str = typer.Argument(..., help="User email address."),
     name: str = typer.Argument(..., help="User display name."),
     password: str = typer.Argument(..., help="User password."),
-    user_type: str = typer.Option("creator", "--user-type", "-t", help="User type: creator or end_user."),
     enabled: bool = typer.Option(True, "--enabled/--disabled", help="Enable or disable the user."),
     org: Optional[str] = typer.Option(None, "--org", help="Organization slug to create the user in (admin only). Defaults to your own organization."),
     output: str = typer.Option(None, "-o", "--output", help="Output format: table, json, plain."),
@@ -97,7 +94,6 @@ def create_user(
         "email": email,
         "name": name,
         "password": password,
-        "user_type": user_type,
         "enabled": enabled,
     }
     params: dict = {}
@@ -157,7 +153,7 @@ def enable_user(
 ) -> None:
     """Enable a user."""
     with get_client() as client:
-        data = client.put(f"/creator/admin/org-admin/users/{user_id}", json={"enabled": True})
+        client.put(f"/creator/admin/org-admin/users/{user_id}", json={"enabled": True})
     print_success(f"User {user_id} enabled.")
 
 
@@ -167,7 +163,7 @@ def disable_user(
 ) -> None:
     """Disable a user."""
     with get_client() as client:
-        data = client.put(f"/creator/admin/org-admin/users/{user_id}", json={"enabled": False})
+        client.put(f"/creator/admin/org-admin/users/{user_id}", json={"enabled": False})
     print_success(f"User {user_id} disabled.")
 
 
@@ -184,40 +180,3 @@ def reset_password(
         )
     msg = data.get("message", "Password reset.") if isinstance(data, dict) else "Password reset."
     print_success(msg)
-
-
-@app.command("bulk-import")
-def bulk_import(
-    file: str = typer.Argument(..., help="Path to JSON file with user data."),
-    dry_run: bool = typer.Option(False, "--dry-run", help="Validate only, do not create users."),
-    org: Optional[str] = typer.Option(None, "--org", help="Organization slug (admin only)."),
-    output: str = typer.Option(None, "-o", "--output", help="Output format: table, json, plain."),
-) -> None:
-    """Bulk import users from a JSON file.
-
-    File format: {"version": "1.0", "users": [{"email": "...", "name": "...", ...}]}
-
-    Use --dry-run to validate the file without creating users.
-    """
-    fmt = output or get_output_format()
-    if not os.path.isfile(file):
-        print_error(f"File not found: {file}")
-        raise typer.Exit(1)
-
-    with open(file, encoding="utf-8") as f:
-        payload = json.load(f)
-
-    params: dict = {}
-    if org:
-        params["org"] = org
-
-    endpoint = "/creator/admin/org-admin/users/bulk-import/validate" if dry_run else "/creator/admin/org-admin/users/bulk-import/execute"
-
-    with get_client() as client:
-        data = client.post(endpoint, json=payload, params=params)
-
-    if dry_run:
-        print_success("Validation complete.")
-    else:
-        print_success("Bulk import complete.")
-    format_output(data, USER_LIST_COLUMNS, fmt)

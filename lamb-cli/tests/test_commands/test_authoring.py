@@ -26,23 +26,12 @@ def test_bad_rubric_input(criteria,mock_token):
     assert runner.invoke(app,['rubric','create','x','--criteria',criteria]).exit_code!=0
 
 
-@pytest.mark.parametrize('option',['--file-path','--file-reference'])
-def test_file_and_rubric_binding(httpx_mock,mock_token,option):
-    httpx_mock.add_response(method='GET',json={'valid':True})
+def test_rubric_binding(httpx_mock,mock_token):
     httpx_mock.add_response(method='GET',json={'rubric_id':'r1'})
     httpx_mock.add_response(method='POST',json={'assistant_id':1})
-    result=runner.invoke(app,['assistant','create','x','--connector','openai','--llm','fake',option,'7/doc.md','--rubric-id','r1','--rubric-format','json','-o','json'])
+    result=runner.invoke(app,['assistant','create','x','--connector','openai','--llm','fake','--rubric-id','r1','--rubric-format','json','-o','json'])
     assert result.exit_code==0,result.output
-    md=json.loads(json.loads(httpx_mock.get_requests()[-1].content)['metadata']);assert md['file_path']=='7/doc.md';assert md['rubric_id']=='r1';assert md['rubric_format']=='json'
-
-
-def test_kb_upload_plugin_returns_evidence(httpx_mock,mock_token,tmp_path):
-    file=tmp_path/'source.pdf';file.write_bytes(b'%PDF-example')
-    httpx_mock.add_response(json={'job_id':'j1'})
-    result=runner.invoke(app,['kb','upload','3',str(file),'--plugin','markitdown_ingest','-o','json'])
-    assert result.exit_code==0,result.output
-    data=json.loads(result.stdout);assert data['verification_required'];assert data['ingestion_response']==[{'job_id':'j1'}]
-    assert b'%PDF-example' in httpx_mock.get_request().content
+    md=json.loads(json.loads(httpx_mock.get_requests()[-1].content)['metadata']);assert md['rubric_id']=='r1';assert md['rubric_format']=='json'
 
 
 def test_attach_json(httpx_mock,mock_token,tmp_path):
@@ -91,3 +80,34 @@ def test_case_run_alias_preserves_payload(flag,httpx_mock,mock_token):
     result=runner.invoke(app,['test','run','42',flag,'existing','-o','json'])
     assert result.exit_code==0,result.output
     assert json.loads(httpx_mock.get_request().content)['scenario_id']=='existing'
+
+
+def test_rubric_retry_reuses_one_number(httpx_mock, mock_token):
+    import uuid
+    import httpx
+    httpx_mock.add_exception(httpx.ReadTimeout('reply lost'))
+    httpx_mock.add_response(json={'success': True, 'rubric': {'rubric_id': 'r1'}})
+    result = runner.invoke(app, ['rubric', 'create', 'Clarity', '--criteria', '[{"name":"Clarity"}]', '-o', 'json'])
+    assert result.exit_code == 0, result.output
+    first, second = httpx_mock.get_requests()
+    assert uuid.UUID(first.headers['Idempotency-Key']) == uuid.UUID(second.headers['Idempotency-Key'])
+    assert first.content == second.content
+
+
+ITEM = '0b9e1c1e-6f0d-4a57-9a38-3f5f0d1f4a11'
+
+
+def test_a_fixed_document_is_set_and_taken_out(httpx_mock, mock_token):
+    httpx_mock.add_response(method='POST', json={'assistant_id': 1})
+    made = runner.invoke(app, ['assistant', 'create', 'x', '--model-role', 'default', '--fixed-document', ITEM])
+    assert made.exit_code == 0, made.output
+    metadata = json.loads(json.loads(httpx_mock.get_requests()[-1].content)['metadata'])
+    assert metadata['fixed_document'] == ITEM and metadata['rag_processor'] == 'no_rag'
+    for option, expected in ((['--no-fixed-document'], None), (['--fixed-document', 'other'], 'other')):
+        httpx_mock.add_response(method='GET', json={'name': 'x', 'metadata': json.dumps(metadata)})
+        httpx_mock.add_response(method='PUT', json={'message': 'ok'})
+        saved = runner.invoke(app, ['assistant', 'update', '1', *option])
+        assert saved.exit_code == 0, saved.output
+        sent = json.loads(json.loads(httpx_mock.get_requests()[-1].content)['metadata'])
+        assert sent == {**metadata, 'fixed_document': expected}
+    assert runner.invoke(app, ['assistant', 'update', '1', '--fixed-document', 'a', '--no-fixed-document']).exit_code != 0

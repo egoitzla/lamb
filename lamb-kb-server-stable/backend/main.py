@@ -1,6 +1,5 @@
 import os
-import json
-from typing import Dict, Any, List, Optional
+from typing import List
 
 import logging
 import sys
@@ -31,22 +30,13 @@ try:
 except ImportError:
     logger.warning("python-dotenv not installed; environment variables must be set manually")
 
-from fastapi import Depends, FastAPI, HTTPException, status, Query, File, Form, UploadFile, BackgroundTasks
-from fastapi.openapi.docs import get_swagger_ui_html
-from fastapi.openapi.utils import get_openapi
+from fastapi import Depends, FastAPI, HTTPException
 from static_files import KnowledgeBaseStaticFiles
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 # Database imports
-from database.connection import init_databases, get_db, get_chroma_client
-from database.models import Visibility, FileRegistry, FileStatus
-from database.service import CollectionService
-from schemas.collection import (
-    CollectionUpdate,
-    EmbeddingsModel
-)
+from database.connection import init_databases, get_db
 
 # Import ingestion modules
 from plugins.base import discover_plugins
@@ -54,27 +44,12 @@ from services.ingestion import IngestionService
 from services.query import QueryService
 from schemas.ingestion import (
     IngestionPluginInfo,
-    IngestFileResponse,
-    IngestURLResponse,
 )
 
 # Import query modules
-from schemas.query import (
-    QueryPluginInfo
-)
 
-# API key from env. Backwards-compatible: fall back to the historical default
-# so existing installs keep working, but warn loudly — it must be overridden in
-# production (#413).
-import sys as _sys
-API_KEY = os.getenv("LAMB_API_KEY")
-if not API_KEY:
-    API_KEY = "0p3n-w3bu!"
-    print(
-        "WARNING [kb-server]: LAMB_API_KEY not set; using the insecure default token. "
-        "Set LAMB_API_KEY to a strong value in production.",
-        file=_sys.stderr,
-    )
+# The token this server answers to has one definition: dependencies, through token_policy.
+from dependencies import API_KEY  # noqa: F401  (importing it runs the token check before the server starts)
 
 # Get default embeddings model configuration from environment variables
 # Default to using Ollama with nomic-embed-text model

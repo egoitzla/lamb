@@ -132,11 +132,14 @@ export function isTabsVisible() {
 export const sidebarOpen = writable(false);
 export const sidebarWidth = writable(440);
 export const sidebarMobile = writable(false);
+/** @type {import('svelte/store').Writable<{route: string, resource?: string, id?: string, tab?: string} | null>} */
 export const frontendDestination = writable(null);
 export const sidebarBusy = writable(false);
 export const startupSessions = writable(new Set());
+/** @param {string|null} id @param {string} [title] @param {number|null} [assistantId]
+ * @param {string|null} [skill] @param {boolean} [startup] */
 export function showSession(id, title = 'Conversation', assistantId = null, skill = null, startup = false) {
-    if (get(sidebarBusy) && id !== get(activeTabId)) return false;
+    if (!id || (get(sidebarBusy) && id !== get(activeTabId))) return false;
     if (startup) startupSessions.update(ids => new Set([...ids, id]));
     openTab(id, title, assistantId, skill);
     sidebarOpen.set(true);

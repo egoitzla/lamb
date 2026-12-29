@@ -1,7 +1,5 @@
-import os
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
-from typing import Dict, Any, Optional
 
 from database.connection import get_db, init_databases, get_chroma_client
 from database.models import Collection
@@ -253,6 +251,11 @@ async def update_embeddings_config(
     Returns:
         A message indicating success or failure
     """
+    if config_module.embeddings_locked():
+        raise HTTPException(
+            status_code=409,
+            detail="The embeddings configuration of this KB server is set by its deployment and cannot be changed here"
+        )
     try:
         # Update the configuration (only provided fields)
         success = config_module.update_embeddings_config(

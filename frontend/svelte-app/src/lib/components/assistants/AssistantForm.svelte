@@ -1,30 +1,38 @@
 <!-- src/lib/components/assistants/AssistantForm.svelte -->
 <script>
- import { clearWorkspaceDirty } from '$lib/services/frontendManage';
-	import { _ } from '$lib/i18n';
+	import { onDestroy, untrack } from 'svelte';
+	import { clearWorkspaceDirty } from '$lib/services/frontendManage';
+	import { _, locale } from '$lib/i18n';
+	import { promptStarter, followsPluginDefault, isStarter, lacksContext } from './logic/promptStarters.js';
 	import { assistantConfigStore } from '$lib/stores/assistantConfigStore';
-	import { tick } from 'svelte';
 	import { get } from 'svelte/store';
-	import { createAssistant, updateAssistant } from '$lib/services/assistantService';
-	import { extractModelsFromConnectorData, selectModel } from './logic/assistantFormUtils.svelte.js';
-	import { isKbBasedRag, isSingleFileRag, isRubricRag } from '$lib/utils/ragProcessorHelpers.js';
+	import { createAssistant, updateAssistant, validatePromptFilters, UnconfirmedAssistantSave } from '$lib/services/assistantService';
+	import { modelChoices, providerChoices, savedChoice } from './logic/modelChoice.js';
+	import { extractModelsFromConnectorData } from './logic/assistantFormUtils.svelte.js';
+	import { isKbBasedRag, isRubricRag, usesOldMaterial } from '$lib/utils/ragProcessorHelpers.js';
 	import { validateImportedAssistant } from './logic/importAssistantValidator.js';
-	import { createAssistantFormState, resetFormFieldsToDefaults, populateFormFields, revertToInitial, clearRagDependentState, handleFieldChange } from './logic/assistantFormState.svelte.js';
-	import { fetchKnowledgeBases, fetchRubricsList, fetchUserFiles } from './logic/assistantFormFetchers.js';
+	import { createAssistantFormState, resetFormFieldsToDefaults, populateFormFields, revertToInitial, restoreSavedSource, clearRagDependentState, handleFieldChange } from './logic/assistantFormState.svelte.js';
+	import { fetchKnowledgeBases, fetchRubricsList } from './logic/assistantFormFetchers.js';
+	import { isLegacy } from '$lib/services/knowledgeDocuments';
+	import { getAssistantMetadataObject } from '$lib/utils/assistantData';
 	import { validateSubmission, buildAssistantPayload } from './logic/assistantFormSubmit.js';
 	import AssistantFormHeader from './components/AssistantFormHeader.svelte';
 	import AssistantNameField from './components/AssistantNameField.svelte';
 	import AssistantDescriptionField from './components/AssistantDescriptionField.svelte';
 	import AssistantPromptFields from './components/AssistantPromptFields.svelte';
+	import FixedDocument from './components/FixedDocument.svelte';
+	import PromptExample from './components/PromptExample.svelte';
 	import RubricSelector from './components/RubricSelector.svelte';
 	import ConfigurationPanel from './components/ConfigurationPanel.svelte';
 	import FormActions from './components/FormActions.svelte';
 
-	// Track mount status so async fetches that resolve after the user
-	// navigates away don't write state to a destroyed component. (#352, M13)
-	let isMounted = true;
-	$effect(() => {
-		return () => { isMounted = false; };
+	// Ignore results that arrive after leaving the assistant editor (#352).
+	const editor = new AbortController();
+	/** @type {ReturnType<typeof setTimeout> | undefined} */
+	let importMessageTimer;
+	onDestroy(() => {
+		editor.abort();
+		clearTimeout(importMessageTimer);
 	});
 
 	// --- Props ---
@@ -38,30 +46,112 @@
 	// --- Reactive form state (extracted to hook) ---
 	const form = createAssistantFormState();
 
+	// One editor can be reused for another assistant before a save returns.
+	let editorVersion = 0;
+	let unconfirmedSave = $state(false);
+	onDestroy(() => { editorVersion++; });
+
 	// --- Derived values (component-level, depend on store) ---
-	let availableModels = $derived.by(() => {
-		const data = $assistantConfigStore?.systemCapabilities?.connectors?.[form.selectedConnector];
-		return extractModelsFromConnectorData(data);
-	});
+	let availableModels = $derived(modelChoices($assistantConfigStore?.systemCapabilities, form.selectedConnector));
 
 	// --- Reactive UI Logic ---
 	const showRubricSelector = $derived(isRubricRag(form.selectedRagProcessor));
 
-	// --- Fetcher wrappers (bind state + isMounted guard) ---
+	/** A rubric assistant saved the earlier way, with the rubric at {context}, keeps its template (#577). */
+	function savedTheEarlierWay() {
+		const saved = form.initialAssistantData;
+		if (form.formState !== 'edit' || !saved || !(saved.prompt_template || '').includes('{context}')) return false;
+		try {
+			return isRubricRag(JSON.parse(saved.metadata || saved.api_callback || '{}').rag_processor);
+		} catch {
+			return false;
+		}
+	}
+	// LAMB adds the rubric at the end of the system prompt, so the template is the input and nothing else.
+	const rubricTemplateFixed = $derived(showRubricSelector && !savedTheEarlierWay());
+	// Follow the selected source and UI language only on an untouched new draft.
+	let followStarter = $state(false);
+	/** @type {string | null} */
+	let beforeRubric = $state(null);
+	const suggestion = $derived(promptStarter(
+		$assistantConfigStore.systemCapabilities?.rag_prompt_starters,
+		form.selectedPromptProcessor, form.selectedRagProcessor, $locale
+	));
+
+	// An edited assistant keeps its template until the teacher chooses another source.
+	let savedSource = $state(/** @type {string | null} */ (null));
+	/** @type {string | null} */
+	let lastSource = null;
+
+	function showSaved() {
+		populateFormFields(form, form.initialAssistantData, () => availableModels);
+		savedSource = lastSource = form.configInitialized ? form.selectedRagProcessor : null;
+	}
+
+	function followSource() {
+		const source = form.selectedRagProcessor;
+		if (savedSource === null || source === lastSource) return;
+		lastSource = source;
+		const starters = $assistantConfigStore.systemCapabilities?.rag_prompt_starters;
+		const untouched = form.selectedPromptProcessor === 'simple_augment' && isStarter(starters, form.prompt_template);
+		if (source === savedSource) {
+			restoreSavedSource(form);
+			if (untouched) form.prompt_template = form.initialAssistantData.prompt_template || '';
+		} else if (untouched) {
+			form.prompt_template = suggestion;
+		}
+	}
+
+	function startNewDraft() {
+		resetFormFieldsToDefaults(form, () => availableModels);
+		beforeRubric = null;
+		followStarter = followsPluginDefault(get(assistantConfigStore).configDefaults?.config?.prompt_template);
+	}
+
+	function keepTemplate() {
+		followStarter = false;
+		beforeRubric = null;
+	}
+
+	$effect(() => {
+		if (!form.configInitialized) return;
+		if (rubricTemplateFixed) {
+			if (beforeRubric === null) beforeRubric = form.prompt_template;
+			if (form.prompt_template !== '{user_input}') form.prompt_template = '{user_input}';
+			return;
+		}
+		if (beforeRubric !== null) {
+			form.prompt_template = beforeRubric;
+			beforeRubric = null;
+		}
+		// The text itself must not be a dependency. A binding can update it
+		// before Svelte dispatches the teacher's input handler.
+		if (form.formState === 'create' && followStarter && suggestion) {
+			form.prompt_template = suggestion;
+		}
+		if (form.formState === 'edit' && form.selectedRagProcessor) untrack(followSource);
+	});
+
+	// --- Fetcher wrappers ---
 	async function doFetchKnowledgeBases() {
-		if (!isMounted) return;
-		await fetchKnowledgeBases(form);
+		await fetchKnowledgeBases(form, editor.signal);
 	}
 
-	async function doFetchUserFiles(force = false) {
-		if (!isMounted) return;
-		await fetchUserFiles(form, { force, assistant });
+	/** @param {Parameters<typeof fetchRubricsList>[1]} page */
+	async function doFetchRubricsList(page) {
+		if (editor.signal.aborted || page?.signal?.aborted) return;
+		return fetchRubricsList(form, page);
 	}
 
-	async function doFetchRubricsList() {
-		if (!isMounted) return;
-		await fetchRubricsList(form);
-	}
+	// Refresh on each new editor. Organization policy can change while Creator is open.
+	let requestedFor = $state(/** @type {string | null} */ (null));
+	$effect(() => {
+		const identity = assistant ? String(assistant.id) : 'create';
+		if (identity === requestedFor) return;
+		requestedFor = identity;
+		form.configInitialized = false;
+		void assistantConfigStore.loadConfig();
+	});
 
 	// --- Store Integration and Initialization ---
 	$effect(() => {
@@ -77,19 +167,25 @@
 			assistantDataChanged =
 				assistant.system_prompt !== form.initialAssistantData.system_prompt ||
 				assistant.prompt_template !== form.initialAssistantData.prompt_template ||
+				assistant.enabled !== form.initialAssistantData.enabled ||
+				assistant.published !== form.initialAssistantData.published ||
 				assistant.name !== form.initialAssistantData.name ||
 				assistant.description !== form.initialAssistantData.description;
 		}
 
 		if (assistantIdChanged || assistantNullStatusChanged || assistantDataChanged) {
+			editorVersion++;
+			unconfirmedSave = false;
+			form.formLoading = false;
 			if (assistant) {
+				keepTemplate();
 				form.initialAssistantData = { ...assistant };
 				form.formState = 'edit';
 				form.previousAssistantId = assistant.id;
 				// Reset dirty state when loading a different assistant
 				form.formDirty = false;
 
-				populateFormFields(form, assistant, () => availableModels);
+				showSaved();
 				form.formError = '';
 				form.successMessage = '';
 			} else {
@@ -98,7 +194,7 @@
 				form.previousAssistantId = null;
 				form.formDirty = false;
 				if (form.configInitialized) {
-					resetFormFieldsToDefaults(form, () => availableModels);
+					startNewDraft();
 				}
 			}
 		} else {
@@ -115,13 +211,6 @@
 		}
 	});
 
-	// Trigger config load if not yet loaded
-	$effect(() => {
-		if (!form.configInitialized && !$assistantConfigStore.loading && !$assistantConfigStore.systemCapabilities) {
-			assistantConfigStore.loadConfig();
-		}
-	});
-
 	// React to config becoming available
 	$effect(() => {
 		const state = $assistantConfigStore;
@@ -129,15 +218,15 @@
 			const capabilities = state.systemCapabilities;
 
 			form.promptProcessors = capabilities.prompt_processors || [];
-			form.connectorsList = Object.keys(capabilities.connectors || {});
+			form.connectorsList = providerChoices(capabilities);
 			form.ragProcessors = capabilities.rag_processors || [];
 
 			form.configInitialized = true;
 
 			if (form.formState === 'create') {
-				resetFormFieldsToDefaults(form, () => availableModels);
+				startNewDraft();
 			} else {
-				populateFormFields(form, form.initialAssistantData, () => availableModels);
+				showSaved();
 			}
 		}
 	});
@@ -147,30 +236,23 @@
 		// Apply pending selections AFTER fetch completes (not just when arrays have items)
 		// This handles cases where user has no KBs or KBs were deleted
 		if (form.pendingKBSelections !== null && form.kbFetchAttempted && !form.loadingKnowledgeBases) {
-			form.selectedKnowledgeBases = form.pendingKBSelections;
+			// One of the old KB Server that no longer exists could not be taken out by hand.
+			const known = [...form.ownedKnowledgeBases, ...form.sharedKnowledgeBases].map((kb) => String(kb.id));
+			form.selectedKnowledgeBases = form.pendingKBSelections.filter((id) => !isLegacy(id) || known.includes(id));
 			form.pendingKBSelections = null; // Clear pending state
 		}
 	});
 
-	// Effect to fetch KBs/Files when RAG processor changes
+	// Effect to fetch KBs when RAG processor changes
 	$effect(() => {
 		if ((isKbBasedRag(form.selectedRagProcessor)) && form.configInitialized) {
-			// Trigger fetch only if we land on simple_rag, context_aware_rag, or hierarchical_rag and haven't attempted the fetch yet
+			// Trigger fetch only if we land on a processor that uses them and haven't attempted the fetch yet
 			if (!form.kbFetchAttempted && !form.loadingKnowledgeBases) { // Check attempted flag, ignore error here
 				doFetchKnowledgeBases();
 			} else {
 				// Already attempted or loading
 			}
-		} else if (isSingleFileRag(form.selectedRagProcessor) && form.configInitialized) {
-			// Fetch files when switching to single_file_rag
-			if (!form.filesFetchAttempted && !form.loadingFiles) {
-				doFetchUserFiles();
-			}
-		} else if (isRubricRag(form.selectedRagProcessor) && form.configInitialized) {
-			if (!form.rubricsFetchAttempted && !form.loadingRubrics) {
-				tick().then(doFetchRubricsList);
-			}
-		} else {
+		} else if (!isRubricRag(form.selectedRagProcessor)) {
 			// Clear KB state AND reset attempted flag if RAG processor changes away
 			clearRagDependentState(form);
 		}
@@ -181,6 +263,15 @@
 		// Revert fields to initial state
 		revertToInitial(form, () => availableModels);
 		onCancel();
+	}
+
+	const savedDocument = $derived(getAssistantMetadataObject(form.initialAssistantData).fixed_document || '');
+
+	/** The server checks a new choice too. This says it in the teacher's language. */
+	function documentProblem() {
+		const problem = form.fixedDocument && form.fixedDocument !== savedDocument && form.fixedDocumentFound?.problem;
+		return problem ? $_(`fixedDocument.problem.${problem}`, {
+			values: { limit: form.fixedDocumentFound.limit.toLocaleString($locale || 'en') } }) : null;
 	}
 
 	// --- Event Handlers ---
@@ -203,28 +294,31 @@
 	 */
 	async function handleSubmit(event) {
 		event.preventDefault();
-        const submittedForm = event.currentTarget;
+		if (form.formLoading) return;
+		const submittedForm = event.currentTarget;
+		const version = editorVersion;
+		const isCurrent = () => version === editorVersion;
+		unconfirmedSave = false;
 		form.formError = '';
 		form.successMessage = '';
 		form.formLoading = true;
 
-		const validationError = validateSubmission(form);
-		if (validationError) {
-			form.formError = validationError;
-			form.formLoading = false;
-			return;
-		}
-
-		// Model availability is resolved at completion time. Provider outages must
-		// not prevent editing assistant content or silently rewrite preferences.
-
-		const assistantDataPayload = buildAssistantPayload(form);
-
 		try {
+			const validationError = form.modelRole === 'named' && (!form.selectedConnector || !form.selectedLlm)
+				? $_('modelChoice.select') : usesOldMaterial(form.selectedRagProcessor, form.selectedKnowledgeBases)
+				? $_('knowledge.oldMaterial') : documentProblem() || validateSubmission(form);
+			if (validationError) {
+				form.formError = validationError;
+				return;
+			}
+
+			// Resolve model availability at completion time so an outage cannot block editing.
+			const assistantDataPayload = buildAssistantPayload(form);
 			if (form.formState === 'edit' && form.initialAssistantData?.id) {
-				await updateAssistant(form.initialAssistantData.id.toString(), assistantDataPayload);
+				await updateAssistant(form.initialAssistantData.id, assistantDataPayload);
+				if (!isCurrent()) return;
 				form.successMessage = 'Assistant updated successfully!';
-                clearWorkspaceDirty(submittedForm);
+				clearWorkspaceDirty(submittedForm);
 				form.formDirty = false;
 
 				form.initialAssistantData = {
@@ -232,15 +326,13 @@
 					...assistantDataPayload,
 					metadata: JSON.parse(assistantDataPayload.metadata)
 				};
-				populateFormFields(form, form.initialAssistantData, () => availableModels);
+				showSaved();
 				onFormSuccess({ assistantId: form.initialAssistantData.id });
 			} else if (form.formState === 'create') {
 				const createResponse = await createAssistant(assistantDataPayload);
-				if (!createResponse?.assistant_id) {
-					throw new Error('Create assistant response did not include an assistant_id.');
-				}
+				if (!isCurrent()) return;
 				form.successMessage = 'Assistant created successfully!';
-                clearWorkspaceDirty(submittedForm);
+				clearWorkspaceDirty(submittedForm);
 				form.formDirty = false;
 
 				onFormSuccess({ assistantId: createResponse.assistant_id });
@@ -248,11 +340,14 @@
 				throw new Error('Invalid form state for submission.');
 			}
 		} catch (error) {
-			console.error(`Error ${form.formState === 'edit' ? 'updating' : 'creating'} assistant:`, error);
-			form.formError = error instanceof Error ? error.message : `Failed to ${form.formState === 'edit' ? 'update' : 'create'} assistant`;
+			if (!isCurrent()) return;
+			unconfirmedSave = error instanceof UnconfirmedAssistantSave;
+			if (!unconfirmedSave) {
+				form.formError = error instanceof Error ? error.message : $_('assistants.form.saveFailed');
+			}
 			form.successMessage = '';
 		} finally {
-			form.formLoading = false;
+			if (isCurrent()) form.formLoading = false;
 		}
 	}
 
@@ -281,6 +376,7 @@
 			const reader = new FileReader();
 
 			reader.onload = async (e) => {
+				if (editor.signal.aborted) return;
 				const content = e.target?.result;
 				if (typeof content === 'string') {
 
@@ -294,54 +390,52 @@
 
 					if (!hasErrors && parsedData && callbackData) {
 						try {
+							if (callbackData.prompt_filters != null) {
+								await validatePromptFilters(parsedData.system_prompt || '', callbackData);
+								if (editor.signal.aborted) return;
+							}
 							validationLog.push('ℹ️ Populating form fields...');
 
 							// Populate basic fields
 							form.name = parsedData.name || ''; // Keep original name for now, user can change
 							form.description = parsedData.description || '';
 							form.system_prompt = parsedData.system_prompt || '';
+							keepTemplate();
 							form.prompt_template = parsedData.prompt_template || '';
 							form.RAG_Top_k = parsedData.RAG_Top_k ?? 3;
 
 							// Populate selections from metadata
+							form.temperature = callbackData.temperature ?? 'standard';
+							form.attachmentLimit = callbackData.attachment_limit_bytes ? callbackData.attachment_limit_bytes / 1048576 : undefined;
+							form.promptFilters = callbackData.prompt_filters ? JSON.parse(JSON.stringify(callbackData.prompt_filters)) : null;
 							form.selectedPromptProcessor = callbackData.prompt_processor || (form.promptProcessors.length > 0 ? form.promptProcessors[0] : '');
-							form.selectedConnector = callbackData.connector || (form.connectorsList.length > 0 ? form.connectorsList[0] : '');
+							Object.assign(form, savedChoice(callbackData, storeState, true));
+							form.visionEnabled = callbackData.capabilities?.vision === true;
+							form.retrievedImages = callbackData.capabilities?.retrieved_images === true;
+							form.fixedDocument = typeof callbackData.fixed_document === 'string' ? callbackData.fixed_document : '';
 							form.selectedRagProcessor = callbackData.rag_processor || (form.ragProcessors.length > 0 ? form.ragProcessors[0] : '');
-
-							// Set LLM based on connector
-							form.selectedLlm = selectModel(callbackData.llm, availableModels);
-							if (callbackData.llm && !availableModels.includes(callbackData.llm)) {
-								validationLog.push(`⚠️ Imported LLM '${callbackData.llm}' not available for connector '${form.selectedConnector}'. Defaulting to '${form.selectedLlm}'.`);
-							}
 
 						// Populate RAG specific fields
 						// FIX FOR ISSUE #96: Apply Load-Then-Select pattern for imports too
 						if (isKbBasedRag(form.selectedRagProcessor)) {
-							form.selectedFilePath = ''; // Clear file path if switching to simple RAG, context_aware_rag, or hierarchical_rag
 							// Fetch KBs BEFORE setting selections
 							if (!form.kbFetchAttempted) {
-								await doFetchKnowledgeBases(); // ✅ WAIT for KBs to load
+								await doFetchKnowledgeBases();
+								if (editor.signal.aborted) return;
 							}
 							// NOW set selections when KB list is ready
 							form.selectedKnowledgeBases = parsedData.RAG_collections?.split(',').filter(Boolean) || [];
-						} else if (isSingleFileRag(form.selectedRagProcessor)) {
-							form.selectedKnowledgeBases = []; // Clear KBs if switching to single file RAG
-							// Fetch files BEFORE setting selection
-							if (!form.filesFetchAttempted) {
-								await doFetchUserFiles(); // ✅ WAIT for files to load
-							}
-							// NOW set selection when file list is ready
-							form.selectedFilePath = callbackData.file_path || '';
 						} else { // No RAG
 							form.selectedKnowledgeBases = [];
-							form.selectedFilePath = '';
 						}
 							validationLog.push('✅ Form fields populated successfully.');
 							form.importError = ''; // Clear any previous error
 							// Show success message briefly
 							form.successMessage = $_('assistants.form.import.success', { default: 'Assistant data imported successfully! Please review and save.' });
-							setTimeout(() => { form.successMessage = ''; }, 5000); // Clear success after 5 seconds
+							clearTimeout(importMessageTimer);
+							importMessageTimer = setTimeout(() => { form.successMessage = ''; }, 5000);
 						} catch (populationError) {
+							if (editor.signal.aborted) return;
 							validationLog.push(`❌ Error populating form: ${populationError instanceof Error ? populationError.message : 'Unknown population error'}`);
 							form.importError = $_('assistants.form.import.populationError', { default: 'Error populating form from imported data. Check console.' });
 						}
@@ -356,6 +450,7 @@
 			};
 
 			reader.onerror = (e) => {
+				if (editor.signal.aborted) return;
 				console.error('Error reading file:', e);
 				form.importError = $_('assistants.form.import.fileReadError', { default: 'Error reading the selected file.' });
 				validationLog.push(`❌ ${form.importError}`);
@@ -370,7 +465,7 @@
 
 </script>
 
-	<div class="p-4 md:p-6 border rounded-md shadow-sm bg-white">
+<fieldset disabled={form.formLoading} aria-busy={form.formLoading} class="min-w-0 p-4 md:p-6 border rounded-md shadow-sm bg-white">
 
 	<AssistantFormHeader
 		formState={form.formState}
@@ -398,6 +493,18 @@
 				<div class="md:w-2/3 space-y-6">
 					<AssistantNameField bind:value={form.name} formState={form.formState} oninput={() => handleFieldChange(form)} />
 
+					<div>
+						<label class="inline-flex items-center gap-2 text-sm font-medium text-gray-800">
+							<input type="checkbox" bind:checked={form.enabled}
+								disabled={!!form.initialAssistantData?.published}
+								aria-describedby="assistant-availability-help"
+								onchange={() => handleFieldChange(form)} />
+							{$_('assistantAvailability.enabled')}
+						</label>
+						<p class="text-xs text-gray-600" id="assistant-availability-help">
+							{form.initialAssistantData?.published ? $_('assistantAvailability.unpublish') : $_('assistantAvailability.help')}
+						</p>
+					</div>
 					<AssistantDescriptionField
 						bind:value={form.description}
 						generationContext={{
@@ -414,6 +521,14 @@
 				<AssistantPromptFields
 					bind:systemPrompt={form.system_prompt}
 					bind:promptTemplate={form.prompt_template}
+					templateFixed={rubricTemplateFixed}
+					suggestedTemplate={form.formState === 'create' || form.selectedRagProcessor !== savedSource ? suggestion : ''}
+					missingContext={lacksContext(form.selectedPromptProcessor, form.selectedRagProcessor, form.prompt_template)}
+					onTemplateEdited={keepTemplate}
+					onUseSuggestion={() => {
+						followStarter = true;
+						handleFieldChange(form);
+					}}
 					ragPlaceholders={form.ragPlaceholders}
 					selectedPromptProcessor={form.selectedPromptProcessor}
 					formState={form.formState}
@@ -423,8 +538,26 @@
 					}}
 				/>
 
+				<FixedDocument
+					bind:value={form.fixedDocument}
+					bind:found={form.fixedDocumentFound}
+					assistantId={form.initialAssistantData?.id ?? null}
+					savedValue={savedDocument}
+					onchange={() => handleFieldChange(form)}
+				/>
+
+				{#if form.selectedPromptProcessor === 'simple_augment'}
+					<PromptExample
+						systemPrompt={form.system_prompt}
+						promptTemplate={form.prompt_template}
+						rag={form.selectedRagProcessor}
+						document={form.fixedDocument && (form.fixedDocumentFound?.title || $_('fixedDocument.title'))}
+					/>
+				{/if}
+
 				{#if showRubricSelector}
 					<RubricSelector
+						loadPage={doFetchRubricsList}
 						rubrics={form.accessibleRubrics}
 						loading={form.loadingRubrics}
 						error={form.rubricError}
@@ -437,6 +570,8 @@
 			<!-- Right Column: Configuration -->
 			<div class="md:w-1/3">
 				<ConfigurationPanel
+					bind:promptFilters={form.promptFilters}
+					bind:systemPrompt={form.system_prompt}
 					formState={form.formState}
 					{availableModels}
 					bind:isAdvancedMode={form.isAdvancedMode}
@@ -444,22 +579,21 @@
 					connectorsList={form.connectorsList}
 					ragProcessors={form.ragProcessors}
 					bind:selectedPromptProcessor={form.selectedPromptProcessor}
+					bind:modelRole={form.modelRole}
+					bind:modelNotice={form.modelNotice}
 					bind:selectedConnector={form.selectedConnector}
 					bind:selectedLlm={form.selectedLlm}
+					bind:temperature={form.temperature}
+					bind:attachmentLimit={form.attachmentLimit}
 					bind:selectedRagProcessor={form.selectedRagProcessor}
 					bind:visionEnabled={form.visionEnabled}
-					bind:imageGenerationEnabled={form.imageGenerationEnabled}
+					bind:retrievedImages={form.retrievedImages}
 					bind:RAG_Top_k={form.RAG_Top_k}
 					ownedKnowledgeBases={form.ownedKnowledgeBases}
 					sharedKnowledgeBases={form.sharedKnowledgeBases}
 					bind:selectedKnowledgeBases={form.selectedKnowledgeBases}
 					loadingKnowledgeBases={form.loadingKnowledgeBases}
 					knowledgeBaseError={form.knowledgeBaseError}
-					userFiles={form.userFiles}
-					bind:selectedFilePath={form.selectedFilePath}
-					loadingFiles={form.loadingFiles}
-					fileError={form.fileError}
-					onFilesChanged={() => doFetchUserFiles(true)}
 					onchange={() => handleFieldChange(form)}
 				/>
 			</div>
@@ -468,13 +602,11 @@
 			<FormActions
 				formState={form.formState}
 				formLoading={form.formLoading}
-				formError={form.formError}
+				formError={unconfirmedSave ? $_('assistants.form.unconfirmedSave') : form.formError}
 				successMessage={form.successMessage}
 				oncancel={switchToViewMode}
 			/>
 
 		</form>
 	{/if}
-
-
-</div>
+</fieldset>

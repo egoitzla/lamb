@@ -13,12 +13,13 @@
      * Updated: December 28, 2025 - Replaced modal with inline expandable rows
      */
     
-    import { onMount } from 'svelte';
+    import { untrack } from 'svelte';
     import { _ } from '$lib/i18n';
     import { renderMarkdownWithMath } from '$lib/utils/renderMarkdown.js';
     import Pagination from '$lib/components/common/Pagination.svelte';
     import { 
-        getAssistantChats, 
+        getAssistantChats,
+        exportAssistantChats,
         getAssistantStats, 
         getAssistantTimeline,
         getChatDetail,
@@ -27,13 +28,26 @@
     } from '$lib/services/analyticsService';
     
     // Props
-    let { assistant = null } = $props();
+    let { assistant = null, aggregateOnly = false } = $props();
     
+    /**
+     * @typedef {import('$lib/services/analyticsService').ChatSummary} ChatSummary
+     * @typedef {import('$lib/services/analyticsService').ChatMessage} ChatMessage
+     * @typedef {import('$lib/services/analyticsService').TimelineDataPoint} TimelineDataPoint
+     * @typedef {import('$lib/services/analyticsService').AnalyticsStats} AnalyticsStats
+     */
+
     // State
     let loading = $state(true);
     let error = $state('');
+    /** @type {AnalyticsStats | null} */
     let stats = $state(null);
+    /** @type {ChatSummary[]} */
     let chats = $state([]);
+    let exporting = $state(false);
+    let exportError = $state(false);
+    let appliedFilters = $state({});
+    /** @type {TimelineDataPoint[]} */
     let timeline = $state([]);
     
     // Pagination state
@@ -45,19 +59,28 @@
     // Filter state
     let startDate = $state('');
     let endDate = $state('');
-    let selectedUserId = $state('');
+    let selectedSource = $state('');
     let searchContent = $state('');
     let showFilters = $state(false);
-    let uniqueUsers = $state([]);
+    const origins = ['activity', 'lamb_internal', 'api'];
+    let requestId = 0;
+    /** @type {ReturnType<typeof setTimeout> | undefined} */
+    let pendingFilter = $state();
+    /** @param {ChatSummary} chat */
+    const chatKey = chat => chat.source + ':' + chat.id;
+    /** @param {string} source */
+    const originLabel = source => $_('sharedActivity.' + (origins.includes(source) ? source : 'unknown'));
     
     // Expanded chats state (replaces modal)
-    // Map of chat.id -> { loading: boolean, messages: [], error: string|null }
+    // Map of source:chat.id -> { loading: boolean, messages: [], error: string|null }
+    /** @type {Record<string, {loading: boolean, messages: ChatMessage[], error: string | null}>} */
     let expandedChats = $state({});
+    const chatRows = $derived(chats.map(chat => ({ chat, chatDetail: expandedChats[chatKey(chat)] })));
     
     // Derived values
     let assistantId = $derived(assistant?.id);
-    let assistantName = $derived(assistant?.name || 'Assistant');
-    let hasActiveFilters = $derived(startDate || endDate || selectedUserId || searchContent);
+    let assistantName = $derived(assistant?.name?.replace(/^\d+_/, '') || 'Assistant');
+    let hasActiveFilters = $derived(startDate || endDate || selectedSource || searchContent);
     // Only show timeline if we have at least 3 days with activity - otherwise it's not meaningful
     let hasTimelineData = $derived(
         timeline.length >= 3 && timeline.filter(t => t.chat_count > 0).length >= 2
@@ -66,69 +89,70 @@
     // Load data on mount and when assistant changes
     $effect(() => {
         if (assistantId) {
-            loadData();
+            untrack(() => loadData());
         }
+        return () => {
+            requestId += 1;
+            clearTimeout(pendingFilter);
+        };
     });
     
-    async function loadData() {
-        loading = true;
-        error = '';
-        // Clear expanded chats when reloading data
-        expandedChats = {};
-        
+    async function downloadChats() {
+        exporting = true;
+        exportError = false;
         try {
-            // Load stats and chats in parallel
-            const [statsResult, chatsResult] = await Promise.all([
-                getAssistantStats(assistantId),
-                getAssistantChats(assistantId, {
-                    page: currentPage,
-                    perPage: itemsPerPage,
-                    startDate: startDate || undefined,
-                    endDate: endDate || undefined,
-                    userId: selectedUserId || undefined,
-                    searchContent: searchContent || undefined
-                })
-            ]);
-            
-            stats = statsResult.stats;
-            chats = chatsResult.chats;
-            totalItems = chatsResult.total;
-            totalPages = chatsResult.total_pages;
-            
-            // Extract unique users from all chats for filter dropdown
-            // Only update on first load or when no user filter is active
-            if (!selectedUserId && chatsResult.chats) {
-                const userMap = new Map();
-                chatsResult.chats.forEach(chat => {
-                    if (chat.user_id && !userMap.has(chat.user_id)) {
-                        userMap.set(chat.user_id, {
-                            id: chat.user_id,
-                            name: chat.user_name || 'Anonymous'
-                        });
-                    }
-                });
-                uniqueUsers = Array.from(userMap.values());
-            }
-            
-            // Also load timeline for recent activity
-            try {
-                const timelineResult = await getAssistantTimeline(assistantId, {
-                    period: 'day'
-                });
-                timeline = timelineResult.data.slice(-14); // Last 14 days
-            } catch (e) {
-                console.warn('Failed to load timeline:', e);
-                timeline = [];
-            }
-            
-        } catch (e) {
-            console.error('Error loading analytics:', e);
-            error = e.response?.data?.detail || e.message || 'Failed to load analytics';
+            await exportAssistantChats(assistantId, appliedFilters);
+        } catch {
+            exportError = true;
         } finally {
-            loading = false;
+            exporting = false;
         }
     }
-    
+
+    // Retain live filtering, but do not reload on every keystroke or
+    // export the previous selection while the new query is waiting.
+    function scheduleFilter() {
+        clearTimeout(pendingFilter);
+        pendingFilter = setTimeout(handleFilter, 250);
+    }
+
+    async function loadData() {
+        clearTimeout(pendingFilter);
+        pendingFilter = undefined;
+        const revision = ++requestId;
+        loading = true;
+        error = '';
+        exportError = false;
+        expandedChats = {};
+        chats = [];
+        totalItems = 0;
+        const period = { startDate, endDate, source: selectedSource };
+        const filters = { ...period, searchContent };
+        try {
+            const [usage, history, series] = await Promise.all([
+                getAssistantStats(assistantId, period),
+                aggregateOnly ? null : getAssistantChats(assistantId, {
+                    page: currentPage, perPage: itemsPerPage, ...filters
+                }),
+                getAssistantTimeline(assistantId, { ...period, period: 'day' }).catch(() => null)
+            ]);
+            if (revision !== requestId) return;
+            appliedFilters = filters;
+            stats = usage.stats;
+            timeline = series?.data?.slice(-14) || [];
+            chats = history?.chats || [];
+            totalItems = history?.total || 0;
+            totalPages = history?.total_pages || 1;
+        } catch (e) {
+            if (revision !== requestId) return;
+            stats = null;
+            timeline = [];
+            error = e instanceof Error ? e.message : 'Failed to load analytics';
+        } finally {
+            if (revision === requestId) loading = false;
+        }
+    }
+
     async function handleFilter() {
         currentPage = 1;
         await loadData();
@@ -137,18 +161,20 @@
     async function handleClearFilter() {
         startDate = '';
         endDate = '';
-        selectedUserId = '';
+        selectedSource = '';
         searchContent = '';
         showFilters = false;
         currentPage = 1;
         await loadData();
     }
     
+    /** @param {CustomEvent<{page: number}>} event */
     function handlePageChange(event) {
         currentPage = event.detail.page;
         loadData();
     }
     
+    /** @param {CustomEvent<{itemsPerPage: number}>} event */
     function handleItemsPerPageChange(event) {
         itemsPerPage = event.detail.itemsPerPage;
         currentPage = 1;
@@ -157,43 +183,40 @@
     
     /**
      * Toggle chat expansion - loads detail on first open
+     * @param {ChatSummary} chat
      */
     async function toggleChatExpansion(chat) {
-        const chatId = chat.id;
-        
-        // If already expanded, collapse it
-        if (expandedChats[chatId]) {
-            const { [chatId]: removed, ...rest } = expandedChats;
-            expandedChats = rest;
+        const key = chatKey(chat);
+        if (expandedChats[key]) {
+            delete expandedChats[key];
             return;
         }
-        
-        // Expand and load details
-        expandedChats = {
-            ...expandedChats,
-            [chatId]: { loading: true, messages: [], error: null }
-        };
-        
+        expandedChats[key] = { loading: true, messages: [], error: null };
+        const pending = expandedChats[key];
         try {
-            const detail = await getChatDetail(assistantId, chatId);
-            expandedChats = {
-                ...expandedChats,
-                [chatId]: { loading: false, messages: detail.messages || [], error: null }
-            };
-        } catch (e) {
-            console.error('Error loading chat detail:', e);
-            expandedChats = {
-                ...expandedChats,
-                [chatId]: { loading: false, messages: [], error: 'Failed to load messages' }
-            };
+            const detail = await getChatDetail(assistantId, chat.id, chat.source);
+            if (expandedChats[key] !== pending) return;
+            expandedChats[key] = { loading: false, messages: detail.messages || [], error: null };
+        } catch {
+            if (expandedChats[key] !== pending) return;
+            expandedChats[key] = { loading: false, messages: [], error: 'Failed to load messages' };
         }
     }
-    
+
     /**
-     * Check if a chat is expanded
+     * Render one transcript message as HTML.
+     * @param {string} content
+     * The renderer returns escaped text for a message it cannot render. This guard is for a
+     * failure outside it: one message must never take the whole transcript down.
      */
-    function isExpanded(chatId) {
-        return !!expandedChats[chatId];
+    function renderMessage(content) {
+        try {
+            return renderMarkdownWithMath(content);
+        } catch {
+            let text = '';
+            try { text = typeof content === 'string' ? content : JSON.stringify(content) ?? ''; } catch { /* Shown empty. */ }
+            return '<pre style="white-space:pre-wrap">' + text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`) + '</pre>';
+        }
     }
 </script>
 
@@ -206,9 +229,9 @@
     <div class="flex items-center justify-between">
         <div class="flex items-baseline gap-3">
             <h2 class="text-xl font-semibold text-gray-800">
-                Activity
+                {$_('sharedActivity.title')}
             </h2>
-            <p class="text-sm text-gray-500">Chat history and usage for {assistantName}</p>
+            <p class="text-sm text-gray-500">{assistantName}</p>
         </div>
         <button
             type="button"
@@ -226,6 +249,23 @@
         </div>
     {/if}
     
+    <div class="flex flex-wrap items-center justify-between gap-3">
+        {#if !aggregateOnly}
+            <p class="max-w-2xl text-sm text-gray-600">{$_('sharedActivity.privacy')}</p>
+        {/if}
+        <label class="flex items-center gap-2 text-sm font-medium text-gray-700">
+            {$_('sharedActivity.origin')}
+            <select id="origin-filter" class="rounded-md border-gray-300 bg-white text-sm"
+                value={selectedSource}
+                onchange={event => { selectedSource = event.currentTarget.value; handleFilter(); }}>
+                <option value="">{$_('sharedActivity.all')}</option>
+                {#each origins as source}
+                    <option value={source}>{originLabel(source)}</option>
+                {/each}
+            </select>
+        </label>
+    </div>
+
     {#if loading && !stats}
         <div class="flex items-center justify-center py-12">
             <div class="text-gray-500">Loading analytics...</div>
@@ -237,17 +277,19 @@
                 <div class="flex items-center gap-1.5">
                     <span class="text-gray-400">💬</span>
                     <span class="font-semibold text-gray-900">{stats.total_chats}</span>
-                    <span class="text-gray-500">{$_('analytics.stats.chats')}</span>
+                    <span class="text-gray-500">{$_('analytics.stats.chats', { values: { n: stats.total_chats } })}</span>
                 </div>
+                {#if stats.unique_users > 0}
                 <div class="flex items-center gap-1.5">
                     <span class="text-gray-400">👥</span>
                     <span class="font-semibold text-gray-900">{stats.unique_users}</span>
-                    <span class="text-gray-500">{$_('analytics.stats.users')}</span>
+                    <span class="text-gray-500">{$_('analytics.stats.users', { values: { n: stats.unique_users } })}</span>
                 </div>
+                {/if}
                 <div class="flex items-center gap-1.5">
                     <span class="text-gray-400">✉️</span>
                     <span class="font-semibold text-gray-900">{stats.total_messages}</span>
-                    <span class="text-gray-500">{$_('analytics.stats.messages')}</span>
+                    <span class="text-gray-500">{$_('analytics.stats.messages', { values: { n: stats.total_messages } })}</span>
                 </div>
                 <div class="flex items-center gap-1.5 text-gray-500">
                     <span class="text-gray-400">⌀</span>
@@ -257,7 +299,13 @@
             </div>
         {/if}
         
-        <!-- Activity Timeline (Simple Bar Chart) - Only show if there's meaningful data -->
+        {#if stats?.api_calls}
+            <p class="text-sm text-gray-700" data-testid="api-usage">
+                {$_('sharedActivity.calls', { values: { calls: stats.api_calls, unsaved: stats.api_calls_without_history } })}
+            </p>
+        {/if}
+
+        <!-- Activity Timeline -->
         {#if hasTimelineData}
             <div class="bg-white border border-gray-200 rounded-lg p-4 shadow-sm">
                 <h3 class="text-sm font-medium text-gray-700 mb-3">Recent Activity (Last 14 Days)</h3>
@@ -280,6 +328,7 @@
             </div>
         {/if}
         
+        {#if !aggregateOnly && !error}
         <!-- Filter Section - Collapsible -->
         <div class="bg-white border border-gray-200 rounded-lg shadow-sm overflow-hidden">
             <!-- Filter Toggle Header -->
@@ -306,7 +355,7 @@
                     </span>
                     {#if hasActiveFilters}
                         <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-indigo-100 text-indigo-800">
-                            {(startDate ? 1 : 0) + (endDate ? 1 : 0) + (selectedUserId ? 1 : 0) + (searchContent ? 1 : 0)} active
+                            {(startDate ? 1 : 0) + (endDate ? 1 : 0) + (selectedSource ? 1 : 0) + (searchContent ? 1 : 0)} active
                         </span>
                     {/if}
                 </div>
@@ -328,13 +377,14 @@
                                 type="text"
                                 id="content-search"
                                 bind:value={searchContent}
+                                oninput={scheduleFilter}
                                 placeholder="Search in chat messages..."
                                 class="flex-1 px-3 py-1.5 border border-gray-300 rounded-md text-sm focus:ring-indigo-500 focus:border-indigo-500 bg-white"
                             />
                             <div class="flex gap-1">
                                 <button
                                     type="button"
-                                    onclick={() => searchContent += '%'}
+                                    onclick={() => { searchContent += '%'; scheduleFilter(); }}
                                     title="Insert wildcard (%) - matches any characters"
                                     class="px-2 py-1.5 text-xs bg-gray-100 hover:bg-gray-200 border border-gray-300 rounded text-gray-700"
                                 >
@@ -342,7 +392,7 @@
                                 </button>
                                 <button
                                     type="button"
-                                    onclick={() => searchContent += '_'}
+                                    onclick={() => { searchContent += '_'; scheduleFilter(); }}
                                     title="Insert single char wildcard (_) - matches one character"
                                     class="px-2 py-1.5 text-xs bg-gray-100 hover:bg-gray-200 border border-gray-300 rounded text-gray-700"
                                 >
@@ -366,7 +416,7 @@
                                 <input
                                     type="date"
                                     id="start-date"
-                                    bind:value={startDate}
+                                    bind:value={startDate} onchange={scheduleFilter}
                                     class="px-3 py-1.5 border border-gray-300 rounded-md text-sm focus:ring-indigo-500 focus:border-indigo-500 bg-white"
                                 />
                             </div>
@@ -378,30 +428,11 @@
                                 <input
                                     type="date"
                                     id="end-date"
-                                    bind:value={endDate}
+                                    bind:value={endDate} onchange={scheduleFilter}
                                     class="px-3 py-1.5 border border-gray-300 rounded-md text-sm focus:ring-indigo-500 focus:border-indigo-500 bg-white"
                                 />
                             </div>
                         </div>
-
-                        <!-- User Filter -->
-                        {#if uniqueUsers.length > 0}
-                            <div>
-                                <label for="user-filter" class="block text-xs font-medium text-gray-600 mb-1">
-                                    User
-                                </label>
-                                <select
-                                    id="user-filter"
-                                    bind:value={selectedUserId}
-                                    class="px-3 py-1.5 border border-gray-300 rounded-md text-sm focus:ring-indigo-500 focus:border-indigo-500 bg-white min-w-[150px]"
-                                >
-                                    <option value="">All users</option>
-                                    {#each uniqueUsers as user}
-                                        <option value={user.id}>{user.name}</option>
-                                    {/each}
-                                </select>
-                            </div>
-                        {/if}
 
                         <!-- Action Buttons -->
                         <div class="flex gap-2">
@@ -429,9 +460,16 @@
         
         <!-- Chats Table -->
         <div class="bg-white border border-gray-200 rounded-lg shadow-sm overflow-hidden">
-            <div class="px-4 py-3 border-b border-gray-200">
+            <div class="flex items-center justify-between gap-3 px-4 py-3 border-b border-gray-200">
                 <h3 class="text-sm font-medium text-gray-700">Chat History</h3>
+                <button type="button" onclick={downloadChats} disabled={loading || !!pendingFilter || exporting || !totalItems}
+                    class="px-3 py-1.5 text-sm bg-white border border-gray-300 rounded-md text-gray-700 hover:bg-gray-50 disabled:opacity-50">
+                    {exporting ? $_('analytics.exporting') : $_('analytics.exportCsv')}
+                </button>
             </div>
+            {#if exportError}
+                <p class="px-4 py-2 text-sm text-red-700" role="alert">{$_('analytics.exportFailed')}</p>
+            {/if}
             
             {#if chats.length === 0}
                 <div class="px-4 py-8 text-center text-gray-500">
@@ -449,7 +487,7 @@
                                     Date
                                 </th>
                                 <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                                    User
+                                    {$_('sharedActivity.origin')}
                                 </th>
                                 <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                                     Title
@@ -460,22 +498,20 @@
                             </tr>
                         </thead>
                         <tbody class="bg-white divide-y divide-gray-200">
-                            {#each chats as chat}
-                                {@const expanded = isExpanded(chat.id)}
-                                {@const chatDetail = expandedChats[chat.id]}
+                            {#each chatRows as { chat, chatDetail } (chatKey(chat))}
                                 <!-- Main row -->
                                 <tr 
-                                    class="hover:bg-gray-50 cursor-pointer transition-colors {expanded ? 'bg-indigo-50' : ''}"
+                                    class="hover:bg-gray-50 cursor-pointer transition-colors {chatDetail ? 'bg-indigo-50' : ''}"
                                     onclick={() => toggleChatExpansion(chat)}
                                 >
                                     <td class="px-4 py-3 whitespace-nowrap text-center">
                                         <button
                                             type="button"
-                                            class="text-xl transition-all duration-200 hover:scale-110 {expanded ? 'text-indigo-600' : 'text-gray-400 hover:text-gray-600'}"
-                                            title={expanded ? 'Hide conversation' : 'Show conversation'}
-                                            aria-label={expanded ? 'Hide conversation' : 'Show conversation'}
+                                            class="text-xl transition-all duration-200 hover:scale-110 {chatDetail ? 'text-indigo-600' : 'text-gray-400 hover:text-gray-600'}"
+                                            title={chatDetail ? 'Hide conversation' : 'Show conversation'}
+                                            aria-label={chatDetail ? 'Hide conversation' : 'Show conversation'}
                                         >
-                                            {#if expanded}
+                                            {#if chatDetail}
                                                 <!-- Open eye - conversation visible -->
                                                 <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
@@ -493,7 +529,7 @@
                                         {formatShortDate(chat.created_at)}
                                     </td>
                                     <td class="px-4 py-3 whitespace-nowrap text-sm text-gray-900">
-                                        {chat.user_name || 'Anonymous'}
+                                        {originLabel(chat.source)}
                                     </td>
                                     <td class="px-4 py-3 text-sm text-gray-900 max-w-xs truncate">
                                         {chat.title || 'Untitled Chat'}
@@ -504,7 +540,7 @@
                                 </tr>
                                 
                                 <!-- Expandable content row -->
-                                {#if expanded}
+                                {#if chatDetail}
                                     <tr class="bg-slate-50">
                                         <td colspan="5" class="p-0">
                                             <div class="border-l-4 border-indigo-400 mx-4 my-3">
@@ -516,7 +552,7 @@
                                                             <div>
                                                                 <span class="font-medium text-gray-800">{chat.title || 'Chat Conversation'}</span>
                                                                 <span class="text-sm text-gray-500 ml-2">
-                                                                    {chat.user_name || 'User'} • {formatDate(chat.created_at)}
+                                                                    {originLabel(chat.source)} • {formatDate(chat.created_at)}
                                                                 </span>
                                                             </div>
                                                         </div>
@@ -573,8 +609,14 @@
                                                                         {/if}
                                                                     </div>
                                                                     <div class="text-sm whitespace-pre-wrap break-words leading-relaxed">
-                                                                        {@html renderMarkdownWithMath(message.content)}
+                                                                        {@html renderMessage(message.content)}
                                                                     </div>
+                                                                    {#if message.interrupted}
+                                                                        <p class="mt-1 text-xs font-semibold text-amber-800">{$_('analytics.incompleteReply')}</p>
+                                                                    {/if}
+                                                                    {#if message.attachment_count}
+                                                                        <p class="mt-1 text-xs text-gray-600">{$_('analytics.attachedFiles')} ({message.attachment_count}) {message.attachment_types?.join(', ') || ''}</p>
+                                                                    {/if}
                                                                 </div>
                                                             </div>
                                                         {/each}
@@ -604,6 +646,7 @@
                 />
             {/if}
         </div>
+        {/if}
     {/if}
 </div>
 

@@ -40,11 +40,12 @@ Ready to contribute code? Here's how:
 
 ### Development Setup
 
-See the [Local Docker Deployment Guide](Documentation/installation/deployLocal.md) — in particular the *Development Overlay (Hot Reload)* section — for setting up your development environment.
+Follow the [native installation guide](Documentation/installation/native-09.md#development) to start the development stack with hot reload.
 
 ### Code Style
 
 - **Backend (Python)**: Follow PEP 8 guidelines
+- **Unused imports and variables**: `bash scripts/lint-unused-python.sh` must pass (ruff F401/F841; CI runs it on every push)
 - **Frontend (Svelte)**: Use JavaScript with JSDoc comments (not TypeScript)
 - **Documentation**: Use Markdown with clear, concise language
 

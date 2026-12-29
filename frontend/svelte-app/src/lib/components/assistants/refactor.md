@@ -33,7 +33,6 @@ The goal was to apply **SRP** (Single Responsibility Principle) and support **Op
 ```
 assistants/
 ├── AssistantForm.svelte              ← Form orchestrator (refactored)
-├── AssistantSharing.svelte           ← NOT part of form refactor (see below)
 ├── AssistantSharingModal.svelte      ← NOT part of form refactor (see below)
 ├── refactor.md                       ← This document
 ├── components/                       ← Form presentation only (10 Svelte files)
@@ -51,12 +50,7 @@ External consumers:
 
 ## Assistant sharing — out of scope
 
-`AssistantSharing.svelte` and `AssistantSharingModal.svelte` live at the **assistants root** (same level as `AssistantForm.svelte`). They are **not** part of this refactor:
-
-- `AssistantForm.svelte` does not import them.
-- They were only grouped under `components/` during folder layout (`3e5ada8f`). The only incidental touch during the form work was `{#each}` keys on `AssistantSharing` (`6f1e5b21`).
-- They still use inline `fetch` and hardcoded API paths instead of the form’s `logic/` + service pattern (`apiJson`, `assistantFormFetchers`, etc.).
-- `AssistantSharingModal` and `AssistantSharing` are **parallel implementations** (dual-list modal vs table/LTI UI). The modal does **not** wrap `AssistantSharing`. `AssistantSharing.svelte` is currently **unused** by any route.
+Both routes use `AssistantSharingModal.svelte` directly. The assistant form does not import it.
 
 A **future refactor** is needed to align sharing with the form architecture: dedicated service module, logic extraction, thin UI, and tests.
 
@@ -97,7 +91,6 @@ graph LR
 | [ConfigurationPanel.svelte](./components/ConfigurationPanel.svelte) | Side panel: connector, LLM, RAG, vision/image toggles. |
 | [RagOptionsPanel.svelte](./components/RagOptionsPanel.svelte) | RAG-specific options (top-k, KB or file). |
 | [KnowledgeBaseSelector.svelte](./components/KnowledgeBaseSelector.svelte) | Multi-select owned/shared knowledge bases. |
-| [SingleFileSelector.svelte](./components/SingleFileSelector.svelte) | File list and upload for `single_file_rag`. |
 | [RubricSelector.svelte](./components/RubricSelector.svelte) | Rubric and format for `rubric_rag`. |
 | [FormActions.svelte](./components/FormActions.svelte) | Errors, success, cancel (edit), submit button. |
 
@@ -105,7 +98,6 @@ graph LR
 
 | File | Role |
 |------|------|
-| [AssistantSharing.svelte](./AssistantSharing.svelte) | Org/LTI sharing UI (standalone; unused by routes today). |
 | [AssistantSharingModal.svelte](./AssistantSharingModal.svelte) | Dual-list sharing modal (used from routes). |
 
 ### Tests (root of `assistants/`)
@@ -133,7 +125,7 @@ Svelte 5 orchestrator: creates `form` via `createAssistantFormState()`, syncs th
 
 - **assistantFormState** — ~30 reactive fields; populate/reset/revert helpers. Fetches are **not** triggered inside this module (Option C); the orchestrator and RAG `$effect` handle that.
 - **assistantFormUtils** — Shared pure functions for model selection, placeholders, connector model lists, template highlight.
-- **assistantFormFetchers** — `fetchKnowledgeBases`, `fetchRubricsList`, `fetchUserFiles`; mutates `form`, calls services; unit-testable without mounting the form.
+- **assistantFormFetchers** — `fetchKnowledgeBases`, `fetchRubricsList`; mutates `form`, calls services; unit-testable without mounting the form.
 - **assistantFormSubmit** — Pre-submit validation and payload construction (metadata JSON, RAG collections, capabilities).
 - **importAssistantValidator** — Validates import JSON against available connectors/models/RAG processors; returns `validationLog` and `hasErrors` (log is mainly for tests/debug; UI uses `importError` / `successMessage`).
 
@@ -144,9 +136,8 @@ Svelte 5 orchestrator: creates `form` via `createAssistantFormState()`, syncs th
 - **AssistantDescriptionField** — Description textarea; generate description via API.
 - **AssistantPromptFields** — Prompts, placeholder buttons, highlighted preview, `TemplateSelectModal`.
 - **ConfigurationPanel** — Advanced mode, processor/connector/LLM/RAG selects, vision/image toggles; hosts `RagOptionsPanel`.
-- **RagOptionsPanel** — Top-k; `KnowledgeBaseSelector` or `SingleFileSelector` depending on RAG type.
+- **RagOptionsPanel** — Top-k; `KnowledgeBaseSelector` for processors that use Knowledge Bases.
 - **KnowledgeBaseSelector** — Owned/shared KB checkboxes.
-- **SingleFileSelector** — File list and upload; `onFilesChanged` to refresh after upload.
 - **RubricSelector** — Accessible rubrics and markdown/json format.
 - **FormActions** — Error/success messages, cancel in edit, submit to main form id.
 
@@ -209,12 +200,10 @@ History for `frontend/svelte-app/src/lib/components/assistants/`. Grouped by pha
 | 2026-05-12 | `f9a28e49` | Adopt `ragProcessorHelpers` for all inline RAG checks. |
 | 2026-05-12 | `c42615b5` | Fix double-escaped regex in RAG dropdown labels. |
 | 2026-05-12 | `81a18e11` | Restore `getAuthToken` shared utility. |
-| 2026-05-12 | `d96ed205` | Extract `importAssistantValidator` from `handleFileSelect`. |
 | 2026-05-12 | `da36c1d0` | Dead code cleanup; callback props (Task 3.1). |
 | 2026-05-12 | `8cd6672b` | Extract **FormActions**. |
 | 2026-05-12 | `09f740f7` | Extract **ConfigurationPanel**. |
 | 2026-05-12 | `03bad6b6` | Extract **RagOptionsPanel**. |
-| 2026-05-12 | `80b8e20f` | Extract **SingleFileSelector**. |
 | 2026-05-12 | `abb3fb0f` | Extract **KnowledgeBaseSelector**. |
 | 2026-05-12 | `fa497d21` | Extract **RubricSelector**. |
 | 2026-05-12 | `2b5d7e6f` | Extract **AssistantPromptFields**. |
@@ -271,7 +260,6 @@ graph TD
     subgraph configChildren ["ConfigurationPanel children"]
         RAGPanel["RagOptionsPanel"]
         KBSel["KnowledgeBaseSelector"]
-        FileSel["SingleFileSelector"]
     end
 
     subgraph services ["Shared services / stores"]
@@ -308,7 +296,6 @@ graph TD
 
     Config --> RAGPanel
     RAGPanel --> KBSel
-    RAGPanel --> FileSel
 
     State --> Utils
     State --> RAGHelpers
@@ -345,7 +332,7 @@ graph TD
 | New save validation rule | `assistantFormSubmit.js` + `assistantFormSubmit.test.js` |
 | New import JSON rule | `importAssistantValidator.js` + validator tests |
 | Visual-only change | Specific file under `components/` |
-| Assistant sharing feature | Root-level `AssistantSharing*.svelte` + future service module; **not** form `logic/` until a dedicated sharing refactor |
+| Assistant sharing feature | Root-level `AssistantSharingModal.svelte` + future service module; **not** form `logic/` until a dedicated sharing refactor |
 
 ---
 

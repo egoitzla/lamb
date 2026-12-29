@@ -1,8 +1,28 @@
-import { apiFetch } from './api.js';
+import { downloadName } from './downloadName.js';
+import { apiDownload, apiFetch } from './api.js';
 
-/** @param {number|string} activityId */
-export async function getActivityView(activityId) {
-	return apiFetch(`/activities/${activityId}/view`);
+/**
+ * @param {number|string} activityId
+ * @returns {Promise<import('./assessment').InstructorView>}
+ */
+export async function getInstructorView(activityId) {
+	const view = await apiFetch(`/activities/${activityId}/view`);
+	if (!view?.activity_info || !view.setup_config || !Array.isArray(view.submissions)) {
+		throw new Error('Invalid grading view');
+	}
+	return view;
+}
+
+/**
+ * @param {number|string} activityId
+ * @returns {Promise<import('./assessment').LearnerView>}
+ */
+export async function getLearnerView(activityId) {
+	const view = await apiFetch(`/activities/${activityId}/view`);
+	if (!view?.activity_info || !view.setup_config || !('submission' in view)) {
+		throw new Error('Invalid submission view');
+	}
+	return view;
 }
 
 /** @param {number|string} activityId */
@@ -10,35 +30,56 @@ export async function getSubmissions(activityId) {
 	return apiFetch(`/activities/${activityId}/submissions`);
 }
 
-/** @param {number|string} activityId @param {string[]} fileSubmissionIds */
-export async function startEvaluation(activityId, fileSubmissionIds) {
+/**
+ * @param {number|string} activityId
+ * @param {string[]} fileSubmissionIds
+ * @param {boolean} resumeOnly
+ */
+export async function startEvaluation(activityId, fileSubmissionIds, resumeOnly = false) {
 	return apiFetch(`/activities/${activityId}/evaluate`, {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify({ file_submission_ids: fileSubmissionIds })
+		body: JSON.stringify({ file_submission_ids: fileSubmissionIds, resume_only: resumeOnly })
 	});
 }
 
-/** @param {number|string} activityId */
+/**
+ * @param {number|string} activityId
+ * @returns {Promise<import('./assessment').Status>}
+ */
 export async function getEvaluationStatus(activityId) {
 	return apiFetch(`/activities/${activityId}/evaluation-status`);
 }
 
-/** @param {string} fileSubmissionId @param {number} score @param {string} [comment] */
-export async function updateGrade(fileSubmissionId, score, comment) {
+/**
+ * @param {string} fileSubmissionId
+ * @param {{score: number, comment: string, seen: {score: number|null, comment: string|null},
+ *   acknowledged_failure: boolean}} grade `seen` is the final grade that the teacher had on screen.
+ */
+export async function updateGrade(fileSubmissionId, grade) {
 	return apiFetch(`/grades/${fileSubmissionId}`, {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify({ score, comment })
+		body: JSON.stringify(grade)
 	});
 }
 
-/** @param {number|string} activityId */
-export async function acceptAiGrades(activityId) {
-	return apiFetch(`/grades/activity/${activityId}/accept-ai-grades`, { method: 'POST' });
+/**
+ * @param {number|string} activityId
+ * @param {Array<{file_submission_id:string, ai_score:number, ai_comment:string|null}>} proposals
+ */
+export async function acceptAiGrades(activityId, proposals) {
+	return apiFetch('/grades/activity/' + activityId + '/accept-ai-grades', {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify({ proposals })
+	});
 }
 
-/** @param {number|string} activityId */
+/**
+ * @param {number|string} activityId
+ * @returns {Promise<import('./assessment').GradeSync>}
+ */
 export async function syncGradesToMoodle(activityId) {
 	return apiFetch(`/activities/${activityId}/grades/sync`, { method: 'POST' });
 }
@@ -49,18 +90,11 @@ export async function syncGradesToMoodle(activityId) {
  * @param {string} fileName
  */
 export async function downloadSubmission(fileSubmissionId, fileName) {
-	const token = new URLSearchParams(window.location.search).get('token') || '';
-	const cfg = /** @type {any} */ (window).LAMB_CONFIG || {};
-	const base = cfg.API_BASE_URL || '';
-	const url = `${base}/lamb/v1/modules/file_evaluation/submissions/${fileSubmissionId}/download?token=${token}`;
-	const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
-	if (!res.ok) throw new Error(`HTTP ${res.status}`);
+	const res = await apiDownload(`/submissions/${fileSubmissionId}/download`);
 	const blob = await res.blob();
 	const a = document.createElement('a');
 	a.href = URL.createObjectURL(blob);
-	const cd = res.headers.get('content-disposition') || '';
-	const match = cd.match(/filename="?([^"]+)"?/);
-	a.download = match ? match[1] : fileName || 'download';
+	a.download = downloadName(res.headers.get('content-disposition'), fileName);
 	a.click();
 	URL.revokeObjectURL(a.href);
 }
@@ -70,7 +104,8 @@ export async function downloadSubmission(fileSubmissionId, fileName) {
  * @param {number|string} activityId
  * @param {Object} config
  * @param {string} [config.description]
- * @param {number} [config.deadline] Unix timestamp in seconds
+ * @param {import('./assessment').AssignmentPlacement} [config.assignment_to_evaluator]
+ * @param {number|string|null} [config.deadline] Unix seconds or system wall time, null clears it
  */
 export async function updateActivityConfig(activityId, config) {
 	return apiFetch(`/activities/${activityId}/setup-config`, {

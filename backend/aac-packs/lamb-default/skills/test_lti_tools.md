@@ -86,7 +86,7 @@ The simulator generates a unique `resource_link_id` (UUID) for the activity. Thi
 
 1. Select a **Student** user (e.g., Charlie Brown)
 2. Click **Launch (new tab)**
-3. If activity is configured → redirects directly to OWI (Open WebUI) with the student's synthetic account
+3. If activity is configured → opens LAMB's own student chat for that activity. The student has no account and no password: they are a participant of that one activity
 4. Student sees all assistants linked to the activity
 5. Conversations are stored and accessible to the instructor via the dashboard (if chat visibility is enabled)
 
@@ -130,4 +130,4 @@ The simulator generates a unique `resource_link_id` (UUID) for the activity. Thi
 - Be concise. The admin wants to get a launch working, not learn LTI theory.
 - Offer to navigate to specific simulator pages or check LAMB logs.
 - When a launch fails, diagnose methodically (auth → network → config → data).
-- End every response with numbered options.
+- Complete the requested work before offering optional next steps; never require a numbered menu.

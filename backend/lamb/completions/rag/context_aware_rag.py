@@ -1,19 +1,33 @@
+import asyncio
 import json
-import os
 import requests
 from typing import Dict, Any, List
 from lamb.lamb_classes import Assistant
+from lamb.completions.fixed_document import chosen
 from lamb.completions.org_config_resolver import OrganizationConfigResolver
 from lamb.logging_config import get_logger
-from lamb.completions.source_urls import kb_file_url
+from lamb.services.rag_collections import kbs_inside_lamb
+from lamb.completions.source_urls import KB_SERVER_TIMEOUT, kb_file_url
+from lamb.completions.passage_sources import passage, source_title
 
 logger = get_logger(__name__, component="RAG")
+
+# A rewriting that adds keywords pulls in the earlier topic, and loses the title that the user wrote.
+COMPLETE_QUESTION = """You prepare the question for a semantic search in the course documents.
+
+Read the conversation and return the last message of the user as one question that can be understood without the conversation.
+
+- If the last message can already be understood alone, return it exactly as it is.
+- Otherwise change only what depends on the conversation: put the name of the thing in the place of "it", "that" or "the second one".
+- Keep names, titles, quoted words, numbers and the language of the user.
+- Do not answer the question, and do not add topics, synonyms or keywords.
+- Return only the question."""
 
 
 async def _generate_optimal_query(messages: List[Dict[str, Any]], assistant: Assistant) -> str:
     """
-    Use the small-fast-model to analyze the full conversation and generate
-    an optimal query for RAG retrieval.
+    Use the small-fast-model, or the organization's default model without one, to analyze
+    the full conversation and generate an optimal query for RAG retrieval.
 
     Args:
         messages: Full conversation history
@@ -28,7 +42,7 @@ async def _generate_optimal_query(messages: List[Dict[str, Any]], assistant: Ass
         # Check if small-fast-model is configured
         if not is_small_fast_model_configured(assistant.owner):
             logger.info(
-                "Small-fast-model not configured, using last user message as query")
+                "No model to rewrite the query, using last user message as query")
             # Fallback: return last user message
             for msg in reversed(messages):
                 if msg.get("role") == "user":
@@ -45,7 +59,7 @@ async def _generate_optimal_query(messages: List[Dict[str, Any]], assistant: Ass
         conversation_summary = []
         recent_messages = messages[-10:] if len(messages) > 10 else messages
 
-        for msg in recent_messages:
+        for position, msg in enumerate(recent_messages, 1):
             role = msg.get("role", "")
             content = msg.get("content", "")
 
@@ -55,46 +69,20 @@ async def _generate_optimal_query(messages: List[Dict[str, Any]], assistant: Ass
                               for item in content if item.get('type') == 'text']
                 content = ' '.join(text_parts)
 
-            # Truncate very long messages
-            if len(content) > 500:
-                content = content[:500] + "..."
+            # Truncate very long messages. The last one is the question, and comes back as it is.
+            limit = 6000 if position == len(recent_messages) else 500
+            if len(content) > limit:
+                content = content[:limit] + "..."
 
             conversation_summary.append(f"{role.upper()}: {content}")
 
         conversation_text = "\n".join(conversation_summary)
 
-        # Create prompt for query optimization
-        system_prompt = """You are a query optimization assistant for a RAG (Retrieval-Augmented Generation) system.
-
-Your task is to analyze the conversation history and generate an optimal search query that will retrieve the most relevant documents from a knowledge base.
-
-Guidelines:
-1. Consider the full conversation context, not just the last message
-2. Identify the core information need
-3. Include relevant keywords and concepts
-4. If the conversation references previous topics, incorporate them
-5. Make the query specific and focused
-6. Keep the query concise (1-3 sentences max)
-7. Return ONLY the optimized query, nothing else
-
-Example:
-CONVERSATION:
-USER: What is photosynthesis?
-ASSISTANT: Photosynthesis is the process by which plants convert light energy into chemical energy.
-USER: How does it work in detail?
-
-OPTIMAL QUERY: detailed explanation of photosynthesis process mechanism light energy conversion chlorophyll
-
-Now generate the optimal query for the following conversation:"""
-
-        user_prompt = f"""CONVERSATION:
-{conversation_text}
-
-OPTIMAL QUERY:"""
+        user_prompt = f"CONVERSATION:\n{conversation_text}\n\nQUESTION:"
 
         # Invoke small-fast-model
         enhancement_messages = [
-            {"role": "system", "content": system_prompt},
+            {"role": "system", "content": COMPLETE_QUESTION},
             {"role": "user", "content": user_prompt}
         ]
 
@@ -119,9 +107,7 @@ OPTIMAL QUERY:"""
                     'content', '').strip()
 
         if optimized_query:
-            logger.info(
-                f"✅ Optimized query generated: {optimized_query[:100]}...")
-            logger.debug(f"Full optimized query: {optimized_query}")
+            logger.debug("Generated the retrieval query")
             return optimized_query
         else:
             logger.warning(
@@ -138,7 +124,7 @@ OPTIMAL QUERY:"""
             return ""
 
     except Exception as e:
-        logger.error(f"Error generating optimal query: {e}", exc_info=True)
+        logger.warning("Query optimization failed (%s), using the user message", type(e).__name__)
         # Fallback: return last user message
         for msg in reversed(messages):
             if msg.get("role") == "user":
@@ -162,20 +148,7 @@ async def rag_processor(messages: List[Dict[str, Any]], assistant: Assistant = N
     - Semantic query enhancement using small-fast-model
     - Intelligent fallback to last user message if optimization fails
     """
-    logger.info("Using context_aware_rag processor with assistant: %s",
-                assistant.name if assistant else "None")
-
-    # Print the messages passed to the processor
-    logger.debug("=== MESSAGES ===")
-    try:
-        logger.debug(f"Messages count: {len(messages)}")
-        logger.debug(f"Messages content: {json.dumps(messages, indent=2)}")
-    except Exception as e:
-        logger.debug(f"Error logging messages: {str(e)}")
-        logger.debug(f"Messages type: {type(messages)}")
-        for i, msg in enumerate(messages):
-            logger.debug(f"Message {i+1}: {msg}")
-    logger.debug("=== END MESSAGES ===")
+    logger.debug("Retrieving context for %d messages", len(messages))
 
     # Create a JSON-serializable dictionary from the assistant
     assistant_dict = {}
@@ -188,13 +161,24 @@ async def rag_processor(messages: List[Dict[str, Any]], assistant: Assistant = N
                     # Check if the value is JSON serializable
                     json.dumps({key: value})
                     assistant_dict[key] = value
-                except (TypeError, OverflowError, Exception) as e:
-                    logger.debug(f"Cannot serialize {key}: {str(e)}")
+                except Exception:
+                    logger.debug("Skipped a non-serializable assistant attribute")
                     assistant_dict[key] = str(value)
 
-    # Log the assistant dictionary
-    logger.debug(
-        f"Assistant Dictionary: {json.dumps(assistant_dict, indent=2)}")
+    # The Knowledge Bases inside LAMB. An assistant never mixes them with those of the old KB Server.
+    ours = await asyncio.to_thread(kbs_inside_lamb, getattr(assistant, 'RAG_collections', None))
+    if ours:
+        from lamb.knowledge.completion import retrieve
+        asked = [msg for msg in messages if msg.get("role") == "user"]
+        # The first question has no conversation to complete it. Search with it as written.
+        question = await _generate_optimal_query(messages, assistant) if len(asked) > 1 else (
+            asked[0].get("content") or "" if asked else "")
+        if isinstance(question, list):
+            question = " ".join(part.get("text", "") for part in question if part.get("type") == "text")
+        found = await retrieve(ours, question, int(getattr(assistant, 'RAG_Top_k', None) or 3),
+                               getattr(assistant, 'organization_id', None),
+                               leave_out=chosen(getattr(assistant, 'metadata', None)))
+        return {**found, "assistant_data": assistant_dict}
 
     # Generate optimal query from full conversation context
     logger.info("Analyzing conversation context for optimal query generation...")
@@ -212,8 +196,6 @@ async def rag_processor(messages: List[Dict[str, Any]], assistant: Assistant = N
                 else:
                     optimal_query = content
                 break
-
-    logger.info(f"Query for RAG retrieval: {optimal_query}")
 
     # Check if we have what we need to make a query
     if not assistant or not hasattr(assistant, 'RAG_collections') or not assistant.RAG_collections:
@@ -250,56 +232,17 @@ async def rag_processor(messages: List[Dict[str, Any]], assistant: Assistant = N
 
     # Clean up collection IDs
     collections = [cid.strip() for cid in collections if cid.strip()]
-    logger.info(f"Found {len(collections)} collections: {collections}")
+    logger.info("Retrieving from %d collections", len(collections))
 
     # Get the top_k value or use a default
     top_k = getattr(assistant, 'RAG_Top_k', 3)
 
-    # Setup for KB server API requests - use organization-specific configuration
-    KB_SERVER_URL = None
-    KB_API_KEY = None
-    org_name = "Unknown"
-    config_source = "env_vars"
-
-    try:
-        # Get organization-specific KB configuration
-        config_resolver = OrganizationConfigResolver(assistant.owner)
-        org_name = config_resolver.organization.get('name', 'Unknown')
-        kb_config = config_resolver.get_knowledge_base_config()
-
-        if kb_config:
-            KB_SERVER_URL = kb_config.get("server_url")
-            KB_API_KEY = kb_config.get("api_token")
-            config_source = "organization"
-            logger.info(
-                f"Using organization: '{org_name}' (owner: {assistant.owner})")
-            logger.info(
-                f"Using organization KB config for {assistant.owner} (org: {org_name})")
-        else:
-            logger.warning(
-                f"No config found for organization '{org_name}', falling back to environment variables")
-            logger.warning(
-                f"No KB config found for {assistant.owner} (org: {org_name}), falling back to env vars")
-    except Exception as e:
-        logger.error(
-            f"Error getting organization config for {assistant.owner}: {e}")
-        logger.error(
-            f"Error getting org KB config for {assistant.owner}: {e}, falling back to env vars")
-
-    # Fallback to environment variables
-    if not KB_SERVER_URL:
-        import config
-        KB_SERVER_URL = os.getenv('LAMB_KB_SERVER')
-        if not KB_SERVER_URL:
-            raise ValueError("LAMB_KB_SERVER environment variable is required")
-        KB_API_KEY = os.getenv(
-            'LAMB_KB_SERVER_TOKEN') or config.LAMB_BEARER_TOKEN
-        print(
-            f"🔧 [RAG/KB] Using environment variable configuration (fallback for {assistant.owner})")
-        logger.info("Using environment variable KB configuration")
-
-    print(
-        f"🚀 [RAG/KB] Server: {KB_SERVER_URL} | Config: {config_source} | Organization: {org_name} | Collections: {len(collections)}")
+    config_resolver = OrganizationConfigResolver(assistant.owner)
+    kb_config = config_resolver.get_knowledge_base_config()
+    KB_SERVER_URL = kb_config.get("server_url")
+    KB_API_KEY = kb_config.get("api_token")
+    if not KB_SERVER_URL or not KB_API_KEY:
+        raise ValueError("Knowledge Base connection is not configured for this organization")
 
     headers = {
         "Authorization": f"Bearer {KB_API_KEY}",
@@ -316,58 +259,40 @@ async def rag_processor(messages: List[Dict[str, Any]], assistant: Assistant = N
 
     # Dictionary to store all responses
     all_responses = {}
-    any_success = False
 
     try:
         # Query each collection
         for collection_id in collections:
-            print(f"\n===== QUERYING COLLECTION: {collection_id} =====")
-
             url = f"{KB_SERVER_URL}/collections/{collection_id}/query"
-
-            print(f"URL: {url}")
-            print(f"Payload: {json.dumps(payload, indent=2)}")
 
             try:
                 # Make the request to the KB server
-                response = requests.post(url, headers=headers, json=payload)
-
-                print(f"Status Code: {response.status_code}")
+                response = await asyncio.to_thread(
+                    requests.post, url, headers=headers, json=payload, timeout=KB_SERVER_TIMEOUT)
 
                 if response.status_code == 200:
                     # Parse the JSON response
                     raw_response = response.json()
-                    # Print the entire raw response
-                    print(
-                        f"Response Summary: {len(raw_response.get('results', raw_response.get('documents', [])))} documents returned")
-                    print(
-                        f"Raw Response:\n{json.dumps(raw_response, indent=2)}")
-
                     # Store the response
                     all_responses[collection_id] = {
                         "status": "success",
                         "data": raw_response
                     }
-                    any_success = True
                 else:
                     error_text = response.text
-                    print(f"Error: {error_text}")
+                    logger.error("Knowledge base returned HTTP %s", response.status_code)
                     all_responses[collection_id] = {
                         "status": "error",
                         "error": f"Status code: {response.status_code}, Message: {error_text}"
                     }
             except Exception as collection_error:
                 error_msg = f"Error querying collection {collection_id}: {str(collection_error)}"
-                print(f"Error: {error_msg}")
+                logger.error("Knowledge base request failed (%s)", type(collection_error).__name__)
                 all_responses[collection_id] = {
                     "status": "error",
                     "error": error_msg
                 }
 
-            print("===========================================\n")
-
-        # Print a summary of all responses
-        print("\n===== SUMMARY OF ALL QUERIES =====")
         sources = []
         contexts = []
 
@@ -376,7 +301,7 @@ async def rag_processor(messages: List[Dict[str, Any]], assistant: Assistant = N
             if status == "success":
                 documents = result["data"].get("results", result["data"].get("documents", []))
                 doc_count = len(documents)
-                print(f"Collection {cid}: {status} - {doc_count} documents")
+                logger.info("Retrieved %d documents", doc_count)
 
                 # Extract file_urls and create source URLs
                 # Supports both legacy (file_url) and new (original_file_url, markdown_file_url) metadata
@@ -418,7 +343,7 @@ async def rag_processor(messages: List[Dict[str, Any]], assistant: Assistant = N
 
                         if main_url:
                             source_entry = {
-                                "title": metadata.get("filename", metadata.get("original_filename", "Unknown")),
+                                "title": source_title(metadata),
                                 "url": main_url,
                                 "similarity": doc.get("similarity", 0)
                             }
@@ -439,13 +364,8 @@ async def rag_processor(messages: List[Dict[str, Any]], assistant: Assistant = N
 
                     # Add the document content to contexts
                     if "data" in doc:
-                        contexts.append(doc["data"])
-            else:
-                print(
-                    f"Collection {cid}: {status} - {result.get('error', 'Unknown error')}")
-
-        print("===================================\n")
-        print(f"Extracted {len(sources)} source URLs")
+                        contexts.append(passage(doc))
+        logger.debug("Extracted %d source URLs", len(sources))
 
         # Combine contexts into a single string
         combined_context = "\n\n".join(contexts) if contexts else ""
@@ -460,8 +380,7 @@ async def rag_processor(messages: List[Dict[str, Any]], assistant: Assistant = N
 
     except Exception as e:
         error_message = f"Error in overall RAG process: {str(e)}"
-        logger.error(error_message)
-        print(f"Error: {error_message}")
+        logger.error("Retrieval failed (%s)", type(e).__name__)
         return {
             "context": "",
             "error": error_message,
@@ -471,4 +390,18 @@ async def rag_processor(messages: List[Dict[str, Any]], assistant: Assistant = N
         }
 
 
-AAC_DESCRIPTION = 'Uses conversation context and a model to reformulate the retrieval query.'
+PROMPT_TEMPLATES = {
+    "en": "Passages relevant to this conversation\n{context}\n\nQuestion\n{user_input}",
+    "es": "Fragmentos relevantes para esta conversación\n{context}\n\nPregunta\n{user_input}",
+    "ca": "Fragments rellevants per a aquesta conversa\n{context}\n\nPregunta\n{user_input}",
+    "eu": "Elkarrizketa honetarako pasarte esanguratsuak\n{context}\n\nGaldera\n{user_input}",
+}
+
+AAC_DESCRIPTION = 'Queries the selected knowledge bases. A model rewrites follow-up questions using the conversation.'
+
+
+def aac_organization_note(rewriter, provider_ready):
+    """What this processor does in one organization, for LEGATUS's capability map."""
+    from lamb.completions.small_fast_model_helper import query_rewrite_note
+    return query_rewrite_note(rewriter, provider_ready,
+                              'It then retrieves exactly as simple_rag does, so only the query can differ.')

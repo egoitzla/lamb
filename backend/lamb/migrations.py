@@ -23,14 +23,28 @@ logger = get_logger(__name__, component="MIGRATIONS")
 # Migration numbers are shared with the lamb-1.0-alpha line (#465). 1-25 are common, 26 is
 # api_keys (this line; alpha keeps 26 free for it), 27-31 are taken on alpha; lamb-0.8 carries
 # alpha's LTI migrations 28 and 31 verbatim (same number, same docstring), 33 is token-dealer, and 32 is
-# account_takeovers (this line, #523). The next migration here is 33. tests/test_migration_runner.py enforces this.
-LATEST_VERSION = 33
+# account_takeovers (this line, #523). 34 adds unified LTI 1.3 registrations and transaction state;
+# 35 persists prompt-filter scenarios (#553); 36 adds creator codes for LTI instructor onboarding (#562).
+# Reserve 39 for the administration draft (#633). Native chat uses 41 so
+# databases that already contain version 39 can upgrade without a collision.
+# 40 counts failed sign-ins; 42 adds access keys and the call log, 43 the one store of
+# conversations with the student chat's index, 44 merges the doubled participant lines, 45 lets
+# the teachers of every chat activity read it.
+# 46 records exports by activity instructors who have no Creator account.
+# 47 aligns existing native chat imports with the selected branch and attachment policy.
+# 48 keeps one-use student chat launches across workers while the browser tests its cookie.
+# Anything the administration draft adds after 39 needs a number past 0.9's.
+# Existing _migration_N docstrings supply names stored in schema_version.
+# Preserve their first lines, including punctuation, when editing documentation.
+# tests/test_migration_runner.py checks the recorded names and the numbering.
+LATEST_VERSION = 65
 
 # Numbers another line has applied to real databases; this line must never define them.
 RESERVED_ON_OTHER_LINES = {
     27: 'Create knowledge_stores and kb_content_links tables. (1.0-alpha)',
     29: 'Cache-aware pricing columns (1.0-alpha)',
     30: 'Cache write and immutable cost columns (1.0-alpha)',
+    39: 'Persist administrative proposals and one-use human reviews. (admin draft #633)',
 }
 
 # Versions that collided across branches before names were recorded, with the table this
@@ -48,7 +62,6 @@ class MigrationRunner:
                         and table_prefix).
         """
         self.db = db_manager
-        self._owi_db = None  # Lazy-loaded OWI DB for password migration
 
     # ── Public API ──────────────────────────────────────────────────────
 
@@ -57,22 +70,34 @@ class MigrationRunner:
         any number of times from any number of processes/workers."""
         connection = self.db.get_connection()
         if not connection:
-            logger.error(
-                "Could not establish database connection for migrations")
-            return
+            raise RuntimeError("Could not establish database connection for migrations")
 
         try:
             with connection:
+                # sqlite3 can autocommit DDL before the first DML statement. Serialize
+                # startup before reading versions and roll back schema, rows and receipts together.
+                if not connection.in_transaction:
+                    connection.execute("BEGIN IMMEDIATE")
                 cursor = connection.cursor()
 
-                self._ensure_schema_version_table(cursor)
-                self._verify_applied_identities(cursor)
-                self._repair_unnamed_collisions(cursor)
-                applied = self._get_applied_versions(cursor)
+                from lamb import upgrade_guard
+                applied = self._get_applied_versions(cursor) if self._table_exists(cursor, "schema_version") else set()
                 pending = [v for v in self._defined_versions()
                            if v not in applied and v <= LATEST_VERSION]
 
-                if not pending:
+                # Even a complete set of version numbers can need a table
+                # repair when an old release recorded a different migration.
+                repairs = sorted(set(COLLIDED_VERSIONS).intersection(applied))
+                if repairs and self._column_exists(cursor, 'schema_version', 'name'):
+                    unnamed = {row[0] for row in cursor.execute(
+                        f"SELECT version FROM {self.db.table_prefix}schema_version WHERE name IS NULL")}
+                    repairs = [v for v in repairs if v in unnamed]
+                snapshot = upgrade_guard.before_upgrade(cursor, self.db.table_prefix, pending, applied, repairs)
+                self._ensure_schema_version_table(cursor)
+                self._verify_applied_identities(cursor)
+                self._repair_unnamed_collisions(cursor)
+                if not pending and not repairs:
+                    self._warn_unreconciled_accounts(cursor)
                     logger.debug(
                         f"Schema up to date (v{self._get_current_version(cursor)}), "
                         f"no migrations needed")
@@ -81,14 +106,22 @@ class MigrationRunner:
                 logger.info(
                     f"Running migrations: pending={pending}, latest=v{LATEST_VERSION}")
 
+                adjustments = {}
                 for version in pending:
                     method = getattr(self, f'_migration_{version}')
                     logger.info(f"Applying migration {version}...")
-                    method(cursor)
+                    result = method(cursor)
+                    if version in (43, 47) and result:
+                        adjustments[str(version)] = result
                     self._record_version(cursor, version)
                     logger.info(f"Migration {version} complete")
 
+                self._warn_unreconciled_accounts(cursor)
+                upgrade_guard.record_changes(snapshot, adjustments)
                 connection.commit()
+                upgrade_guard.committed(snapshot)
+                for version, totals in adjustments.items():
+                    logger.warning("Migration %s, selected conversation histories. %s", version, totals)
                 logger.info(
                     f"All migrations applied. Schema now at v{LATEST_VERSION}.")
 
@@ -97,17 +130,23 @@ class MigrationRunner:
             raise
         finally:
             connection.close()
-            # Clean up OWI connection if it was opened
-            if self._owi_db is not None:
-                try:
-                    owi_conn = self._owi_db.get_connection()
-                    if owi_conn:
-                        owi_conn.close()
-                except Exception:
-                    pass
-                self._owi_db = None
 
     # ── Schema version tracking ─────────────────────────────────────────
+
+    def _warn_unreconciled_accounts(self, cursor):
+        """Migration 19 could be recorded even when the old service was unavailable."""
+        table = self.db.table_prefix + "Creator_users"
+        columns = {r[1] for r in cursor.execute(f"PRAGMA table_info({table})")}
+        if not {"password_hash", "auth_provider", "user_type", "enabled"} <= columns:
+            return
+        count, = cursor.execute(f"""SELECT COUNT(*) FROM {table}
+            WHERE enabled=1 AND user_type='creator' AND COALESCE(auth_provider, 'password')='password'
+              AND (password_hash IS NULL OR trim(password_hash)='')""").fetchone()
+        if count:
+            logger.warning(
+                "%d enabled Creator password accounts have no local password. Before cutover, "
+                "verify the affected accounts with the institution and reset access through user administration.",
+                count)
 
     def _ensure_schema_version_table(self, cursor):
         """Create the schema_version tracking table if it doesn't exist."""
@@ -784,69 +823,8 @@ class MigrationRunner:
     def _migration_19(self, cursor):
         """Copy password hashes and roles from OWI database to Creator_users.
 
-        NOTE: This is an expensive migration — it opens a connection to the
-        OWI database. The schema_version table ensures it only runs once.
+        Historical migration identity retained. Legacy credential reconciliation is offline.
         """
-        tp = self.db.table_prefix
-        cursor.execute(f"""
-            SELECT id, user_email FROM {tp}Creator_users
-            WHERE auth_provider = 'password' AND password_hash IS NULL
-        """)
-        users_to_migrate = cursor.fetchall()
-
-        if not users_to_migrate:
-            logger.info("Migration 19: No users need OWI hash migration")
-            return
-
-        logger.info(
-            f"Migration 19: Migrating {len(users_to_migrate)} "
-            f"password hashes from OWI")
-
-        try:
-            from .owi_bridge.owi_database import OwiDatabaseManager
-            owi_db = OwiDatabaseManager()
-            owi_conn = owi_db.get_connection()
-
-            if not owi_conn:
-                logger.warning(
-                    "Migration 19: Could not connect to OWI DB, "
-                    "skipping hash migration")
-                return
-
-            try:
-                owi_cursor = owi_conn.cursor()
-                for user_id, user_email in users_to_migrate:
-                    try:
-                        owi_cursor.execute(
-                            "SELECT password FROM auth WHERE email = ?",
-                            (user_email,))
-                        auth_row = owi_cursor.fetchone()
-
-                        owi_cursor.execute(
-                            "SELECT role FROM user WHERE email = ?",
-                            (user_email,))
-                        role_row = owi_cursor.fetchone()
-
-                        pw_hash = auth_row[0] if auth_row else None
-                        owi_role = role_row[0] if role_row else 'user'
-
-                        if pw_hash:
-                            cursor.execute(
-                                f"UPDATE {tp}Creator_users "
-                                f"SET password_hash = ?, role = ? "
-                                f"WHERE id = ?",
-                                (pw_hash, owi_role, user_id))
-                            logger.debug(f"Migrated hash for {user_email}")
-                    except Exception as row_err:
-                        logger.warning(
-                            f"Migration 19: Skipping {user_email}: {row_err}")
-            finally:
-                owi_conn.close()
-
-            logger.info("Migration 19 (OWI password) complete")
-        except Exception as owi_err:
-            logger.warning(
-                f"Migration 19: OWI DB unavailable, skipping: {owi_err}")
 
     def _migration_20(self, cursor):
         """Add model_name + provider columns to usage_logs, create model_pricing
@@ -1340,3 +1318,324 @@ class MigrationRunner:
                     last_error_at INTEGER
                 )
             """)
+
+    def _migration_34(self, cursor):
+        """Add unified LTI 1.3 registrations, launch transactions and scoped identities (#551)."""
+        from lamb.lti13.store import migrate
+        migrate(cursor, self.db.table_prefix)
+
+    def _migration_35(self, cursor):
+        """Persist conversation-start system prompt filters (#553)."""
+        from lamb.completions.conversation_state import migrate
+        migrate(cursor, self.db.table_prefix)
+
+    def _migration_36(self, cursor):
+        """Creator codes for LTI instructor onboarding (#562)."""
+        from lamb.lti_onboarding import migrate
+        migrate(cursor, self.db.table_prefix)
+
+    def _migration_37(self, cursor):
+        """Persist activity LMS context and verified Creator instructor access (#565)."""
+        from lamb.activity_access import migrate
+        migrate(cursor, self.db.table_prefix)
+
+    def _migration_38(self, cursor):
+        """One installation for LTI 1.1 and LTI 1.3: registration installations and learner grade services (#579)."""
+        from lamb.lti13.store import migrate_installations
+        migrate_installations(cursor, self.db.table_prefix)
+
+
+    def _migration_40(self, cursor):
+        """Failed password sign-ins, counted per account address (review of 13 December 2026)."""
+        from lamb.login_limit import migrate
+        migrate(cursor, self.db.table_prefix)
+
+    def _migration_41(self, cursor):
+        """Native activity chats and restartable offline import receipts (#640)."""
+        from lamb.native_chat import migrate
+        migrate(cursor, self.db.table_prefix)
+        self._add_identify_chat_originator(cursor)
+        p = self.db.table_prefix
+        cursor.execute(f"""CREATE VIEW IF NOT EXISTS {p}activity_chat_reports AS
+            SELECT c.id,c.title,c.chat,c.created_at,c.updated_at,refs.assistant_id,
+                   u.id AS user_id,u.activity_id,
+                   CASE WHEN a.identify_chat_originator=1 THEN u.user_display_name END AS display_name
+            FROM {p}student_chats c JOIN (SELECT id AS chat_id,assistant_id FROM {p}student_chats
+                UNION SELECT chat_id,assistant_id FROM {p}student_chat_assistants) refs ON refs.chat_id=c.id
+            JOIN {p}lti_activity_users u ON u.id=c.activity_user_id JOIN {p}lti_activities a ON a.id=u.activity_id""")
+
+    def _add_identify_chat_originator(self, cursor):
+        """Whether an activity shows its teachers who wrote each conversation.
+
+        Before 0.9 an activity whose teachers could read
+        its transcripts (chat_visibility_enabled) showed each student's name as the LMS sent it,
+        and its students were told so: it keeps showing names. Every other existing activity
+        showed its teachers nothing; migration 45 lets them read it, without names. A new
+        activity is confidential unless the teacher chooses otherwise. Runs once, when the
+        column is added, so a teacher's later choice is never overwritten."""
+        if self._column_exists(cursor, 'lti_activities', 'identify_chat_originator'):
+            return
+        p = self.db.table_prefix
+        cursor.execute(f"ALTER TABLE {p}lti_activities "
+                       "ADD COLUMN identify_chat_originator INTEGER NOT NULL DEFAULT 0")
+        if not self._column_exists(cursor, 'lti_activities', 'chat_visibility_enabled'):
+            return   # no activity of this store ever showed its teachers names: nothing to carry over
+        chat_only = (" AND COALESCE(activity_type, 'chat') = 'chat'"
+                     if self._column_exists(cursor, 'lti_activities', 'activity_type') else "")
+        cursor.execute(f"UPDATE {p}lti_activities SET identify_chat_originator=1 "
+                       "WHERE chat_visibility_enabled=1" + chat_only)
+
+    def _migration_42(self, cursor):
+        """Access keys that name their assistants, and one record per call (access design, 2026-12-13)."""
+        from lamb.access_keys import migrate
+        migrate(cursor, self.db.table_prefix)
+
+    def _migration_43(self, cursor):
+        """One store for what was said: conversations under key and id, with no person; the activity keeps its index (access design, 2026-12-13)."""
+        from lamb.conversations import migrate
+        return migrate(cursor, self.db.table_prefix)
+
+    def _migration_44(self, cursor):
+        """One participant per LMS user and activity: doubled lines merge, earlier lines kept as aliases (access design, 2026-12-13)."""
+        from lamb.participants import migrate
+        migrate(cursor, self.db.table_prefix)
+
+    def _migration_45(self, cursor):
+        """Teachers always read their chat activity's conversations, existing activities included (access design, 2026-12-13)."""
+        # Students who never accepted the notice are shown it at their next entry.
+        if self._table_exists(cursor, 'lti_activities') and self._column_exists(cursor, 'lti_activities', 'chat_visibility_enabled'):
+            type_known = self._column_exists(cursor, 'lti_activities', 'activity_type')
+            cursor.execute(f"UPDATE {self.db.table_prefix}lti_activities SET chat_visibility_enabled=1 "
+                           + ("WHERE COALESCE(activity_type, 'chat') = 'chat'" if type_known else ""))
+
+    def _migration_46(self, cursor):
+        """Attribute an audit entry to its actual Creator or activity-scoped LTI instructor."""
+        p = self.db.table_prefix
+        if not self._table_exists(cursor, 'audit_log') or self._column_exists(cursor, 'audit_log', 'actor_lti_user_id'):
+            return
+        # A dashboard instructor need not have a Creator account. Keep the Creator
+        # foreign key for every other action, and preserve the original event IDs.
+        definition = f"""CREATE TABLE {p}audit_log_v46 (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            organization_id INTEGER NOT NULL REFERENCES {p}organizations(id),
+            actor_user_id INTEGER REFERENCES {p}Creator_users(id),
+            action TEXT NOT NULL, target_type TEXT NOT NULL, target_id TEXT NOT NULL,
+            details TEXT, created_at INTEGER NOT NULL, actor_lti_user_id TEXT,
+            CHECK ((actor_user_id IS NOT NULL AND actor_lti_user_id IS NULL) OR
+                   (actor_user_id IS NULL AND actor_lti_user_id IS NOT NULL AND length(actor_lti_user_id)>0
+                    AND target_type='activity'))
+        )"""
+        staged = cursor.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name=?",
+                                (f"{p}audit_log_v46",)).fetchone()
+        if not staged:
+            cursor.execute(definition)
+        elif (" ".join(staged[0].split()) != " ".join(definition.split())
+              or cursor.execute(f"SELECT 1 FROM {p}audit_log_v46 LIMIT 1").fetchone()
+              or cursor.execute("SELECT 1 FROM sqlite_master WHERE tbl_name=? AND type IN ('trigger','index')",
+                                (f"{p}audit_log_v46",)).fetchone()):
+            # A pre-transaction build could leave precisely the empty staging table.
+            # An unfamiliar or populated table must be reconciled by the operator.
+            raise RuntimeError("Review the existing audit_log_v46 staging table before upgrading. No rows moved.")
+        fields = 'id, organization_id, actor_user_id, action, target_type, target_id, details, created_at'
+        cursor.execute(f"INSERT INTO {p}audit_log_v46 ({fields}) SELECT {fields} FROM {p}audit_log")
+        cursor.execute(f"DROP TABLE {p}audit_log")
+        cursor.execute(f"ALTER TABLE {p}audit_log_v46 RENAME TO {p}audit_log")
+        cursor.execute(f"CREATE INDEX idx_{p}audit_log_org_date ON {p}audit_log(organization_id, created_at)")
+
+    def _migration_47(self, cursor):
+        """Keep the live selected dialogue and distinguish old chat files from pending uploads."""
+        from lamb.conversations import align_imports
+        return align_imports(cursor, self.db.table_prefix)
+
+    def _migration_48(self, cursor):
+        """Short-lived embedded chat launches. Only store the digest of each one-time code."""
+        p = self.db.table_prefix
+        cursor.execute(f"""CREATE TABLE IF NOT EXISTS {p}chat_launches (
+            digest TEXT PRIMARY KEY,
+            activity_id INTEGER NOT NULL REFERENCES {p}lti_activities(id) ON DELETE CASCADE,
+            participant INTEGER NOT NULL REFERENCES {p}lti_activity_users(id) ON DELETE CASCADE,
+            instructor INTEGER NOT NULL,
+            lms_instance TEXT NOT NULL,
+            dashboard TEXT,
+            expires_at INTEGER NOT NULL)""")
+        cursor.execute(f"CREATE INDEX IF NOT EXISTS idx_{p}chat_launches_expiry ON {p}chat_launches(expires_at)")
+
+    def _migration_49(self, cursor):
+        """Publication limits by organization and Creator."""
+        from lamb.publication_quotas import create_tables
+        create_tables(cursor, self.db.table_prefix)
+
+    def _migration_50(self, cursor):
+        """Keep existing assistants enabled, including unpublished drafts."""
+        if self._table_exists(cursor, 'assistants') and not self._column_exists(cursor, 'assistants', 'enabled'):
+            cursor.execute(f"ALTER TABLE {self.db.table_prefix}assistants "
+                           "ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0, 1))")
+
+    def _migration_51(self, cursor):
+        """Serve the Creator's sorted assistant pages from owner-scoped indexes."""
+        p = self.db.table_prefix
+        if not self._table_exists(cursor, "assistants"):
+            return
+        for key in ("name", "created_at", "updated_at"):
+            if self._column_exists(cursor, "assistants", key) and self._column_exists(cursor, "assistants", "owner"):
+                column = "name COLLATE NOCASE" if key == "name" else key
+                cursor.execute(f"CREATE INDEX IF NOT EXISTS idx_{p}assistants_owner_{key} "
+                               f"ON {p}assistants(owner, {column}, id)")
+
+    def _migration_52(self, cursor):
+        """Cover directory browsing by name, address, creation date and status."""
+        p = self.db.table_prefix
+        if not self._table_exists(cursor, "Creator_users"):
+            return
+        for key in ("user_name", "user_email", "created_at", "enabled"):
+            if self._column_exists(cursor, "Creator_users", key):
+                column = key + (" COLLATE NOCASE" if key.startswith("user_") else "")
+                cursor.execute(f"CREATE INDEX IF NOT EXISTS idx_{p}creator_users_page_{key} "
+                               f"ON {p}Creator_users({column}, id)")
+
+    def _migration_53(self, cursor):
+        """Add organization Teams with named actors, invitation scopes and change history."""
+        if self._table_exists(cursor, "Creator_users"):
+            from lamb.teams.schema import create
+            create(cursor, self.db.table_prefix)
+
+    def _migration_54(self, cursor):
+        """Aggregate organization service failures without user or request data."""
+        if self._table_exists(cursor, "organizations"):
+            from lamb.service_log import create_schema
+            create_schema(cursor, self.db.table_prefix)
+
+    def _migration_55(self, cursor):
+        """Store ordered Notepad pages in the Creator's organization (#581)."""
+        if self._table_exists(cursor, "Creator_users") and self._table_exists(cursor, "organizations"):
+            from lamb.notepads import create_schema
+            create_schema(cursor, self.db.table_prefix)
+
+    def _migration_56(self, cursor):
+        """Track rolling per-user and organization Library import limits (#343)."""
+        from lamb.library_import_limit import migrate
+        migrate(cursor, self.db.table_prefix)
+
+    def _migration_57(self, cursor):
+        """Share one-use launch tickets across activity pages."""
+        from lamb.launch_ticket import migrate
+        migrate(cursor, self.db.table_prefix)
+
+    def _migration_58(self, cursor):
+        """Give each organization, instructor, activity and Team member an LMS origin.
+
+        The first LTI entry into an organization sets its LMS."""
+        from lamb.lms_schema import migrate
+        migrate(cursor, self.db.table_prefix)
+
+    def _migration_59(self, cursor):
+        """Remove retired image provider credentials and Creator grants (#737)."""
+        import json
+        for table, field in (("organizations", "config"), ("Creator_users", "user_config")):
+            if not self._column_exists(cursor, table, field):
+                continue
+            name = self.db.table_prefix + table
+            rows = cursor.execute(f"SELECT id, {field} FROM {name} WHERE {field} IS NOT NULL")
+            for uid, raw in rows.fetchall():
+                if not raw:
+                    continue
+                try:
+                    config = json.loads(raw)
+                except (ValueError, TypeError):
+                    # An invalid record cannot safely be rewritten or silently certified clean.
+                    if "google" in str(raw) or "image_generation_access" in str(raw):
+                        raise ValueError(f"Repair invalid {table} configuration for row {uid}") from None
+                    continue
+                if not isinstance(config, dict):
+                    continue
+                if table == "Creator_users":
+                    if "image_generation_access" not in config:
+                        continue
+                    del config["image_generation_access"]
+                else:
+                    setups = config.get("setups")
+                    if not isinstance(setups, dict):
+                        continue
+                    changed = False
+                    for setup in setups.values():
+                        providers = setup.get("providers") if isinstance(setup, dict) else None
+                        if isinstance(providers, dict) and "google" in providers:
+                            del providers["google"]
+                            changed = True
+                    if not changed:
+                        continue
+                cursor.execute(f"UPDATE {name} SET {field}=? WHERE id=?",
+                               (json.dumps(config, ensure_ascii=False), uid))
+
+    def _migration_60(self, cursor):
+        """Remember creation numbers and short-lived rubric drafts."""
+        p = self.db.table_prefix
+        cursor.execute(f"""CREATE TABLE IF NOT EXISTS {p}creation_requests (
+            owner TEXT NOT NULL, operation TEXT NOT NULL, request_id TEXT NOT NULL,
+            fingerprint TEXT NOT NULL, resource_id TEXT, expires_at INTEGER NOT NULL,
+            PRIMARY KEY (owner, operation, request_id))""")
+        cursor.execute(f"CREATE INDEX IF NOT EXISTS {p}creation_expiry ON {p}creation_requests(expires_at)")
+        cursor.execute(f"""CREATE TABLE IF NOT EXISTS {p}rubric_drafts (
+            id TEXT PRIMARY KEY, owner TEXT NOT NULL, rubric TEXT, explanation TEXT,
+            expires_at INTEGER NOT NULL)""")
+
+    def _migration_61(self, cursor):
+        """Remove retired image generation assistants (#737)."""
+        from lamb.access_keys import DELETED_OWNER
+
+        if not self._column_exists(cursor, "assistants", "api_callback"):
+            return
+        p = self.db.table_prefix
+        retired = cursor.execute(f"""SELECT id FROM {p}assistants
+            WHERE CASE WHEN json_valid(api_callback) THEN json_extract(api_callback, '$.connector') END
+                  = 'banana_img'""").fetchall()
+        for (aid,) in retired:
+            # Withdraw access, including for assistants whose history must survive.
+            # Keep chat_publications so old publication sessions still check the withdrawn link.
+            for table in ("assistant_publish", "assistant_shares", "lti_activity_assistants",
+                          "access_key_assistants", "assistant_chat_grants"):
+                if self._table_exists(cursor, table):
+                    cursor.execute(f"DELETE FROM {p}{table} WHERE assistant_id=?", (aid,))
+
+            # A hard delete would cascade to Creator chats or break the conversation and usage FKs.
+            history = ("lamb_chats", "conversations", "conversation_assistants",
+                       "student_chats", "student_chat_assistants", "usage_logs", "assistant_usage_totals", "call_log")
+            if any(self._column_exists(cursor, table, "assistant_id") and
+                   cursor.execute(f"SELECT 1 FROM {p}{table} WHERE assistant_id=? LIMIT 1", (aid,)).fetchone()
+                   for table in history):
+                cursor.execute(f"""UPDATE {p}assistants SET enabled=0, owner=?,
+                    name=CASE WHEN owner=? THEN name ELSE name || '_deleted_image_' || id END
+                    WHERE id=?""", (DELETED_OWNER, DELETED_OWNER, aid))
+            else:
+                cursor.execute(f"DELETE FROM {p}assistants WHERE id=?", (aid,))
+
+    def _migration_62(self, cursor):
+        """Supply missing student interval and total safety limits (#765)."""
+        if not self._column_exists(cursor, 'token_dealer_activities', 'slot_tokens'):
+            return
+        p = self.db.table_prefix
+        # The worker must also apply the missing limits to keys already at the gateway.
+        cursor.execute(f"""INSERT INTO {p}token_dealer_sync_state (object, desired)
+            SELECT 'policy:' || k.id, 'limits-62' FROM {p}token_dealer_keys k
+            JOIN {p}token_dealer_activities a ON a.id=k.activity_id
+            WHERE k.status IN ('active','blocked') AND (a.slot_tokens IS NULL OR a.total_tokens IS NULL)
+            ON CONFLICT(object) DO UPDATE SET desired=excluded.desired""")
+        cursor.execute(f"""UPDATE {p}token_dealer_activities SET
+            slot_tokens=COALESCE(slot_tokens,100000), total_tokens=COALESCE(total_tokens,5000000)
+            WHERE slot_tokens IS NULL OR total_tokens IS NULL""")
+
+    def _migration_63(self, cursor):
+        """Remember a change of instructor role on one LMS activity."""
+        from lamb.lms_schema import instructor_status
+        instructor_status(cursor, self.db.table_prefix)
+
+    def _migration_64(self, cursor):
+        """Tell the Knowledge Bases inside LAMB from those on the old KB Server (#661)."""
+        if self._table_exists(cursor, 'kb_registry') and not self._column_exists(cursor, 'kb_registry', 'engine'):
+            cursor.execute(f"ALTER TABLE {self.db.table_prefix}kb_registry "
+                           "ADD COLUMN engine TEXT NOT NULL DEFAULT 'kb_server'")
+
+    def _migration_65(self, cursor):
+        """Remember which new Knowledge Base replaces an old source (#665)."""
+        from lamb.legacy_moves import migrate
+        migrate(cursor, self.db.table_prefix)

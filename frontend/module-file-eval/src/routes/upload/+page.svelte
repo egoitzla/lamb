@@ -1,21 +1,26 @@
 <script>
+	import { parseDeadline } from '$lib/services/deadline.js';
+	import ReleasedGrade from '$lib/ReleasedGrade.svelte';
 	import { onMount } from 'svelte';
-	import { _ } from 'svelte-i18n';
+	import { _, locale } from 'svelte-i18n';
+	import { assessmentMessage } from '$lib/services/assessmentMessage.js';
 	import { setLocale, supportedLocales } from '$lib/i18n.js';
 	import {
 		uploadFile,
-		getMySubmission,
 		joinGroup,
 		downloadMyFile,
 		getGroupMembers
 	} from '$lib/services/submissionService.js';
-	import { getActivityView } from '$lib/services/gradingService.js';
+	import { getLearnerView } from '$lib/services/gradingService.js';
+	import { learnerLabel } from '$lib/services/learnerLabel.js';
 	import { getActivityId } from '$lib/services/api.js';
 
 	let activityId = $state('');
+	/** @type {import('$lib/services/assessment').LearnerView | null} */
 	let activityView = $state(null);
+	/** @type {import('$lib/services/assessment').LearnerSubmission | null} */
 	let submission = $state(null);
-	/** @type {Array<{student_id: string, student_name?: string, joined_at?: number}>} */
+	/** @type {import('$lib/services/assessment').Member[]} */
 	let groupMembers = $state([]);
 	let loading = $state(true);
 	let uploading = $state(false);
@@ -24,40 +29,33 @@
 	let success = $state('');
 	let codeCopied = $state(false);
 
-	/** Unix seconds, ms, or ISO date string → Date | null */
-	function parseDeadline(deadline) {
-		if (deadline == null || deadline === '') return null;
-		if (typeof deadline === 'number') {
-			const ms = deadline > 1e12 ? deadline : deadline * 1000;
-			const d = new Date(ms);
-			return Number.isNaN(d.getTime()) ? null : d;
-		}
-		const d = new Date(deadline);
-		return Number.isNaN(d.getTime()) ? null : d;
-	}
-
+	/** @param {import('$lib/services/assessment').Deadline} deadline */
 	function formatDeadlineLong(deadline) {
 		const d = parseDeadline(deadline);
 		if (!d) return '';
-		return new Intl.DateTimeFormat(undefined, {
+		return new Intl.DateTimeFormat($locale || 'en', {
 			dateStyle: 'long',
-			timeStyle: 'short'
-		}).format(d);
+			timeStyle: 'short',
+			timeZone: activityView?.activity_info?.timezone
+		}).format(d) + ' ' + (activityView?.activity_info?.timezone || '');
 	}
 
 	/** @param {number | null | undefined} ts Unix seconds */
 	function formatUploadedAt(ts) {
 		if (!ts) return '';
-		return new Intl.DateTimeFormat(undefined, {
+		return new Intl.DateTimeFormat($locale || 'en', {
 			dateStyle: 'long',
 			timeStyle: 'short'
 		}).format(new Date(ts * 1000));
 	}
 
+	/** @param {import('$lib/services/assessment').Deadline} deadline */
 	function isDeadlinePast(deadline) {
+		if (activityView?.activity_info?.deadline_needs_review) return false;
+		if (closed) return true;
 		const d = parseDeadline(deadline);
 		if (!d) return false;
-		return Date.now() > d.getTime();
+		return Date.now() >= d.getTime();
 	}
 
 	function isGroupActivity() {
@@ -92,22 +90,31 @@
 		return m?.student_id === submission?.file_submission?.uploaded_by;
 	}
 
+	/** @type {File | null} */
 	let selectedFile = $state(null);
 	let studentNote = $state('');
+	let closed = $state(false);
+	const uploadLimit = $derived.by(() => activityView?.activity_info?.upload_limit_bytes ?? 0);
+	const tooLarge = $derived.by(() => !!selectedFile && uploadLimit > 0 && selectedFile.size > uploadLimit);
 	let groupCodeInput = $state('');
 	let dragOver = $state(false);
 
-	onMount(async () => {
+	onMount(loadView);
+
+	async function loadView() {
+		loading = true;
+		error = '';
 		activityId = getActivityId();
 
 		if (!activityId) {
-			error = 'No activity ID';
+			error = $_('fileEval.interface.launch');
 			loading = false;
 			return;
 		}
 
 		try {
-			activityView = await getActivityView(activityId);
+			activityView = await getLearnerView(activityId);
+			closed = !!activityView.activity_info.submissions_closed;
 			const actLang = activityView?.setup_config?.language?.toLowerCase();
 			if (actLang && supportedLocales.includes(actLang)) {
 				setLocale(actLang);
@@ -116,11 +123,9 @@
 				submission = activityView.submission;
 			}
 		} catch (e) {
-			try {
-				submission = await getMySubmission(activityId);
-			} catch {
-				/* first visit, no submission yet */
-			}
+			error = assessmentMessage(e, $_);
+			loading = false;
+			return;
 		}
 
 		// Fetch group members if applicable
@@ -133,30 +138,32 @@
 		}
 
 		loading = false;
-	});
+	}
 
+	/** @param {DragEvent} e */
 	function handleDrop(e) {
 		e.preventDefault();
 		dragOver = false;
-		if (e.dataTransfer?.files?.length) {
+		if (!closed && e.dataTransfer?.files?.length) {
 			selectedFile = e.dataTransfer.files[0];
 		}
 	}
 
+	/** @param {Event} e */
 	function handleFileSelect(e) {
-		if (e.target?.files?.length) {
+		if (e.target instanceof HTMLInputElement && e.target.files?.length) {
 			selectedFile = e.target.files[0];
 		}
 	}
 
 	async function handleUpload() {
-		if (!selectedFile) return;
+		if (closed || tooLarge || !selectedFile || uploading) return;
 		uploading = true;
 		error = '';
 		success = '';
 		try {
-			const result = await uploadFile(activityId, selectedFile, studentNote);
-			submission = result.submission || result;
+			const result = await uploadFile(activityId, selectedFile, studentNote, submission?.file_submission?.id || 'none');
+			submission = result.submission;
 			// Refresh members after (re)upload in group mode
 			if (submission?.file_submission?.id && isGroupActivity()) {
 				try {
@@ -169,7 +176,8 @@
 			selectedFile = null;
 			studentNote = '';
 		} catch (e) {
-			error = e.message;
+			if (e instanceof Error && 'code' in e && e.code === 'assessment_closed') closed = true;
+			else error = assessmentMessage(e, $_);
 		}
 		uploading = false;
 	}
@@ -183,12 +191,12 @@
 	};
 
 	async function handleJoinGroup() {
-		if (!groupCodeInput.trim()) return;
+		if (closed || joining || !groupCodeInput.trim()) return;
 		joining = true;
 		error = '';
 		try {
 			const result = await joinGroup(groupCodeInput.trim(), activityId);
-			submission = result.submission || result;
+			submission = result.submission;
 			if (submission?.file_submission?.id) {
 				try {
 					groupMembers = await getGroupMembers(submission.file_submission.id);
@@ -198,8 +206,10 @@
 			}
 			success = $_('fileEval.upload.submitted');
 		} catch (e) {
-			const key = e.code && joinErrorI18nMap[e.code];
-			error = key ? $_(key) : (e.message || String(e));
+			const code = e instanceof Error && 'code' in e && typeof e.code === 'string' ? e.code : '';
+			const key = code && joinErrorI18nMap[code];
+			if (code === 'assessment_closed') closed = true;
+			else error = key ? $_(key) : assessmentMessage(e, $_);
 		}
 		joining = false;
 	}
@@ -208,7 +218,7 @@
 		try {
 			await downloadMyFile(activityId);
 		} catch (e) {
-			error = e.message;
+			error = assessmentMessage(e, $_);
 		}
 	}
 
@@ -224,6 +234,7 @@
 		}
 	}
 
+	/** @param {number | null | undefined} bytes */
 	function formatFileSize(bytes) {
 		if (!bytes) return '';
 		if (bytes < 1024) return `${bytes} B`;
@@ -239,6 +250,11 @@
 			<div class="flex items-center justify-center py-12">
 				<div class="h-8 w-8 animate-spin rounded-full border-b-2 border-blue-600"></div>
 			</div>
+		{:else if !activityView}
+			<div role="alert" class="rounded-lg border border-red-200 bg-red-50 p-4 text-red-700">{error}</div>
+			{#if activityId}
+				<button class="mt-4 rounded-lg border px-4 py-2" onclick={loadView}>{$_('fileEval.retry')}</button>
+			{/if}
 		{:else}
 
 			<!-- Feedback banners -->
@@ -251,6 +267,7 @@
 
 			<!-- Activity header -->
 			<div class="bg-white rounded-xl shadow-sm border p-6 mb-4">
+				<p class="text-sm font-medium text-purple-700 mb-1">{$_('fileEval.activityName')}</p>
 				<h1 class="text-2xl font-bold text-gray-900 mb-1">
 					{activityView?.activity_info?.title || $_('fileEval.upload.title')}
 				</h1>
@@ -264,17 +281,31 @@
 				{/if}
 			</div>
 
+			{#if !closed && activityView?.activity_info?.deadline_needs_review}
+				<p role="status" class="mb-4 text-sm text-gray-700">{$_('fileEval.interface.deadlineUnknown')}</p>
+			{/if}
+			{#if closed}
+				<div role="status" class="mb-4 rounded-lg border border-amber-300 bg-amber-50 p-4 text-amber-950" data-submissions-closed>
+					{$_('fileEval.interface.closed')}
+					<button class="ml-2 underline" onclick={loadView}>{$_('fileEval.interface.checkDeadline')}</button>
+				</div>
+			{:else if uploadLimit > 0 && !isGroupMemberOnly()}
+				<p class="mb-4 text-sm text-gray-700" data-pdf-limit>
+					{$_('fileEval.interface.pdfLimit', { values: { limit: formatFileSize(uploadLimit) } })}
+				</p>
+			{/if}
+
 			<!-- Group banner -->
 			{#if isGroupActivity() && maxGroupSize() !== null}
 				<div class="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 mb-4 text-sm font-medium text-blue-800">
-					{$_('fileEval.upload.groupMaxStudents', { values: { count: maxGroupSize() } })}
+					{$_('fileEval.upload.groupMaxStudents', { values: { count: maxGroupSize() ?? 0 } })}
 				</div>
 			{/if}
 
 			<!-- ═══════════════════════════════════════════════════════════
 			     BRANCH A: Group member (joined, cannot replace)
 			     ═══════════════════════════════════════════════════════════ -->
-			{#if isGroupMemberOnly()}
+			{#if submission && isGroupMemberOnly()}
 				<!-- Status card — joined -->
 				<div class="bg-green-50 rounded-xl border border-green-200 p-6 mb-4">
 					<div class="flex items-center gap-2 mb-4">
@@ -314,12 +345,7 @@
 				<!-- Grade info -->
 				{#if submission.grade}
 					<div class="bg-white rounded-xl shadow-sm border p-4 mb-4 text-sm space-y-1">
-						{#if submission.grade.ai_score != null}
-							<p><span class="font-medium">{$_('fileEval.upload.aiGrade')}:</span> {submission.grade.ai_score}/10</p>
-						{/if}
-						{#if submission.grade.score != null}
-							<p class="text-lg font-bold">{$_('fileEval.upload.grade')}: {submission.grade.score}/10</p>
-						{/if}
+						<ReleasedGrade grade={submission.grade} />
 					</div>
 				{:else if submission.student_submission && !submission.student_submission.sent_to_moodle}
 					<p class="mb-4 rounded-lg bg-amber-50 border border-amber-100 p-3 text-sm text-amber-900">
@@ -334,7 +360,7 @@
 						<ul class="divide-y divide-gray-100">
 							{#each groupMembers as member}
 								<li class="flex items-center justify-between py-2 text-sm">
-									<span class="text-gray-800">{member.student_name || member.student_id}</span>
+									<span class="text-gray-800">{learnerLabel(member)}</span>
 									{#if isLeaderMember(member)}
 										<span class="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">
 											{$_('fileEval.grading.leaderBadge')}
@@ -349,7 +375,7 @@
 			<!-- ═══════════════════════════════════════════════════════════
 			     BRANCH B: Group leader (can replace submission)
 			     ═══════════════════════════════════════════════════════════ -->
-			{:else if showGroupSubmissionLayout() && isGroupLeader()}
+			{:else if submission && showGroupSubmissionLayout() && isGroupLeader()}
 				<!-- Status card — leader -->
 				<div class="bg-green-50 rounded-xl border border-green-200 p-6 mb-4">
 					<div class="flex items-center gap-2 mb-4">
@@ -412,12 +438,7 @@
 				<!-- Grade info -->
 				{#if submission.grade}
 					<div class="bg-white rounded-xl shadow-sm border p-4 mb-4 text-sm space-y-1">
-						{#if submission.grade.ai_score != null}
-							<p><span class="font-medium">{$_('fileEval.upload.aiGrade')}:</span> {submission.grade.ai_score}/10</p>
-						{/if}
-						{#if submission.grade.score != null}
-							<p class="text-lg font-bold">{$_('fileEval.upload.grade')}: {submission.grade.score}/10</p>
-						{/if}
+						<ReleasedGrade grade={submission.grade} />
 					</div>
 				{:else if submission.student_submission && !submission.student_submission.sent_to_moodle}
 					<p class="mb-4 rounded-lg bg-amber-50 border border-amber-100 p-3 text-sm text-amber-900">
@@ -432,7 +453,7 @@
 						<ul class="divide-y divide-gray-100">
 							{#each groupMembers as member}
 								<li class="flex items-center justify-between py-2 text-sm">
-									<span class="text-gray-800">{member.student_name || member.student_id}</span>
+									<span class="text-gray-800">{learnerLabel(member)}</span>
 									{#if isLeaderMember(member)}
 										<span class="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">
 											{$_('fileEval.grading.leaderBadge')}
@@ -450,7 +471,7 @@
 						<h2 class="text-lg font-semibold text-gray-900">
 							{$_('fileEval.upload.sectionGroupSubmission')}
 						</h2>
-						{#if activityView?.activity_info?.deadline}
+						{#if activityView?.activity_info?.deadline != null && activityView.activity_info.deadline !== '' && !activityView.activity_info.deadline_needs_review}
 							<p class="mt-1 text-sm flex items-center gap-2">
 								<span class="font-medium text-gray-600">{$_('fileEval.upload.deadlineLabel')}:</span>
 								<span class="{isDeadlinePast(activityView.activity_info.deadline) ? 'text-red-600 font-medium' : 'text-green-600'}">
@@ -465,6 +486,7 @@
 						{/if}
 					</div>
 					<h3 class="font-medium text-gray-700 mb-3">{$_('fileEval.upload.resubmit')}</h3>
+					<p class="mb-3 text-sm text-amber-900">{$_('fileEval.upload.replacementNotice')}</p>
 
 					<div
 						class="rounded-lg border-2 border-dashed p-8 text-center transition-colors mb-4
@@ -478,12 +500,15 @@
 						{#if selectedFile}
 							<p class="text-lg font-medium text-gray-800">{selectedFile.name}</p>
 							<p class="text-sm text-gray-500">{formatFileSize(selectedFile.size)}</p>
+							{#if tooLarge}
+								<p role="alert" class="mt-1 text-sm text-red-700">{$_('fileEval.interface.tooLarge')}</p>
+							{/if}
 						{:else}
 							<svg class="mx-auto mb-2 h-10 w-10 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" /></svg>
 							<p class="text-gray-500">{$_('fileEval.upload.dropzone')}</p>
 							<p class="mt-1 text-xs text-gray-400">{$_('fileEval.upload.formats')}</p>
 						{/if}
-						<input type="file" class="mt-3" onchange={handleFileSelect} accept=".pdf,.docx,.doc,.txt,.md" />
+						<input type="file" disabled={closed} class="mt-3" onchange={handleFileSelect} accept=".pdf,application/pdf" />
 					</div>
 
 					<label for="student-note-leader-replace" class="mb-1 block text-sm font-medium text-gray-700">
@@ -499,7 +524,7 @@
 
 					<button
 						onclick={handleUpload}
-						disabled={!selectedFile || uploading}
+						disabled={closed || tooLarge || !selectedFile || uploading}
 						class="mt-4 w-full rounded-lg bg-blue-600 px-6 py-3 font-medium text-white hover:bg-blue-700 disabled:opacity-50"
 					>
 						{uploading ? $_('fileEval.upload.submitting') : $_('fileEval.upload.submit')}
@@ -513,7 +538,7 @@
 				<div class="bg-white rounded-xl shadow-sm border p-6">
 					<div class="mb-5">
 						<h2 class="text-lg font-semibold text-gray-900">{$_('fileEval.upload.sectionGroupSubmission')}</h2>
-						{#if activityView?.activity_info?.deadline}
+						{#if activityView?.activity_info?.deadline != null && activityView.activity_info.deadline !== '' && !activityView.activity_info.deadline_needs_review}
 							<p class="mt-1 text-sm flex items-center gap-2">
 								<span class="font-medium text-gray-600">{$_('fileEval.upload.deadlineLabel')}:</span>
 								<span class="{isDeadlinePast(activityView.activity_info.deadline) ? 'text-red-600 font-medium' : 'text-green-600'}">
@@ -546,12 +571,15 @@
 								{#if selectedFile}
 									<p class="font-medium text-gray-800">{selectedFile.name}</p>
 									<p class="text-xs text-gray-500">{formatFileSize(selectedFile.size)}</p>
+									{#if tooLarge}
+										<p role="alert" class="mt-1 text-sm text-red-700">{$_('fileEval.interface.tooLarge')}</p>
+									{/if}
 								{:else}
 									<svg class="mx-auto mb-2 h-8 w-8 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" /></svg>
 									<p class="text-sm text-gray-500">{$_('fileEval.upload.dropzone')}</p>
 									<p class="mt-1 text-xs text-gray-400">{$_('fileEval.upload.formats')}</p>
 								{/if}
-								<input type="file" class="mt-3 text-sm" onchange={handleFileSelect} accept=".pdf,.docx,.doc,.txt,.md" />
+								<input type="file" disabled={closed} class="mt-3 text-sm" onchange={handleFileSelect} accept=".pdf,application/pdf" />
 							</div>
 
 							<label for="student-note-leader" class="block text-sm font-medium text-gray-700 mb-1">
@@ -567,7 +595,7 @@
 
 							<button
 								onclick={handleUpload}
-								disabled={!selectedFile || uploading}
+								disabled={closed || tooLarge || !selectedFile || uploading}
 								class="w-full rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
 							>
 								{uploading ? $_('fileEval.upload.submitting') : $_('fileEval.upload.submitCreateGroup')}
@@ -583,10 +611,10 @@
 								{$_('fileEval.upload.groupCodeLabel')}
 							</label>
 							<input
-								id="join-code-input"
+								id="join-code-input" disabled={closed}
 								type="text"
 								class="w-full rounded-lg border border-gray-200 px-4 py-2.5 font-mono uppercase tracking-widest text-sm mb-1"
-								placeholder="EJ: ABC12345"
+								placeholder={$_('fileEval.interface.groupExample')}
 								maxlength="8"
 								bind:value={groupCodeInput}
 							/>
@@ -594,7 +622,7 @@
 
 							<button
 								onclick={handleJoinGroup}
-								disabled={joining || !groupCodeInput.trim()}
+								disabled={closed || joining || !groupCodeInput.trim()}
 								class="w-full rounded-lg bg-green-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-green-700 disabled:opacity-50"
 							>
 								{joining ? $_('fileEval.upload.joining') : $_('fileEval.upload.joinGroup')}
@@ -628,12 +656,7 @@
 						</div>
 						{#if submission.grade}
 							<div class="mt-3 rounded-lg bg-gray-50 p-3 text-sm space-y-1">
-								{#if submission.grade.ai_score != null}
-									<p><span class="font-medium">{$_('fileEval.upload.aiGrade')}:</span> {submission.grade.ai_score}/10</p>
-								{/if}
-								{#if submission.grade.score != null}
-									<p class="text-lg font-bold">{$_('fileEval.upload.grade')}: {submission.grade.score}/10</p>
-								{/if}
+								<ReleasedGrade grade={submission.grade} />
 							</div>
 						{:else if submission.student_submission && !submission.student_submission.sent_to_moodle}
 							<p class="mt-3 rounded-lg bg-amber-50 border border-amber-100 p-3 text-sm text-amber-900">
@@ -654,7 +677,7 @@
 						<h2 class="text-lg font-semibold text-gray-900">
 							{$_('fileEval.upload.sectionIndividualSubmission')}
 						</h2>
-						{#if activityView?.activity_info?.deadline}
+						{#if activityView?.activity_info?.deadline != null && activityView.activity_info.deadline !== '' && !activityView.activity_info.deadline_needs_review}
 							<p class="mt-1 text-sm flex items-center gap-2">
 								<span class="font-medium text-gray-600">{$_('fileEval.upload.deadlineLabel')}:</span>
 								<span class="{isDeadlinePast(activityView.activity_info.deadline) ? 'text-red-600 font-medium' : 'text-green-600'}">
@@ -671,6 +694,7 @@
 
 					{#if submission}
 						<h3 class="font-medium text-gray-700 mb-3">{$_('fileEval.upload.resubmit')}</h3>
+						<p class="mb-3 text-sm text-amber-900">{$_('fileEval.upload.replacementNotice')}</p>
 					{/if}
 
 					<div
@@ -685,12 +709,15 @@
 						{#if selectedFile}
 							<p class="text-lg font-medium text-gray-800">{selectedFile.name}</p>
 							<p class="text-sm text-gray-500">{formatFileSize(selectedFile.size)}</p>
+							{#if tooLarge}
+								<p role="alert" class="mt-1 text-sm text-red-700">{$_('fileEval.interface.tooLarge')}</p>
+							{/if}
 						{:else}
 							<svg class="mx-auto mb-2 h-10 w-10 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" /></svg>
 							<p class="text-gray-500">{$_('fileEval.upload.dropzone')}</p>
 							<p class="mt-1 text-xs text-gray-400">{$_('fileEval.upload.formats')}</p>
 						{/if}
-						<input type="file" class="mt-3" onchange={handleFileSelect} accept=".pdf,.docx,.doc,.txt,.md" />
+						<input type="file" disabled={closed} class="mt-3" onchange={handleFileSelect} accept=".pdf,application/pdf" />
 					</div>
 
 					<label for="student-note-individual" class="mb-1 block text-sm font-medium text-gray-700">
@@ -706,7 +733,7 @@
 
 					<button
 						onclick={handleUpload}
-						disabled={!selectedFile || uploading}
+						disabled={closed || tooLarge || !selectedFile || uploading}
 						class="mt-4 w-full rounded-lg bg-blue-600 px-6 py-3 font-medium text-white hover:bg-blue-700 disabled:opacity-50"
 					>
 						{uploading ? $_('fileEval.upload.submitting') : $_('fileEval.upload.submit')}

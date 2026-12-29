@@ -23,8 +23,6 @@ mcp==1.14.0
 # AI libraries
 openai==2.14.0
 anthropic==0.28.0
-google-genai==1.56.0
-vertexai==1.60.0
 
 # Database
 pymongo==4.7.3
@@ -55,6 +53,8 @@ transformers==4.42.3
 tokenizers==0.19.1
 nltk==3.8.1
 tiktoken==0.7.0
+# Same local splitters as KB ingestion, for Moodle workload preflight.
+langchain-text-splitters==0.3.11
 
 # Image processing
 Pillow==10.3.0
@@ -88,7 +88,17 @@ cryptography==50.0.1
 zxing-cpp==3.0.0
 
 # Reading a Moodle document without importing it (#525); same converter as the KB server.
-markitdown[pdf,docx,pptx,xlsx]==0.1.5
+# Leave its audio extra out. That sends recordings to a public service and starts helper programs.
+markitdown[pdf,docx,pptx,xlsx,xls]==0.1.5
+python-docx==1.2.0
+
+# Library (backend/lamb/library)
+alembic==1.20.1
+# 2.x installs a separate layout package with its own licence.
+PyMuPDF==1.28.2
+# The URL importer uses the crawl_url call of 1.x.
+firecrawl-py==1.17.0
+xlrd==2.0.2
 
 # Bounded server-side chart pilot (no browser/runtime in frontend)
 vl-convert-python==1.9.0

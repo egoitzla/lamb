@@ -12,16 +12,20 @@ Security Features:
 - Audit trail for all assistant interactions
 """
 
-from fastapi import APIRouter, Request, HTTPException, Depends, Path, Query
+from fastapi import APIRouter, Request, HTTPException, Depends, Path
 from fastapi.responses import StreamingResponse, Response
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from fastapi.security import HTTPBearer
 from lamb.auth_context import AuthContext, get_auth_context
 from lamb.completions.main import run_lamb_assistant
+from lamb.completions.conversation_state import Conversation
 from lamb.database_manager import LambDatabaseManager
+from lamb import access_keys
+from creator_interface import chat_attachments
 from lamb.services.lamb_chats_service import LambChatsService
 import json
 import logging
-from typing import Dict, Any, Optional, AsyncGenerator
+from creator_interface.chat_stream import saved_stream
+from lamb.native_chat import transcript
 
 # Set up logging
 logger = logging.getLogger(__name__)
@@ -54,51 +58,15 @@ def verify_assistant_access_via_auth_context(auth: AuthContext, assistant_id: in
     return True
 
 
-async def wrap_streaming_response_with_chat_save(
-    response_generator: AsyncGenerator,
-    chat_id: str,
-    chats_service: LambChatsService
-) -> AsyncGenerator:
-    """
-    Wrap a streaming response generator to capture the full content and save to chat.
-    Yields chunks as they come, then saves the complete response at the end.
-    """
-    full_content = []
-    
-    try:
-        async for chunk in response_generator:
-            yield chunk
-            
-            # Try to extract content from SSE chunk
-            if isinstance(chunk, bytes):
-                chunk_str = chunk.decode('utf-8')
-            else:
-                chunk_str = chunk
-            
-            # Parse SSE data lines
-            for line in chunk_str.split('\n'):
-                if line.startswith('data: ') and line != 'data: [DONE]':
-                    try:
-                        data = json.loads(line[6:])
-                        delta = data.get('choices', [{}])[0].get('delta', {})
-                        content = delta.get('content', '')
-                        if content:
-                            full_content.append(content)
-                    except (json.JSONDecodeError, IndexError, KeyError):
-                        pass
-        
-        # After streaming completes, save the full response
-        if full_content and chat_id:
-            complete_response = ''.join(full_content)
-            try:
-                chats_service.add_assistant_response(chat_id, complete_response)
-                logger.debug(f"Saved streaming response to chat {chat_id}")
-            except Exception as e:
-                logger.error(f"Failed to save streaming response to chat {chat_id}: {e}")
-                
-    except Exception as e:
-        logger.error(f"Error in streaming wrapper: {e}")
-        raise
+@router.get("/assistant/{assistant_id}/chat/attachments", dependencies=[Depends(security)])
+async def chat_attachment_policy(assistant_id: int, auth: AuthContext = Depends(get_auth_context)):
+    if not verify_assistant_access_via_auth_context(auth, assistant_id):
+        raise HTTPException(403, "Access denied")
+    policy = chat_attachments.policy(db_manager, assistant_id)
+    assistant = db_manager.get_assistant_by_id_with_publication(assistant_id)
+    if not assistant or not assistant.get("enabled", True):
+        policy["enabled"] = False
+    return policy
 
 
 @router.post(
@@ -150,7 +118,8 @@ async def wrap_streaming_response_with_chat_save(
 async def proxy_assistant_chat(
     assistant_id: int = Path(..., description="ID of the assistant to chat with"),
     request: Request = None,
-    auth: AuthContext = Depends(get_auth_context)
+    auth: AuthContext = Depends(get_auth_context),
+    http_response: Response = None,
 ):
     """
     Proxy endpoint for chat completions with user authentication and access control.
@@ -176,26 +145,45 @@ async def proxy_assistant_chat(
                 detail="Access denied. You don't have permission to use this assistant."
             )
         
-        # 3. Parse request body
-        try:
-            body = await request.json()
-        except Exception as e:
-            logger.error(f"Failed to parse request body: {str(e)}")
-            raise HTTPException(
-                status_code=400,
-                detail="Invalid JSON in request body"
-            )
-        
+        # Temporary files travel with the question and are never added to saved history.
+        temporary = None
+        headers = getattr(request, "headers", {})
+        if str(headers.get("content-type", "")).lower().split(";", 1)[0].strip() == "multipart/form-data":
+            session_key = access_keys.for_creator(db_manager, auth)
+            if not access_keys.opens(db_manager, session_key, assistant_id):
+                raise HTTPException(403, detail="This assistant is unavailable.")
+            body, temporary = await chat_attachments.read(request, db_manager, assistant_id)
+        else:
+            try:
+                body = await request.json()
+            except Exception as exc:
+                raise HTTPException(400, "Invalid JSON in request body") from exc
         # 4. Validate required fields
-        if "messages" not in body:
+        if not isinstance(body, dict) or not isinstance(body.get("messages"), list):
             raise HTTPException(
                 status_code=400,
                 detail="Missing 'messages' field in request body"
             )
         
+        # Refuse disabled assistants before a draft message or chat is stored.
+        key = access_keys.for_creator(db_manager, auth)
+        if not access_keys.opens(db_manager, key, assistant_id):
+            access_keys.refuse(db_manager, key, assistant_id)
+            raise HTTPException(403, detail="This assistant is unavailable.")
+
+        if body.get("debug_bypass"):
+            from lamb.teacher_access import require_inspection
+            require_inspection(auth, assistant_id)
+
         # 5. Extract chat persistence parameters
         chat_id = body.pop("chat_id", None)  # Remove from body before passing to LLM
         persist_chat = body.pop("persist_chat", True)  # Default to persisting
+        show_figures = body.pop("show_figures", False) is True  # The reader opens them through its saved chat
+        if getattr(auth, "team", None):
+            # Other members must never inherit a person's test conversation.
+            if chat_id:
+                raise HTTPException(403, "Team test chats are temporary")
+            persist_chat = False
         
         # 6. Get the latest user message for persistence
         messages = body.get("messages", [])
@@ -213,14 +201,18 @@ async def proxy_assistant_chat(
                     or saved_chat.get("assistant_id") != assistant_id):
                 raise HTTPException(status_code=404, detail="Chat not found")
             if len(messages) == 1 and messages[0].get("role") == "user":
-                saved_messages = saved_chat.get("chat", {}).get("history", {}).get("messages", {})
-                history = sorted(saved_messages.values(), key=lambda m: m.get("timestamp", 0))
+                history = transcript(saved_chat.get("chat") or {})
                 body["messages"] = [
                     {"role": m["role"], "content": m.get("content", "")}
                     for m in history if m.get("role") in ("user", "assistant")
                 ] + messages
 
+        if temporary is not None:
+            # Keep the actual question last for RAG. Only the plain question enters Creator history.
+            body["messages"] = body["messages"][:-1] + temporary
+
         # 7. Save user message to chat (create new chat if needed)
+        reply_to = None
         if persist_chat and latest_user_message:
             try:
                 result = chats_service.add_user_message_and_create_if_needed(
@@ -230,11 +222,11 @@ async def proxy_assistant_chat(
                     chat_id=chat_id
                 )
                 chat_id = result["chat_id"]
+                reply_to = result.get("message_id")
                 logger.debug(f"Saved user message to chat {chat_id}")
             except Exception as e:
                 logger.error(f"Failed to save user message: {e}")
-                # Continue with completion even if chat persistence fails
-                chat_id = None
+                raise HTTPException(status_code=503, detail="Could not save the conversation. Please retry.") from e
         
         # 8. Log the request for audit trail
         stream_mode = body.get("stream", False)
@@ -245,27 +237,31 @@ async def proxy_assistant_chat(
         response = await run_lamb_assistant(
             request=body,
             assistant=assistant_id,
-            headers=None  # Internal call, no need for special headers
+            headers=None,
+            conversation=Conversation('creator', chat_id, str(user_id)) if chat_id else None,
+            key=key,
+            defer_stream_finish=bool(stream_mode and persist_chat and chat_id),
+            **({"show_figures": True} if show_figures and stream_mode and persist_chat and chat_id else {}),
         )
+
+        # Preserve provider/configuration failures before wrapping a successful
+        # response for persistence. A new Response would otherwise default to 200.
+        if isinstance(response, Response) and response.status_code >= 400:
+            # Team history sees FastAPI's injected response, not the custom
+            # Response returned by the connector. Keep the two statuses in sync.
+            if http_response is not None:
+                http_response.status_code = response.status_code
+            if chat_id:
+                response.headers['X-Chat-Id'] = chat_id
+            return response
         
         logger.info(f"Successfully processed completion for user {creator_user['email']} "
                    f"with assistant {assistant_id}")
         
         # 10. Handle response based on streaming mode
         if stream_mode and isinstance(response, StreamingResponse):
-            # Wrap streaming response to capture and save content
             if persist_chat and chat_id:
-                wrapped_generator = wrap_streaming_response_with_chat_save(
-                    response.body_iterator,
-                    chat_id,
-                    chats_service
-                )
-                # Return new StreamingResponse with chat_id in headers
-                return StreamingResponse(
-                    wrapped_generator,
-                    media_type="text/event-stream",
-                    headers={"X-Chat-Id": chat_id} if chat_id else {}
-                )
+                return await saved_stream(response, chats_service, chat_id, reply_to)
             return response
         else:
             # Non-streaming response - save assistant message directly
@@ -279,7 +275,7 @@ async def proxy_assistant_chat(
                     
                     assistant_content = response_body.get('choices', [{}])[0].get('message', {}).get('content', '')
                     if assistant_content:
-                        chats_service.add_assistant_response(chat_id, assistant_content)
+                        chats_service.add_assistant_response(chat_id, assistant_content, reply_to=reply_to)
                         logger.debug(f"Saved assistant response to chat {chat_id}")
                     
                     # Add chat_id to response
@@ -319,6 +315,8 @@ async def proxy_assistant_chat(
         }
         
         if stream_mode:
+            if http_response is not None:
+                http_response.status_code = 500
             # Return streaming error response
             error_sse = f"data: {json.dumps(error_detail['error'])}\\n\\n"
             return StreamingResponse(
@@ -353,7 +351,6 @@ async def get_assistant_info(
     Get assistant information with access control.
     """
     try:
-        creator_user = auth.user
         
         # Verify assistant access via AuthContext
         if not verify_assistant_access_via_auth_context(auth, assistant_id):
@@ -426,6 +423,7 @@ async def get_available_models(
     """
     Get all assistants the authenticated user has access to, formatted as OpenAI models.
     """
+    call = access_keys.Call(db_manager, access_keys.for_creator(db_manager, auth), "models")
     try:
         import time
         
@@ -436,7 +434,7 @@ async def get_available_models(
         logger.info(f"User {user_email} requesting available models (org: {user_org.get('name', 'None')})")
         
         # 2. Get all assistants from database
-        all_assistants = db_manager.get_list_of_assitants_id_and_name()
+        all_assistants = db_manager.get_list_of_assitants_id_and_name(strict=True)
         
         # 3. Filter assistants based on access control via AuthContext
         accessible_assistants = []
@@ -469,11 +467,14 @@ async def get_available_models(
         }
         
         logger.info(f"Returning {len(models_data)} accessible models for user {user_email}")
+        call.finish("completed", detail=f"{len(models_data)} listed")
         return response_body
         
-    except HTTPException:
+    except HTTPException as problem:
+        call.finish("refused" if problem.status_code < 500 else "failed", detail=str(problem.status_code))
         raise
     except Exception as e:
+        call.finish("failed", detail=type(e).__name__)
         logger.error(f"Error getting available models: {str(e)}", exc_info=True)
         raise HTTPException(
             status_code=500,

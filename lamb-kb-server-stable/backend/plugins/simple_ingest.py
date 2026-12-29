@@ -6,7 +6,7 @@ This plugin handles plain text files (txt, md) with chunking using LangChain's t
 
 import os
 from pathlib import Path
-from typing import Dict, List, Any, Optional
+from typing import Dict, List, Any
 import json
 
 # Import LangChain text splitters
@@ -87,9 +87,12 @@ class SimpleIngestPlugin(IngestPlugin):
         try:
             with open(file_path, "r", encoding="utf-8") as f:
                 content = f.read()
-        except Exception as e:
+        except Exception:
             raise
         
+        from services.moodle_workload import verify
+        verify(kwargs, content)
+
         # Get file metadata
         file_path_obj = Path(file_path)
         file_name = file_path_obj.name
@@ -139,6 +142,7 @@ class SimpleIngestPlugin(IngestPlugin):
             chunks = text_splitter.split_text(content)
         except Exception as e:
             raise ValueError(f"Error splitting content into chunks: {str(e)}")
+        verify(kwargs, content, chunks)
         
         # Create result documents with metadata
         result = []

@@ -2,9 +2,9 @@ from openai import AsyncOpenAI, APIError
 from fastapi import HTTPException
 import os
 from dotenv import load_dotenv
-import json
 from typing import Dict, Any
 from lamb.logging_config import get_logger
+from lamb.completions.generation_options import generation_options
 
 # Configure logging
 logger = get_logger(__name__, component="API")
@@ -14,10 +14,7 @@ load_dotenv()
 
 class OpenAIConnector:
     def __init__(self):
-        self.client = AsyncOpenAI(
-            api_key=os.getenv('OPENAI_API_KEY'),
-            base_url=os.getenv('OPENAI_BASE_URL')
-        )
+        self.client = None
         import config
         self.model = os.getenv('OPENAI_MODEL') or config.OPENAI_MODEL
 
@@ -35,22 +32,15 @@ class OpenAIConnector:
             HTTPException: If the OpenAI service is unavailable or other errors occur
         """
         try:
+            if self.client is None:
+                key = os.getenv('OPENAI_API_KEY')
+                if not key:
+                    raise HTTPException(503, "Configure the description provider or enter a description manually.")
+                self.client = AsyncOpenAI(api_key=key, base_url=os.getenv('OPENAI_BASE_URL'))
             # Extract relevant information
             name = assistant_data.get("name", "")
             system_prompt = assistant_data.get("instructions", "")
             prompt_template = assistant_data.get("prompt_template", "")
-            # Get metadata (prefer metadata field, fallback to api_callback for backward compatibility)
-            metadata_str = assistant_data.get("metadata", assistant_data.get("api_callback", "{}"))
-            
-            # Parse metadata
-            try:
-                callback_data = json.loads(metadata_str)
-                llm = callback_data.get("llm", "Not specified")
-                rag_processor = callback_data.get("rag_processor", "Not specified")
-            except json.JSONDecodeError:
-                llm = "Not specified"
-                rag_processor = "Not specified"
-            
             # Construct the prompt
             prompt = f"""Generate a concise but informative description for an AI assistant with the following configuration:
 
@@ -74,8 +64,8 @@ The description should:
                         {"role": "system", "content": "You are a helpful AI that writes clear, concise assistant descriptions."},
                         {"role": "user", "content": prompt}
                     ],
-                    max_tokens=100,
-                    temperature=0.7
+                    **generation_options(self.model, base_url=self.client.base_url,
+                                         max_tokens=4000, temperature=0.7)
                 )
                 
                 # Extract and return the generated description
@@ -95,4 +85,4 @@ The description should:
             raise HTTPException(
                 status_code=500,
                 detail=f"Error generating description: {str(e)}"
-            ) 
+            )

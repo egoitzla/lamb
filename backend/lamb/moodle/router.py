@@ -203,6 +203,7 @@ def run_task(body: TaskBody, store=Depends(store_for)):
     from .contract import prepare_moodle
     from .task_contract import task_specs
     from .runtime import MoodleRuntime
+    spec = None
     try:
         if len(body.command) > 4096:
             raise ValueError('Moodle task command is too long')
@@ -214,6 +215,8 @@ def run_task(body: TaskBody, store=Depends(store_for)):
         if isinstance(exc, MoodleConfigurationError): translate_error(exc)
         raise HTTPException(400, str(exc)) from None
     except PermissionError as exc:
+        if spec and spec.key == 'chart.read':
+            raise HTTPException(404, 'Chart is unavailable for this connection') from None
         translate_error(exc)
     except Exception:
         raise HTTPException(503, 'Moodle task could not finish. Check the connection and retry.') from None
@@ -235,6 +238,15 @@ class DocumentCommandBody(BaseModel):
     session: str
     command: str
     confirm: str | None = None
+
+
+@router.post('/batches/{batch_id}/stop')
+def stop_import(batch_id: str, store=Depends(store_for)):
+    from .runtime import MoodleRuntime
+    try:
+        return MoodleRuntime(store).execute('folder.stop', {'batch_id': batch_id})
+    except (ValueError, PermissionError, FileNotFoundError):
+        raise HTTPException(404, 'No accessible import with that ID') from None
 
 
 @router.post('/documents/sessions')
@@ -269,6 +281,7 @@ async def document_command(body: DocumentCommandBody, request: Request,
             raise ValueError('Use document listing/import commands in this endpoint')
         runtime = MoodleRuntime(store, owner_email=auth.user['email'])
         storage = store_for_runtime(runtime)
+        runtime.document_endpoint = True
         session_path = storage.path('sessions', body.session)
         storage.get('sessions', body.session)  # Reject nonexistent handles before making a lock file.
         fd = os.open(str(session_path) + '.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
@@ -286,14 +299,6 @@ async def document_command(body: DocumentCommandBody, request: Request,
                 review = None
                 if body.confirm and spec.key in IMPORT_KEYS:
                     review = storage.get('reviews', body.confirm)['review']
-                if spec.key in {'import.finish', 'folder.finish'}:
-                    identity = params.get('import_id') or params['batch_id']
-                    if spec.key == 'folder.finish':
-                        current = await asyncio.to_thread(runtime.execute, 'folder.status', params)
-                        if current['status'] == 'completed': return current
-                    if body.confirm != identity:
-                        return {'awaiting_confirmation': True, 'id': identity,
-                                'next': 'Use --confirm with this returned ID to finish the previously approved operation.'}
                 result = await shell.execute(body.command, confirmed=body.confirm is not None, review=review)
                 if not result.success: raise ValueError(result.error)
                 return result.data
@@ -341,6 +346,21 @@ def chart_snapshot(chart_id: str, store=Depends(store_for)):
         raise HTTPException(503, 'Chart access cannot be verified now') from None
 
 
+@router.delete('/charts/{chart_id}')
+def remove_chart(chart_id: str, store=Depends(store_for)):
+    """Only the current Creator's snapshot. Never connect to Moodle or remove a conversation."""
+    from .runtime import MoodleRuntime
+    from .charts import ChartStore
+    from fastapi.responses import JSONResponse
+    try:
+        result = ChartStore(MoodleRuntime(store)).delete(chart_id)
+        return JSONResponse(result, headers={'Cache-Control': 'private, no-store'})
+    except PermissionError:
+        raise HTTPException(404, 'Chart is unavailable for this connection') from None
+    except Exception:
+        raise HTTPException(503, 'Chart deletion could not be confirmed') from None
+
+
 @router.get('/charts/{chart_id}/image.svg')
 def chart_image(chart_id: str, store=Depends(store_for)):
     from .runtime import MoodleRuntime
@@ -349,9 +369,12 @@ def chart_image(chart_id: str, store=Depends(store_for)):
     try:
         runtime = MoodleRuntime(store)
         data = ChartStore(runtime).read(chart_id)
+        if data.get('status') == 'deleted':
+            raise PermissionError()
         svg = render_svg(data)
         # Revalidate after rendering; no public static path or credential in URL.
-        ChartStore(runtime).read(chart_id)
+        if ChartStore(runtime).read(chart_id).get('status') == 'deleted':
+            raise PermissionError()
         return Response(svg, media_type='image/svg+xml', headers={
             'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff',
             'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox"})

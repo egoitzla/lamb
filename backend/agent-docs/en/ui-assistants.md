@@ -21,7 +21,7 @@ Choose **No Rag** in **RAG Processor**. A straightforward prompt template is `{u
 <a id="use-an-existing-knowledge-base"></a>
 ## Use an existing knowledge base
 
-Choose **Simple Rag** or **Context Aware Rag** in **RAG Processor**. Select the intended knowledge base in the revealed selector and review **RAG Top K**. First verify that KB's ingestion and query results. Use a prompt template containing both `{context}` and `{user_input}`, for example:
+Choose **Context Aware Rag** in **RAG Processor**. Select the intended knowledge base in the revealed selector and review **RAG Top K**. First check that its documents are ready and try a question in it. Use a prompt template containing both `{context}` and `{user_input}`, for example:
 
 ```
 Context: {context}
@@ -30,10 +30,6 @@ Question: {user_input}
 
 Save and verify the selected source in **Properties**. If the selection does not appear, report the actual interface state rather than guessing a KB ID.
 
-![Assistant form with Simple Rag and knowledge-base configuration](/agent-docs/img/en/assistant-kb.png)
-
-[Open full-size screenshot](/agent-docs/img/en/assistant-kb.png)
-
 ![Context Aware Rag with knowledge-base selection](/agent-docs/img/en/assistant-context.png)
 
 [Open full-size screenshot](/agent-docs/img/en/assistant-context.png)
@@ -41,16 +37,18 @@ Save and verify the selected source in **Properties**. If the selection does not
 <a id="use-a-single-local-file"></a>
 ## Use a single local file
 
-Choose **Single File Rag**. In **Upload New File**, click **Choose File**, select your own file and wait for upload to finish. Review the selected file in the selector before saving. Alternatively choose an existing file you can access. Keep `{context}` and `{user_input}` in the prompt template. Use UTF-8 text/Markdown/JSON for this documented path; the chooser advertising other extensions does not prove those files work as whole-text context. For PDF material, use KB ingestion and KB-backed RAG instead.
+An assistant can always have one document of a Library. It receives the whole text with every question.
 
-![Single File Rag configuration with Upload New File and file selection](/agent-docs/img/en/assistant-file.png)
+1. In the assistant form, find **Document it always has** and press **Choose a document**.
+2. Choose the **Library** and then the **Document**. If the file is not in LAMB yet, use **Or upload a new one to this library**.
+3. Wait until the form shows the number of characters. Press **Save**.
 
-[Open full-size screenshot](/agent-docs/img/en/assistant-file.png)
+The prompt template needs no `{context}` for it. Open **Try an example** to see where the document goes. For a long document, or for many, use a Knowledge Base: the guide `ui-knowledge-bases` has the steps. An assistant can use both. An assistant that already uses **Single File Rag** keeps answering. To change it, its owner first copies the file to a new Knowledge Base in **Properties**.
 
 <a id="view-and-explain-saved-properties"></a>
 ## View and explain saved properties
 
-Open the assistant's **Properties** tab. Review its description, model, prompts and connected knowledge. Ask AAC to explain those saved settings; it should distinguish actual settings from suggestions.
+Open the assistant's **Properties** tab. Review its description, model, prompts and connected knowledge. Ask LAMB LEGATUS to explain those saved settings; it should distinguish actual settings from suggestions.
 
 ![Saved assistant Properties tab](/agent-docs/img/en/assistant-properties.png)
 

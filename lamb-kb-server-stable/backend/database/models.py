@@ -9,7 +9,7 @@ import json
 from enum import Enum
 from typing import Optional, Dict, Any
 
-from sqlalchemy import Column, Integer, String, Text, DateTime, JSON, ForeignKey, Enum as SQLAlchemyEnum, UniqueConstraint, Float
+from sqlalchemy import Column, Integer, String, Text, DateTime, JSON, ForeignKey, Enum as SQLAlchemyEnum, UniqueConstraint
 from sqlalchemy.ext.declarative import declarative_base
 
 Base = declarative_base()
@@ -37,6 +37,16 @@ class FileStatus(str, Enum):
     FAILED = "failed"          # Job failed with error
     CANCELLED = "cancelled"    # Job was cancelled by user
     DELETED = "deleted"        # Soft-deleted (file may still exist)
+
+
+class MoodleCreation(Base):
+    """Receipt for an explicitly approved Moodle batch. Never expose it in the KB directory."""
+    __tablename__ = "moodle_creations"
+
+    request_id = Column(String(36), primary_key=True)
+    collection_id = Column(Integer, ForeignKey("collections.id", ondelete="CASCADE"), nullable=False, index=True)
+    chromadb_uuid = Column(String(36), nullable=False)
+    owner = Column(String(255), nullable=False)
 
 
 class Collection(Base):
@@ -79,6 +89,15 @@ class Collection(Base):
             "embeddings_model": json.loads(self.embeddings_model) if isinstance(self.embeddings_model, str) else self.embeddings_model,
             "chromadb_uuid": self.chromadb_uuid
         }
+
+
+class FileReplacement(Base):
+    """Crash journal. Only vector IDs are needed to finish or undo a switch."""
+    __tablename__ = "file_replacements"
+    collection_id = Column(Integer, ForeignKey("collections.id", ondelete="CASCADE"), primary_key=True)
+    old_ids = Column(JSON, nullable=False)
+    new_ids = Column(JSON, nullable=False)
+    published = Column(Integer, default=0, nullable=False)
 
 
 class FileRegistry(Base):

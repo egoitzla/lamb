@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from typing import Dict, Any, Optional
 from datetime import datetime
 
@@ -37,6 +37,7 @@ class OrganizationRole(BaseModel):
 
 class Assistant(BaseModel):
     id: int = Field(default=0)
+    enabled: bool = True
     organization_id: Optional[int] = None  # Organization the assistant belongs to
     name: str
     description: str
@@ -49,6 +50,18 @@ class Assistant(BaseModel):
     RAG_endpoint: str  # DEPRECATED: Mostly unused, always empty string, kept for DB compatibility
     RAG_Top_k: int
     RAG_collections: str
+
+    @model_validator(mode='after')
+    def validate_prompt_filters(self):
+        import json
+        from lamb.completions.prompt_filters import validate_definition
+        try:
+            metadata = json.loads(self.api_callback or '{}')
+        except (ValueError, TypeError):
+            return self  # Legacy plugin parsing handles invalid metadata separately.
+        if isinstance(metadata, dict):
+            validate_definition(metadata, self.system_prompt)
+        return self
 
     class Config:
         from_attributes = True
@@ -77,19 +90,6 @@ class Assistant(BaseModel):
     def metadata(self, value: str):
         """Set metadata by updating the underlying api_callback field"""
         self.api_callback = value
-
-    # def __init__(self, assistant_data): 
-    #     super().__init__()
-    #     self.id = assistant_data['id']  # This is the database id - for the add_assistant function it is set by the database
-    #     self.name = assistant_data['name']  # The name of the assistant
-    #     self.description = assistant_data['description']  # The description of the assistant
-    #     self.owner = assistant_data['owner']  # The owner of the assistant - email
-    #     self.api_callback = assistant_data['api_callback']  # The api callback url for the RAG queries to open-webui
-    #     self.system_prompt = assistant_data['system_prompt']  # The system prompt for the assistant
-    #     self.prompt_template = assistant_data['prompt_template']  # The prompt template for the assistant 
-    #     self.pre_retrieval_endpoint = assistant_data['pre_retrieval_endpoint']  # The pre-retrieval endpoint for the assistant
-    #     self.post_retrieval_endpoint = assistant_data['post_retrieval_endpoint']  # The post-retrieval endpoint for the assistant
-    #     self.llm = assistant_data['llm']  # text identifier for the LLM used by the assistant , ex "Claude 3.5 Sonnet"
 
 class LTIUser(BaseModel):
     id: int = Field(default=0)

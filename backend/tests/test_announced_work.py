@@ -11,6 +11,10 @@ def test_detects_announced_work_in_four_languages():
     for text in ('Para preparar la importación necesito las referencias. Voy a continuar con esa comprobación.',
                  'Ahora solo tengo los recursos. Obtendré las referencias de cada PDF.',
                  "I only have the resource ids. I'll now fetch the file references.",
+                 'The plan command was malformed. I will correct the plan and continue with the same audit evidence.',
+                 'I’ll use that scenario and review the full audit across all available activity dates.',
+                 '- I’ll use that scenario and conduct the requested **full audit** across all six areas, using all available activity dates.',
+                 '11 proba erreal egiteko plana prestatuko dut.\n\n- '+('Proba-kasuaren azalpena. '*30)+'\n- Guztira 11 laguntzaile-dei izango dira.',
                  'Ara continuaré amb la comprovació.', 'Erreferentziak lortuko dut.'):
         assert announces_unfinished_work(text), text
 
@@ -18,7 +22,34 @@ def test_detects_announced_work_in_four_languages():
 def test_questions_options_and_finished_replies_are_not_nudged():
     for text in ('¿Voy a continuar con la importación?', 'He creado la base de conocimiento prueba.',
                  'Voy a continuar cuando me digas el nombre. ¿Qué nombre quieres darle?',
+                 'Which dimensions should I analyse?\n- Participation\n- Learning\nI will use all available dates unless you specify a period.',
                  'Puedo seguir así:\n1. Continuar con la importación\n2. Otra cosa: dime', ''):
+        assert not announces_unfinished_work(text), text
+
+
+def test_catalan_first_person_future_announces_unfinished_work():
+    """ANA-09: the Catalan reply ended on "Refaré el desament" after a failed report save and nobody acted."""
+    for text in ('No he pogut desar l’informe: s’ha produït un error de format en el contingut enviat. El pla continua '
+                 'actiu i l’assistent s’ha verificat correctament. Refaré el desament amb el format corregit.',
+                 'El format no era correcte. Desaré l’informe ara.', 'Corregiré la llista de converses revisades.',
+                 'Tornaré a provar el desament.', 'Guardaré l’informe i tancaré el pla.',
+                 'Reintentaré l’ordre amb el JSON corregit.', 'Executaré el pla aprovat.',
+                 'No he pogut desar l’informe, però refaré el desament.'):
+        assert announces_unfinished_work(text), text
+
+
+def test_catalan_other_persons_tenses_nouns_and_negations_are_not_nudged():
+    for text in ('L’informe es desarà quan acabi el pla.', 'Desarem l’informe quan ho aprovis.',
+                 'Refaràs el desament tu mateix des del quadre.', 'Ja vaig desar l’informe ahir.',
+                 'He desat l’informe a l’assistent.', 'El desament ha fallat per un error de format.',
+                 'La correcció de l’informe ja està feta.', 'No desaré res sense la teva aprovació.',
+                 'No ho executaré fins que no ho confirmis.', 'No l’enviaré fins que ho revisis.',
+                 'Desaré l’informe? Digues-me si el vols ara.',
+                 # A negation anywhere earlier in the clause holds the step: the teacher asked to wait.
+                 'No desaré ni enviaré res sense la teva aprovació.', 'No us ho enviaré fins que ho aprovis.',
+                 "No t'enviaré l'informe fins que ho revisis.", 'Mai desaré res sense aprovació.',
+                 'No lo guardaré hasta que lo apruebes.', 'No te lo enviaré sin tu aprobación.',
+                 'No el desaré fins que l’aprovis i després l’enviaré.'):
         assert not announces_unfinished_work(text), text
 
 

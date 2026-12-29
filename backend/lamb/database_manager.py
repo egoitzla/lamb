@@ -17,16 +17,16 @@ When working with this code:
 
 import sqlite3
 import os
-from .lamb_classes import Assistant, LTIUser, Organization, OrganizationRole
+from .lamb_classes import Assistant
+from .organization_migration import restrictions, transfer
 import json
 import time
 from typing import Optional, List, Dict, Any, Tuple
 from dotenv import load_dotenv
-from .owi_bridge.owi_users import OwiUserManager
-import jwt
 import config
 import threading
 from lamb.logging_config import get_logger
+from lamb.teams import PERSONAL_ASSISTANT
 
 
 # Set up logger for database operations
@@ -74,11 +74,12 @@ class LambDatabaseManager:
             # Initialize system organization AFTER migrations so that
             # Creator_users columns (enabled, password_hash, role) exist.
             # Guard with a class-level flag so this only runs once per process —
-            # sync_system_org_with_env overwrites provider config from .env and must
+            # explicitly enabled startup overrides must
             # not run on every per-request LambDatabaseManager() instantiation.
-            if not LambDatabaseManager._system_org_initialized:
-                self.initialize_system_organization()
-                LambDatabaseManager._system_org_initialized = True
+            with self._initialization_lock:
+                if not LambDatabaseManager._system_org_initialized:
+                    self.initialize_system_organization()
+                    LambDatabaseManager._system_org_initialized = True
 
         except Exception as e:
             logger.error(f"Error during initialization: {e}")
@@ -145,12 +146,12 @@ class LambDatabaseManager:
         finally:
             connection.close()
 
-    def get_connection(self):
+    def get_connection(self, *, check_same_thread=True):
         """
         Get a database connection with per-connection optimizations.
         """
         try:
-            connection = sqlite3.connect(self.db_path, timeout=10.0)
+            connection = sqlite3.connect(self.db_path, timeout=10.0, check_same_thread=check_same_thread)
             
             # Per-connection optimizations
             cursor = connection.cursor()
@@ -242,59 +243,6 @@ class LambDatabaseManager:
         finally:
             connection.close()
 
-    def get_database_stats(self):
-        """
-        Get database statistics for monitoring.
-        """
-        connection = self.get_connection()
-        if not connection:
-            return {}
-        
-        try:
-            cursor = connection.cursor()
-            stats = {}
-            
-            # Get database size
-            cursor.execute("PRAGMA page_count")
-            page_count = cursor.fetchone()[0]
-            cursor.execute("PRAGMA page_size")
-            page_size = cursor.fetchone()[0]
-            stats['database_size_mb'] = (page_count * page_size) / (1024 * 1024)
-            
-            # Get WAL file size
-            cursor.execute("PRAGMA journal_mode")
-            journal_mode = cursor.fetchone()[0]
-            stats['journal_mode'] = journal_mode
-            
-            if journal_mode == 'wal':
-                wal_path = self.db_path + '-wal'
-                if os.path.exists(wal_path):
-                    stats['wal_size_mb'] = os.path.getsize(wal_path) / (1024 * 1024)
-            
-            # Get table counts
-            cursor.execute(f"""
-                SELECT COUNT(*) FROM {self.table_prefix}Creator_users
-            """)
-            stats['user_count'] = cursor.fetchone()[0]
-            
-            cursor.execute(f"""
-                SELECT COUNT(*) FROM {self.table_prefix}assistants
-            """)
-            stats['assistant_count'] = cursor.fetchone()[0]
-            
-            cursor.execute(f"""
-                SELECT COUNT(*) FROM {self.table_prefix}organizations
-            """)
-            stats['organization_count'] = cursor.fetchone()[0]
-            
-            return stats
-            
-        except sqlite3.Error as e:
-            logger.error(f"Error getting database stats: {e}")
-            return {}
-        finally:
-            connection.close()
-        
     def create_database_and_tables(self):
         logger.debug("Starting database and tables creation")
         try:
@@ -406,6 +354,7 @@ class LambDatabaseManager:
                         RAG_collections TEXT,
                         pre_retrieval_endpoint TEXT,
                         post_retrieval_endpoint TEXT,
+                        enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0, 1)),
                         created_at INTEGER NOT NULL,
                         updated_at INTEGER NOT NULL,
                         FOREIGN KEY (organization_id) REFERENCES {self.table_prefix}organizations(id),
@@ -414,6 +363,8 @@ class LambDatabaseManager:
                 """)
                 cursor.execute(
                     f"CREATE INDEX IF NOT EXISTS idx_{self.table_prefix}assistants_org ON {self.table_prefix}assistants(organization_id)")
+                cursor.execute(
+                    f"CREATE INDEX IF NOT EXISTS idx_{self.table_prefix}assistants_owner ON {self.table_prefix}assistants(owner)")
                 logger.info(
                     f"Table '{self.table_prefix}assistants' created successfully")
 
@@ -610,132 +561,80 @@ class LambDatabaseManager:
                 connection.close()
                 logger.debug("Database connection closed")
 
-    def create_admin_user(self):
-        """Create the system admin user in both OWI and LAMB systems"""
-        owi_manager = OwiUserManager()
-
-        # Create or verify OWI admin user
-        owi_user = owi_manager.get_user_by_email(config.OWI_ADMIN_EMAIL)
-        if not owi_user:
-            owi_manager.create_user(
-                name=config.OWI_ADMIN_NAME,
-                email=config.OWI_ADMIN_EMAIL,
-                password=config.OWI_ADMIN_PASSWORD,
-                role="admin"
-            )
-            logger.info(f"Created OWI admin user: {config.OWI_ADMIN_EMAIL}")
-        else:
-            # Ensure the user has admin role in OWI
-            if owi_user.get('role') != 'admin':
-                owi_manager.update_user_role_by_email(
-                    config.OWI_ADMIN_EMAIL, 'admin')
-                logger.info(
-                    f"Updated OWI user to admin role: {config.OWI_ADMIN_EMAIL}")
-
-        # Note: LAMB creator user will be created in initialize_system_organization
-        # to ensure it's created with the correct organization_id
-
     def initialize_system_organization(self):
-        """Initialize the system organization and admin user"""
-        logger.info("Initializing system organization")
-
-        # Check if system organization exists
-        system_org = self.get_organization_by_slug("lamb")
-
-        if not system_org:
-            # Create system organization from environment
-            system_org_id = self.create_system_organization()
-            if not system_org_id:
-                logger.error("Failed to create system organization")
-                return
+        """Seed missing settings; replace saved values only under an explicit flag."""
+        from .startup_configuration import StartupConfiguration
+        policy = StartupConfiguration()
+        org = self.get_organization_by_slug("lamb")
+        # Validate before writing organization or account settings.
+        lti_pair = policy.lti_credentials(self.get_lti_global_config())
+        if policy.overrides["ADMIN"]:
+            if not config.LAMB_ADMIN_EMAIL or not config.LAMB_ADMIN_PASSWORD:
+                raise ValueError("ADMIN recovery requires an email and nonempty password")
+            if len(config.LAMB_ADMIN_PASSWORD.encode("utf-8")) > 72:
+                raise ValueError("ADMIN recovery password exceeds bcrypt's 72-byte limit")
+        if org:
+            self.sync_system_org_with_env(org['id'], policy)
+            org_id = org['id']
         else:
-            system_org_id = system_org['id']
-            # Update system organization config from .env
-            self.sync_system_org_with_env(system_org_id)
-            logger.info(
-                "System organization configuration updated from environment")
+            org_id = self.create_system_organization(policy)
+            if not org_id:
+                raise RuntimeError("Could not initialize the system organization")
+        if lti_pair and not self.set_lti_global_config(*lti_pair, updated_by="startup"):
+            raise RuntimeError("Could not save startup LTI credentials")
+        self.ensure_system_admin(org_id, recover=policy.overrides["ADMIN"])
+        for group, enabled in policy.overrides.items():
+            if enabled:
+                logger.info("Startup override enabled: %s (reapplies until disabled)", group)
 
-        # Always ensure admin user exists and has proper roles
-        self.ensure_system_admin(system_org_id)
+    def ensure_system_admin(self, system_org_id: int, recover=False):
+        """Bootstrap missing accounts; preserve existing account policy by default.
 
-    def ensure_system_admin(self, system_org_id: int):
-        """Ensure the system admin exists with system role 'admin' AND an 'admin'
-        organization role in the system org.
-
-        Idempotent and self-healing: runs on every startup, verifies the end state,
-        and repairs anything missing. Return values are checked and any incomplete
-        bootstrap is logged at WARNING (not swallowed), so a half-provisioned admin
-        — which silently hides the Admin menu — becomes visible and is fixed on the
-        next boot rather than persisting forever. (#405)
+        Recovery preserves existing names and organization membership. The target
+        becomes system admin and admin of its own organization; former admins are
+        untouched. Only explicit recovery resets existing passwords/enabled state.
         """
-        # First, ensure OWI admin exists
-        self.create_admin_user()
-
-        # Check if LAMB creator user exists
-        admin_user = self.get_creator_user_by_email(config.OWI_ADMIN_EMAIL)
-
-        if not admin_user:
-            # Create LAMB creator user with system organization
-            admin_user_id = self.create_creator_user(
-                user_email=config.OWI_ADMIN_EMAIL,
-                user_name=config.OWI_ADMIN_NAME,
-                password=config.OWI_ADMIN_PASSWORD,
-                organization_id=system_org_id
-            )
-            if not admin_user_id:
-                # First-boot races (e.g. migration/column visibility) can land here.
-                # Bail loudly; the next startup re-runs this and self-heals.
-                logger.warning(
-                    f"ensure_system_admin: could not create LAMB admin user "
-                    f"{config.OWI_ADMIN_EMAIL}; will retry on next startup")
-                return
-            logger.info(f"Created LAMB admin user: {config.OWI_ADMIN_EMAIL}")
-            # Re-fetch so we self-heal against the persisted row below.
-            admin_user = self.get_creator_user_by_email(config.OWI_ADMIN_EMAIL) or {}
-            admin_user_id = admin_user.get('id', admin_user_id)
+        admin = self.get_creator_user_by_email(config.LAMB_ADMIN_EMAIL)
+        created = not admin
+        if created:
+            user_id = self.create_creator_user(
+                config.LAMB_ADMIN_EMAIL, config.LAMB_ADMIN_NAME,
+                config.LAMB_ADMIN_PASSWORD, organization_id=system_org_id)
+            if not user_id:
+                raise RuntimeError("Could not create the designated LAMB administrator")
+            admin = self.get_creator_user_by_email(config.LAMB_ADMIN_EMAIL)
+        if not recover and not created:
+            return
+        if recover:
+            self._recover_startup_admin(admin)
         else:
-            admin_user_id = admin_user['id']
-            # Ensure the admin sits in the system organization
-            if admin_user.get('organization_id') != system_org_id:
-                self.update_user_organization(admin_user_id, system_org_id)
-                logger.info("ensure_system_admin: moved admin user to system org")
+            if not self.update_creator_user_role(config.LAMB_ADMIN_EMAIL, "admin"):
+                raise RuntimeError("Could not set the initial administrator role")
+        organization_id = admin.get("organization_id") or system_org_id
+        if self.get_user_organization_role(admin['id'], organization_id) != "admin":
+            if not self.assign_organization_role(organization_id, admin['id'], "admin"):
+                raise RuntimeError("Could not set the administrator organization role")
 
-        # Self-heal the organization role (the row found empty in #405).
-        if self.get_user_organization_role(admin_user_id, system_org_id) != "admin":
-            if self.assign_organization_role(
-                    organization_id=system_org_id, user_id=admin_user_id, role="admin"):
-                logger.info("ensure_system_admin: assigned admin org-role in system org")
-            else:
-                logger.warning(
-                    f"ensure_system_admin: FAILED to assign admin org-role to user "
-                    f"{admin_user_id} in org {system_org_id}")
+    def _recover_startup_admin(self, admin):
+        from .auth import hash_password
+        hashed = hash_password(config.LAMB_ADMIN_PASSWORD)
+        connection = self.get_connection()
+        if connection is None:
+            raise RuntimeError("Could not open administrator recovery transaction")
+        try:
+            with connection:
+                connection.execute(
+                    f"UPDATE {self.table_prefix}Creator_users SET password_hash=?, "
+                    "enabled=1, role='admin', auth_provider='password', updated_at=? WHERE id=?",
+                    (hashed, int(time.time()), admin['id']))
+        except Exception:
+            # Never include passwords, hashes or SQL parameters in diagnostics.
+            raise RuntimeError("Administrator recovery failed; password transaction rolled back") from None
+        finally:
+            connection.close()
 
-        # Self-heal the LAMB-side system role (bootstrap admin must be system admin).
-        if (admin_user or {}).get('role') != 'admin':
-            if not self.update_creator_user_role(config.OWI_ADMIN_EMAIL, 'admin'):
-                logger.warning(
-                    f"ensure_system_admin: FAILED to set system role 'admin' for "
-                    f"{config.OWI_ADMIN_EMAIL}")
-
-        # Final verification — loud if still incomplete, so the #405 silent-failure
-        # chain can't hide a non-admin admin (no Admin menu) again.
-        final = self.get_creator_user_by_email(config.OWI_ADMIN_EMAIL) or {}
-        final_org_role = (
-            self.get_user_organization_role(admin_user_id, system_org_id)
-            if admin_user_id else None)
-        if final.get('role') != 'admin' or final_org_role != 'admin':
-            logger.warning(
-                f"ensure_system_admin INCOMPLETE for {config.OWI_ADMIN_EMAIL}: "
-                f"system_role={final.get('role')!r}, org_role={final_org_role!r}. "
-                f"Admin menu will not appear; will retry on next startup.")
-        else:
-            logger.info(
-                f"ensure_system_admin: verified {config.OWI_ADMIN_EMAIL} has "
-                f"system role + org role = admin")
-
-    def create_system_organization(self) -> Optional[int]:
+    def create_system_organization(self, policy=None) -> Optional[int]:
         """Create the 'lamb' system organization from .env configuration"""
-        import os
         from datetime import datetime
 
         config_data = {
@@ -749,26 +648,15 @@ class LambDatabaseManager:
                 "default": {
                     "name": "System Default",
                     "is_default": True,
-                    "providers": self._load_providers_from_env(),
-                    "knowledge_base": self._load_kb_config_from_env()
+                    "providers": {}
                 }
             },
-            "features": self._load_features_from_env(),
-            "limits": {
-                "usage": {
-                    "tokens_per_month": -1,  # -1 represents unlimited for system
-                    "max_assistants": -1,
-                    "storage_gb": -1
-                }
-            }
+            "features": {},
         }
 
-        # Seed assistant defaults from defaults.json
-        try:
-            config_data['assistant_defaults'] = self._load_assistant_defaults_from_file()
-        except Exception as e:
-            logger.warning(
-                f"Could not load assistant defaults for system org: {e}")
+        from .startup_configuration import StartupConfiguration
+        policy = policy or StartupConfiguration()
+        config_data = policy.organization_config(config_data, self._load_assistant_defaults_from_file())
 
         return self.create_organization(
             slug="lamb",
@@ -777,67 +665,9 @@ class LambDatabaseManager:
             config=config_data
         )
 
-    def _load_providers_from_env(self) -> Dict[str, Any]:
-        """Load provider configurations from environment variables"""
-        import os
-        providers = {}
-
-        # OpenAI configuration
-        if os.getenv("OPENAI_API_KEY"):
-            providers["openai"] = {
-                "api_key": os.getenv("OPENAI_API_KEY"),
-                "base_url": os.getenv("OPENAI_BASE_URL") or config.OPENAI_BASE_URL,
-                "models": os.getenv("OPENAI_MODELS", "").split(",") if os.getenv("OPENAI_MODELS") else [],
-                "default_model": os.getenv("OPENAI_MODEL") or config.OPENAI_MODEL
-            }
-
-        # Ollama configuration
-        if os.getenv("OLLAMA_BASE_URL"):
-            providers["ollama"] = {
-                "base_url": os.getenv("OLLAMA_BASE_URL"),
-            }
-            # Ollama models are discovered dynamically via the Ollama API
-            # (get_available_llms in connectors/ollama.py). Do NOT hardcode
-            # a models list here — it would override the live model list
-            # on every restart.
-            if os.getenv("OLLAMA_MODEL"):
-                providers["ollama"]["models"] = os.getenv("OLLAMA_MODEL").split(",")
-
-        return providers
-
-    def _load_kb_config_from_env(self) -> Dict[str, Any]:
-        """Load knowledge base configuration from environment variables"""
-        import os
-        return {
-            "server_url": os.getenv("LAMB_KB_SERVER", ""),
-            "api_token": os.getenv("LAMB_KB_SERVER_TOKEN", "")
-        }
-
-    def _load_features_from_env(self) -> Dict[str, Any]:
-        """Load feature flags from environment variables"""
-        import os
-        features = {
-            "signup_enabled": os.getenv("SIGNUP_ENABLED", "false").lower() == "true",
-            "dev_mode": os.getenv("DEV_MODE", "false").lower() == "true",
-            "mcp_enabled": True,  # Always enabled for system org
-            "lti_publishing": True,
-            "rag_enabled": True,
-            # Per-creator API keys for the OpenAI-compatible facade. Default
-            # off — an org owner/admin turns it on explicitly.
-            "api_access": os.getenv("API_ACCESS_ENABLED", "false").lower() == "true"
-        }
-
-        # Add signup key if signup is enabled and key is available
-        signup_key = os.getenv("SIGNUP_SECRET_KEY")
-        if features["signup_enabled"] and signup_key:
-            features["signup_key"] = signup_key.strip()
-
-        return features
-
     def _load_assistant_defaults_from_file(self) -> Dict[str, Any]:
         """Load assistant defaults from /backend/static/json/defaults.json"""
         import json
-        import os
         from pathlib import Path
 
         try:
@@ -875,72 +705,15 @@ class LambDatabaseManager:
                 "rag_processor": "No RAG"
             }
 
-    def _ensure_assistant_defaults_in_config(self, config: Dict[str, Any]) -> Dict[str, Any]:
-        """Ensure assistant_defaults exists in config, merging with file defaults"""
-        if 'assistant_defaults' not in config:
-            config['assistant_defaults'] = self._load_assistant_defaults_from_file()
-        else:
-            # Merge new keys from file without overwriting existing values
-            file_defaults = self._load_assistant_defaults_from_file()
-            for key, value in file_defaults.items():
-                if key not in config['assistant_defaults']:
-                    config['assistant_defaults'][key] = value
-        return config
-
-    def sync_system_org_with_env(self, org_id: int):
-        """Update system organization configuration from environment variables"""
+    def sync_system_org_with_env(self, org_id: int, policy=None):
+        from .startup_configuration import StartupConfiguration
         org = self.get_organization_by_id(org_id)
         if not org or not org.get('is_system'):
-            logger.warning("Cannot sync non-system organization")
             return
-
-        # Update config with latest env values
-        config = org['config']
-        config["setups"]["default"]["providers"] = self._load_providers_from_env()
-        config["setups"]["default"]["knowledge_base"] = self._load_kb_config_from_env()
-        config["features"] = self._load_features_from_env()
-
-        # Ensure assistant defaults exist and include any new keys from defaults.json
-        try:
-            config = self._ensure_assistant_defaults_in_config(config)
-        except Exception as e:
-            logger.warning(
-                f"Could not ensure assistant_defaults during system sync: {e}")
-
-        # Sync global default model from environment
-        global_default_provider = os.getenv(
-            'GLOBAL_DEFAULT_MODEL_PROVIDER', '').strip()
-        global_default_model = os.getenv(
-            'GLOBAL_DEFAULT_MODEL_NAME', '').strip()
-
-        if global_default_provider and global_default_model:
-            if 'default' not in config['setups']:
-                config['setups']['default'] = {}
-
-            config['setups']['default']['global_default_model'] = {
-                "provider": global_default_provider,
-                "model": global_default_model
-            }
-            logger.info(
-                f"Synced global-default-model: {global_default_provider}/{global_default_model}")
-
-        # Sync small fast model from environment
-        small_fast_provider = os.getenv(
-            'SMALL_FAST_MODEL_PROVIDER', '').strip()
-        small_fast_model = os.getenv('SMALL_FAST_MODEL_NAME', '').strip()
-
-        if small_fast_provider and small_fast_model:
-            if 'default' not in config['setups']:
-                config['setups']['default'] = {}
-
-            config['setups']['default']['small_fast_model'] = {
-                "provider": small_fast_provider,
-                "model": small_fast_model
-            }
-            logger.info(
-                f"Synced small-fast-model: {small_fast_provider}/{small_fast_model}")
-
-        self.update_organization_config(org_id, config)
+        policy = policy or StartupConfiguration()
+        updated = policy.organization_config(org['config'], self._load_assistant_defaults_from_file())
+        if updated != org['config'] and not self.update_organization_config(org_id, updated):
+            raise RuntimeError("Could not save startup organization configuration")
 
     # Organization Management Methods
 
@@ -1006,17 +779,16 @@ class LambDatabaseManager:
         finally:
             connection.close()
 
-    def create_organization_with_admin(self, slug: str, name: str, admin_user_id: int = None,
+    def create_organization_with_signup(self, slug: str, name: str, *,
                                        signup_enabled: bool = False, signup_key: str = None,
                                        use_system_baseline: bool = True,
                                        config: Dict[str, Any] = None) -> Optional[int]:
         """
-        Create a new organization with optional admin user assignment and signup configuration
+        Create a new organization with signup configuration
 
         Args:
             slug: URL-friendly organization identifier
             name: Organization display name
-            admin_user_id: ID of user from system org to become org admin (optional — if None, org is created without an admin)
             signup_enabled: Whether signup is enabled for this organization
             signup_key: Unique signup key for organization-specific signup
             use_system_baseline: Whether to copy system org config as baseline
@@ -1040,28 +812,6 @@ class LambDatabaseManager:
 
                 if not self.validate_signup_key_uniqueness(signup_key):
                     logger.error(f"Signup key '{signup_key}' already exists")
-                    return None
-
-            # Validate admin user if provided
-            admin_user = None
-            if admin_user_id is not None:
-                admin_user = self.get_creator_user_by_id(admin_user_id)
-                if not admin_user:
-                    logger.error(f"Admin user {admin_user_id} not found")
-                    return None
-
-                system_org = self.get_organization_by_slug("lamb")
-                if not system_org or admin_user['organization_id'] != system_org['id']:
-                    logger.error(
-                        f"Admin user {admin_user_id} is not in system organization")
-                    return None
-
-                # Check if user is currently an admin in the system organization
-                current_role = self.get_user_organization_role(
-                    admin_user_id, system_org['id'])
-                if current_role == "admin":
-                    logger.error(
-                        f"User {admin_user_id} is a system admin and cannot be assigned to a new organization")
                     return None
 
             with connection:
@@ -1088,9 +838,6 @@ class LambDatabaseManager:
                 if 'metadata' not in config:
                     config['metadata'] = {}
                 config['metadata']['created_by_system_admin'] = True
-                if admin_user is not None:
-                    config['metadata']['admin_user_id'] = admin_user_id
-                    config['metadata']['admin_user_email'] = admin_user['user_email']
 
                 # Create organization
                 cursor.execute(f"""
@@ -1102,39 +849,10 @@ class LambDatabaseManager:
                 org_id = cursor.lastrowid
                 logger.info(f"Organization '{name}' created with id: {org_id}")
 
-                # If admin user provided, move them to the new org and assign admin role
-                if admin_user_id is not None:
-                    # Move admin user to new organization
-                    cursor.execute(f"""
-                        UPDATE {self.table_prefix}Creator_users
-                        SET organization_id = ?, updated_at = ?
-                        WHERE id = ?
-                    """, (org_id, now, admin_user_id))
-
-                    if cursor.rowcount == 0:
-                        logger.error(
-                            f"Failed to move admin user to new organization")
-                        return None
-
-                    # Assign admin role to user in new organization
-                    cursor.execute(f"""
-                        INSERT OR REPLACE INTO {self.table_prefix}organization_roles
-                        (organization_id, user_id, role, created_at, updated_at)
-                        VALUES (?, ?, ?, ?, ?)
-                    """, (org_id, admin_user_id, "admin", now, now))
-
-                    logger.info(
-                        f"Assigned role 'admin' to user {admin_user_id} in organization {org_id}")
-                    logger.info(
-                        f"User {admin_user['user_email']} assigned as admin of organization '{name}'")
-                else:
-                    logger.info(
-                        f"Organization '{name}' created without an admin. An admin can be assigned later.")
-
                 return org_id
 
         except sqlite3.Error as e:
-            logger.error(f"Error creating organization with admin: {e}")
+            logger.error(f"Error creating organization with signup settings: {e}")
             return None
         finally:
             connection.close()
@@ -1264,81 +982,14 @@ class LambDatabaseManager:
         return self.update_organization(org_id, config=config)
 
     def delete_organization(self, org_id: int) -> bool:
-        """Delete an organization (cannot delete system organization)"""
+        """Delete an organization that nobody uses. OrganizationInUse says what it still has."""
+        from lamb.organization_migration import remove_empty
         connection = self.get_connection()
         if not connection:
             return False
-
         try:
             with connection:
-                cursor = connection.cursor()
-
-                # Check if it's a system organization
-                cursor.execute(f"""
-                    SELECT is_system FROM {self.table_prefix}organizations WHERE id = ?
-                """, (org_id,))
-
-                result = cursor.fetchone()
-                if result and result[0]:
-                    logger.error("Cannot delete system organization")
-                    return False
-
-                # Explicitly delete related records in dependency order before
-                # deleting the organization.  Several child tables reference
-                # LAMB_organizations without ON DELETE CASCADE, so the DELETE
-                # below would raise a FOREIGN KEY constraint error without
-                # these explicit cleanups.
-
-                # 1. usage_logs references organizations, assistants and users –
-                #    must be deleted first so later steps can remove assistants/users.
-                cursor.execute(f"""
-                    DELETE FROM {self.table_prefix}usage_logs
-                    WHERE organization_id = ?
-                """, (org_id,))
-
-                # 2. lti_activities (child tables lti_activity_assistants and
-                #    lti_activity_users carry ON DELETE CASCADE so they follow).
-                cursor.execute(f"""
-                    DELETE FROM {self.table_prefix}lti_activities
-                    WHERE organization_id = ?
-                """, (org_id,))
-
-                # 3. assistants (assistant_publish, assistant_shares and
-                #    lamb_chats all carry ON DELETE CASCADE and follow).
-                cursor.execute(f"""
-                    DELETE FROM {self.table_prefix}assistants
-                    WHERE organization_id = ?
-                """, (org_id,))
-
-                # 4. Creator_users — move them to the system org rather than
-                #    deleting them, so users survive organization deletion.
-                cursor.execute(f"""
-                    SELECT id FROM {self.table_prefix}organizations
-                    WHERE is_system = 1 LIMIT 1
-                """)
-                sys_row = cursor.fetchone()
-                system_org_id = sys_row[0] if sys_row else None
-                cursor.execute(f"""
-                    UPDATE {self.table_prefix}Creator_users
-                    SET organization_id = ?, updated_at = ?
-                    WHERE organization_id = ?
-                """, (system_org_id, int(time.time()), org_id))
-
-                # 5. collections
-                cursor.execute(f"""
-                    DELETE FROM {self.table_prefix}collections
-                    WHERE organization_id = ?
-                """, (org_id,))
-
-                # 6. Delete organization itself (remaining FK children such as
-                #    organization_roles, rubrics, prompt_templates, kb_registry,
-                #    bulk_import_logs and lti_creator_keys carry ON DELETE CASCADE).
-                cursor.execute(f"""
-                    DELETE FROM {self.table_prefix}organizations WHERE id = ?
-                """, (org_id,))
-
-                return cursor.rowcount > 0
-
+                return remove_empty(connection.cursor(), self.table_prefix, org_id)
         except sqlite3.Error as e:
             logger.error(f"Error deleting organization: {e}")
             return False
@@ -1358,6 +1009,9 @@ class LambDatabaseManager:
         Returns:
             Dict with validation results, conflicts, and resource counts
         """
+        if source_org_id == target_org_id:
+            return {"can_migrate": False, "error": "Select two different organizations.",
+                    "conflicts": {"assistants": [], "templates": []}, "resources": {}}
         connection = self.get_connection()
         if not connection:
             return {
@@ -1370,6 +1024,7 @@ class LambDatabaseManager:
         try:
             with connection:
                 cursor = connection.cursor()
+                cursor.execute("BEGIN")
 
                 # Check if organizations exist
                 cursor.execute(f"""
@@ -1409,6 +1064,7 @@ class LambDatabaseManager:
                 # Count resources
                 cursor.execute(f"""
                     SELECT COUNT(*) FROM {self.table_prefix}Creator_users WHERE organization_id = ?
+                      AND COALESCE(auth_provider,'password')!='team'
                 """, (source_org_id,))
                 user_count = cursor.fetchone()[0]
 
@@ -1475,7 +1131,7 @@ class LambDatabaseManager:
                     })
 
                 return {
-                    "can_migrate": True,
+                    **restrictions(cursor, self.table_prefix, source_org_id, target_org_id),
                     "conflicts": {
                         "assistants": assistant_conflicts,
                         "templates": template_conflicts
@@ -1495,253 +1151,10 @@ class LambDatabaseManager:
             logger.error(f"Error validating migration: {e}")
             return {
                 "can_migrate": False,
-                "error": str(e),
+                "error": "Migration preview unavailable.",
                 "conflicts": {"assistants": [], "templates": []},
                 "resources": {}
             }
-        finally:
-            connection.close()
-
-    def migrate_users(self, source_org_id: int, target_org_id: int) -> int:
-        """Migrate users from source to target organization"""
-        connection = self.get_connection()
-        if not connection:
-            return 0
-
-        try:
-            with connection:
-                cursor = connection.cursor()
-                now = int(time.time())
-
-                cursor.execute(f"""
-                    UPDATE {self.table_prefix}Creator_users
-                    SET organization_id = ?, updated_at = ?
-                    WHERE organization_id = ?
-                """, (target_org_id, now, source_org_id))
-
-                migrated = cursor.rowcount
-                logger.info(
-                    f"Migrated {migrated} users from org {source_org_id} to {target_org_id}")
-                return migrated
-
-        except sqlite3.Error as e:
-            logger.error(f"Error migrating users: {e}")
-            raise
-        finally:
-            connection.close()
-
-    def migrate_roles(self, source_org_id: int, target_org_id: int, preserve_admin_roles: bool = False) -> int:
-        """
-        Migrate organization roles from source to target organization.
-
-        Args:
-            source_org_id: Source organization ID
-            target_org_id: Target organization ID
-            preserve_admin_roles: If True, keep admin/owner roles. If False, downgrade to 'member'
-
-        Returns:
-            Number of roles migrated
-        """
-        connection = self.get_connection()
-        if not connection:
-            return 0
-
-        try:
-            with connection:
-                cursor = connection.cursor()
-                now = int(time.time())
-
-                # Get all roles from source org
-                cursor.execute(f"""
-                    SELECT user_id, role FROM {self.table_prefix}organization_roles
-                    WHERE organization_id = ?
-                """, (source_org_id,))
-
-                roles = cursor.fetchall()
-                migrated = 0
-
-                for user_id, role in roles:
-                    # Determine target role
-                    if preserve_admin_roles:
-                        target_role = role  # Keep same role
-                    else:
-                        # Downgrade admins/owners to members
-                        if role in ['admin', 'owner']:
-                            target_role = 'member'
-                        else:
-                            target_role = role  # Keep member as member
-
-                    # Assign role in target organization
-                    cursor.execute(f"""
-                        INSERT OR REPLACE INTO {self.table_prefix}organization_roles
-                        (organization_id, user_id, role, created_at, updated_at)
-                        VALUES (?, ?, ?, ?, ?)
-                    """, (target_org_id, user_id, target_role, now, now))
-                    migrated += 1
-
-                logger.info(
-                    f"Migrated {migrated} roles from org {source_org_id} to {target_org_id} (preserve_admin={preserve_admin_roles})")
-                return migrated
-
-        except sqlite3.Error as e:
-            logger.error(f"Error migrating roles: {e}")
-            raise
-        finally:
-            connection.close()
-
-    def migrate_assistants(self, source_org_id: int, target_org_id: int, source_org_slug: str,
-                           conflict_strategy: str = "rename") -> Dict[str, Any]:
-        """
-        Migrate assistants from source to target organization with conflict resolution.
-
-        Args:
-            source_org_id: Source organization ID
-            target_org_id: Target organization ID
-            source_org_slug: Source organization slug (for renaming)
-            conflict_strategy: "rename" (prefix with org slug), "skip", or "fail"
-
-        Returns:
-            Dict with count and renamed list
-        """
-        connection = self.get_connection()
-        if not connection:
-            return {"count": 0, "renamed": []}
-
-        try:
-            with connection:
-                cursor = connection.cursor()
-                now = int(time.time())
-
-                # Get all assistants from source org
-                cursor.execute(f"""
-                    SELECT id, name, owner FROM {self.table_prefix}assistants
-                    WHERE organization_id = ?
-                """, (source_org_id,))
-
-                assistants = cursor.fetchall()
-                migrated = 0
-                renamed = []
-
-                for assistant_id, name, owner in assistants:
-                    # Check for conflict
-                    cursor.execute(f"""
-                        SELECT COUNT(*) FROM {self.table_prefix}assistants
-                        WHERE organization_id = ? AND name = ? AND owner = ?
-                    """, (target_org_id, name, owner))
-
-                    conflict_exists = cursor.fetchone()[0] > 0
-
-                    if conflict_exists:
-                        if conflict_strategy == "skip":
-                            logger.warning(
-                                f"Skipping assistant {name} (conflict detected)")
-                            continue
-                        elif conflict_strategy == "fail":
-                            raise ValueError(
-                                f"Conflict detected for assistant '{name}' owned by '{owner}'")
-                        else:  # rename
-                            new_name = f"{source_org_slug}_{name}"
-                            cursor.execute(f"""
-                                UPDATE {self.table_prefix}assistants
-                                SET organization_id = ?, name = ?, updated_at = ?
-                                WHERE id = ?
-                            """, (target_org_id, new_name, now, assistant_id))
-                            renamed.append(
-                                {"id": assistant_id, "old_name": name, "new_name": new_name, "owner": owner})
-                    else:
-                        cursor.execute(f"""
-                            UPDATE {self.table_prefix}assistants
-                            SET organization_id = ?, updated_at = ?
-                            WHERE id = ?
-                        """, (target_org_id, now, assistant_id))
-
-                    migrated += 1
-
-                logger.info(
-                    f"Migrated {migrated} assistants from org {source_org_id} to {target_org_id} ({len(renamed)} renamed)")
-                return {"count": migrated, "renamed": renamed}
-
-        except sqlite3.Error as e:
-            logger.error(f"Error migrating assistants: {e}")
-            raise
-        finally:
-            connection.close()
-
-    def migrate_templates(self, source_org_id: int, target_org_id: int, source_org_slug: str,
-                          conflict_strategy: str = "rename") -> Dict[str, Any]:
-        """
-        Migrate prompt templates from source to target organization with conflict resolution.
-
-        Args:
-            source_org_id: Source organization ID
-            target_org_id: Target organization ID
-            source_org_slug: Source organization slug (for renaming)
-            conflict_strategy: "rename" (prefix with org slug), "skip", or "fail"
-
-        Returns:
-            Dict with count and renamed list
-        """
-        connection = self.get_connection()
-        if not connection:
-            return {"count": 0, "renamed": []}
-
-        try:
-            with connection:
-                cursor = connection.cursor()
-                now = int(time.time())
-
-                # Get all templates from source org
-                cursor.execute(f"""
-                    SELECT id, name, owner_email FROM {self.table_prefix}prompt_templates
-                    WHERE organization_id = ?
-                """, (source_org_id,))
-
-                templates = cursor.fetchall()
-                migrated = 0
-                renamed = []
-
-                for template_id, name, owner_email in templates:
-                    # Check for conflict
-                    cursor.execute(f"""
-                        SELECT COUNT(*) FROM {self.table_prefix}prompt_templates
-                        WHERE organization_id = ? AND name = ? AND owner_email = ?
-                    """, (target_org_id, name, owner_email))
-
-                    conflict_exists = cursor.fetchone()[0] > 0
-
-                    if conflict_exists:
-                        if conflict_strategy == "skip":
-                            logger.warning(
-                                f"Skipping template {name} (conflict detected)")
-                            continue
-                        elif conflict_strategy == "fail":
-                            raise ValueError(
-                                f"Conflict detected for template '{name}' owned by '{owner_email}'")
-                        else:  # rename
-                            new_name = f"{source_org_slug}_{name}"
-                            cursor.execute(f"""
-                                UPDATE {self.table_prefix}prompt_templates
-                                SET organization_id = ?, name = ?, updated_at = ?
-                                WHERE id = ?
-                            """, (target_org_id, new_name, now, template_id))
-                            renamed.append(
-                                {"id": template_id, "old_name": name, "new_name": new_name, "owner_email": owner_email})
-                    else:
-                        cursor.execute(f"""
-                            UPDATE {self.table_prefix}prompt_templates
-                            SET organization_id = ?, updated_at = ?
-                            WHERE id = ?
-                        """, (target_org_id, now, template_id))
-
-                    migrated += 1
-
-                logger.info(
-                    f"Migrated {migrated} templates from org {source_org_id} to {target_org_id} ({len(renamed)} renamed)")
-                return {"count": migrated, "renamed": renamed}
-
-        except sqlite3.Error as e:
-            logger.error(f"Error migrating templates: {e}")
-            raise
         finally:
             connection.close()
 
@@ -1773,220 +1186,18 @@ class LambDatabaseManager:
         finally:
             connection.close()
 
-    def migrate_usage_logs(self, source_org_id: int, target_org_id: int) -> int:
-        """Migrate usage logs from source to target organization"""
-        connection = self.get_connection()
-        if not connection:
-            return 0
-
-        try:
-            with connection:
-                cursor = connection.cursor()
-
-                cursor.execute(f"""
-                    UPDATE {self.table_prefix}usage_logs
-                    SET organization_id = ?
-                    WHERE organization_id = ?
-                """, (target_org_id, source_org_id))
-
-                migrated = cursor.rowcount
-                logger.info(
-                    f"Migrated {migrated} usage logs from org {source_org_id} to {target_org_id}")
-                return migrated
-
-        except sqlite3.Error as e:
-            logger.error(f"Error migrating usage logs: {e}")
-            raise
-        finally:
-            connection.close()
-
     def migrate_organization_comprehensive(self, source_org_id: int, target_org_id: int,
                                            source_org_slug: str, conflict_strategy: str = "rename",
-                                           preserve_admin_roles: bool = False) -> Dict[str, Any]:
-        """
-        Comprehensive organization migration with transaction safety.
-        All operations use the same connection for atomicity.
-
-        Args:
-            source_org_id: Source organization ID
-            target_org_id: Target organization ID
-            source_org_slug: Source organization slug
-            conflict_strategy: "rename", "skip", or "fail"
-            preserve_admin_roles: Whether to preserve admin roles
-
-        Returns:
-            Migration report dict
-        """
+                                           preserve_admin_roles: bool = False,
+                                           delete_source: bool = False) -> Dict[str, Any]:
+        """Move resources and optionally retire an empty source in one transaction."""
         connection = self.get_connection()
         if not connection:
-            return {
-                "success": False,
-                "error": "Database connection failed",
-                "resources_migrated": {},
-                "conflicts_resolved": {}
-            }
-
-        migration_report = {
-            "success": False,
-            "resources_migrated": {},
-            "conflicts_resolved": {},
-            "errors": []
-        }
-
+            raise RuntimeError("Database connection failed")
         try:
             with connection:
-                cursor = connection.cursor()
-                now = int(time.time())
-
-                # 1. Migrate users
-                cursor.execute(f"""
-                    UPDATE {self.table_prefix}Creator_users
-                    SET organization_id = ?, updated_at = ?
-                    WHERE organization_id = ?
-                """, (target_org_id, now, source_org_id))
-                users_migrated = cursor.rowcount
-                migration_report["resources_migrated"]["users"] = users_migrated
-                logger.info(f"Migrated {users_migrated} users")
-
-                # 2. Migrate roles
-                cursor.execute(f"""
-                    SELECT user_id, role FROM {self.table_prefix}organization_roles
-                    WHERE organization_id = ?
-                """, (source_org_id,))
-                roles = cursor.fetchall()
-                roles_migrated = 0
-                for user_id, role in roles:
-                    target_role = role if preserve_admin_roles else (
-                        'member' if role in ['admin', 'owner'] else role)
-                    cursor.execute(f"""
-                        INSERT OR REPLACE INTO {self.table_prefix}organization_roles
-                        (organization_id, user_id, role, created_at, updated_at)
-                        VALUES (?, ?, ?, ?, ?)
-                    """, (target_org_id, user_id, target_role, now, now))
-                    roles_migrated += 1
-                migration_report["resources_migrated"]["roles"] = roles_migrated
-                logger.info(f"Migrated {roles_migrated} roles")
-
-                # 3. Migrate assistants
-                cursor.execute(f"""
-                    SELECT id, name, owner FROM {self.table_prefix}assistants
-                    WHERE organization_id = ?
-                """, (source_org_id,))
-                assistants = cursor.fetchall()
-                assistants_migrated = 0
-                assistants_renamed = []
-                for assistant_id, name, owner in assistants:
-                    cursor.execute(f"""
-                        SELECT COUNT(*) FROM {self.table_prefix}assistants
-                        WHERE organization_id = ? AND name = ? AND owner = ?
-                    """, (target_org_id, name, owner))
-                    conflict_exists = cursor.fetchone()[0] > 0
-
-                    if conflict_exists:
-                        if conflict_strategy == "skip":
-                            continue
-                        elif conflict_strategy == "fail":
-                            raise ValueError(
-                                f"Conflict detected for assistant '{name}' owned by '{owner}'")
-                        else:  # rename
-                            new_name = f"{source_org_slug}_{name}"
-                            cursor.execute(f"""
-                                UPDATE {self.table_prefix}assistants
-                                SET organization_id = ?, name = ?, updated_at = ?
-                                WHERE id = ?
-                            """, (target_org_id, new_name, now, assistant_id))
-                            assistants_renamed.append(
-                                {"id": assistant_id, "old_name": name, "new_name": new_name, "owner": owner})
-                    else:
-                        cursor.execute(f"""
-                            UPDATE {self.table_prefix}assistants
-                            SET organization_id = ?, updated_at = ?
-                            WHERE id = ?
-                        """, (target_org_id, now, assistant_id))
-                    assistants_migrated += 1
-                migration_report["resources_migrated"]["assistants"] = assistants_migrated
-                migration_report["conflicts_resolved"]["assistants_renamed"] = len(
-                    assistants_renamed)
-                logger.info(
-                    f"Migrated {assistants_migrated} assistants ({len(assistants_renamed)} renamed)")
-
-                # 4. Migrate templates
-                cursor.execute(f"""
-                    SELECT id, name, owner_email FROM {self.table_prefix}prompt_templates
-                    WHERE organization_id = ?
-                """, (source_org_id,))
-                templates = cursor.fetchall()
-                templates_migrated = 0
-                templates_renamed = []
-                for template_id, name, owner_email in templates:
-                    cursor.execute(f"""
-                        SELECT COUNT(*) FROM {self.table_prefix}prompt_templates
-                        WHERE organization_id = ? AND name = ? AND owner_email = ?
-                    """, (target_org_id, name, owner_email))
-                    conflict_exists = cursor.fetchone()[0] > 0
-
-                    if conflict_exists:
-                        if conflict_strategy == "skip":
-                            continue
-                        elif conflict_strategy == "fail":
-                            raise ValueError(
-                                f"Conflict detected for template '{name}' owned by '{owner_email}'")
-                        else:  # rename
-                            new_name = f"{source_org_slug}_{name}"
-                            cursor.execute(f"""
-                                UPDATE {self.table_prefix}prompt_templates
-                                SET organization_id = ?, name = ?, updated_at = ?
-                                WHERE id = ?
-                            """, (target_org_id, new_name, now, template_id))
-                            templates_renamed.append(
-                                {"id": template_id, "old_name": name, "new_name": new_name, "owner_email": owner_email})
-                    else:
-                        cursor.execute(f"""
-                            UPDATE {self.table_prefix}prompt_templates
-                            SET organization_id = ?, updated_at = ?
-                            WHERE id = ?
-                        """, (target_org_id, now, template_id))
-                    templates_migrated += 1
-                migration_report["resources_migrated"]["templates"] = templates_migrated
-                migration_report["conflicts_resolved"]["templates_renamed"] = len(
-                    templates_renamed)
-                logger.info(
-                    f"Migrated {templates_migrated} templates ({len(templates_renamed)} renamed)")
-
-                # 5. Migrate KB registry
-                cursor.execute(f"""
-                    UPDATE {self.table_prefix}kb_registry
-                    SET organization_id = ?, updated_at = ?
-                    WHERE organization_id = ?
-                """, (target_org_id, now, source_org_id))
-                kbs_migrated = cursor.rowcount
-                migration_report["resources_migrated"]["kbs"] = kbs_migrated
-                logger.info(f"Migrated {kbs_migrated} KB registry entries")
-
-                # 6. Migrate usage logs
-                cursor.execute(f"""
-                    UPDATE {self.table_prefix}usage_logs
-                    SET organization_id = ?
-                    WHERE organization_id = ?
-                """, (target_org_id, source_org_id))
-                logs_migrated = cursor.rowcount
-                migration_report["resources_migrated"]["usage_logs"] = logs_migrated
-                logger.info(f"Migrated {logs_migrated} usage logs")
-
-                # All migrations successful
-                migration_report["success"] = True
-                logger.info(
-                    f"Successfully migrated organization {source_org_id} to {target_org_id}")
-
-                return migration_report
-
-        except Exception as e:
-            error_msg = str(e)
-            logger.error(f"Error during migration: {error_msg}")
-            migration_report["success"] = False
-            migration_report["errors"].append(error_msg)
-            # Transaction will rollback automatically on exception
-            raise
+                return transfer(connection.cursor(), self.table_prefix, source_org_id, target_org_id,
+                                source_org_slug, conflict_strategy, preserve_admin_roles, delete_source, int(time.time()))
         finally:
             connection.close()
 
@@ -2067,6 +1278,24 @@ class LambDatabaseManager:
         finally:
             connection.close()
 
+    def count_organization_resources(self, organization_id: int) -> Dict[str, int]:
+        """Number of users, assistants and knowledge bases of an organization."""
+        connection = self.get_connection()
+        if not connection:
+            raise RuntimeError("Database connection failed")
+        try:
+            cursor = connection.cursor()
+            counts = {}
+            for key, table in (('users_count', f"{self.table_prefix}Creator_users"),
+                               ('assistants_count', self._get_table_name('assistants')),
+                               ('collections_count', f"{self.table_prefix}kb_registry")):
+                people = " AND COALESCE(auth_provider,'password')!='team'" if key == 'users_count' else ""
+                cursor.execute(f"SELECT COUNT(*) FROM {table} WHERE organization_id = ?{people}", (organization_id,))
+                counts[key] = cursor.fetchone()[0]
+            return counts
+        finally:
+            connection.close()
+
     def get_organization_users(self, organization_id: int) -> List[Dict[str, Any]]:
         """Get all users in an organization with their roles"""
         connection = self.get_connection()
@@ -2082,10 +1311,10 @@ class LambDatabaseManager:
                     SELECT u.id, u.user_email, u.user_name, 
                            COALESCE(r.role, 'member') as role, 
                            COALESCE(r.created_at, u.created_at) as joined_at,
-                           u.user_type, u.auth_provider, u.lti_user_id, u.user_config
+                           u.user_type, u.auth_provider, u.lti_user_id, u.user_config, u.enabled
                     FROM {self.table_prefix}Creator_users u
                     LEFT JOIN {self.table_prefix}organization_roles r ON u.id = r.user_id AND r.organization_id = ?
-                    WHERE u.organization_id = ?
+                    WHERE u.organization_id = ? AND COALESCE(u.auth_provider, 'password')!='team'
                     ORDER BY joined_at
                 """, (organization_id, organization_id))
 
@@ -2100,7 +1329,8 @@ class LambDatabaseManager:
                         'user_type': row[5],
                         'auth_provider': row[6] or 'password',
                         'lti_user_id': row[7],
-                        'user_config': row[8]
+                        'user_config': row[8],
+                        'enabled': bool(row[9])
                     })
 
                 return users
@@ -2261,7 +1491,7 @@ class LambDatabaseManager:
                     return False
                 current = json_lib.loads(row[0]) if row[0] else {}
                 updated = dict(user_config)
-                for key in ('moodle_connection', 'moodle_connection_generation', 'aac_approval_preferences'):
+                for key in ('moodle_connection', 'moodle_connection_generation', 'aac_approval_preferences',):
                     updated.pop(key, None)
                     if key in current:
                         updated[key] = current[key]
@@ -2302,20 +1532,9 @@ class LambDatabaseManager:
                 }
             },
             "features": {
-                "rag_enabled": True,
-                "mcp_enabled": True,
-                "lti_publishing": True,
                 "signup_enabled": False,
                 "sharing_enabled": True  # Controls if users can share assistants/resources
             },
-            "limits": {
-                "usage": {
-                    "tokens_per_month": 1000000,
-                    "max_assistants": 100,
-                    "max_assistants_per_user": 10,
-                    "storage_gb": 10
-                }
-            }
         }
 
     def get_system_org_config_as_baseline(self) -> Dict[str, Any]:
@@ -2332,22 +1551,20 @@ class LambDatabaseManager:
         # lamb-0.8: LLM access is decided per organization (its admin sets the policy, the system
         # admin the proxy connection); never inherit the system org's switch, policy or admin key.
         baseline_config.pop('token_dealer', None)
+        # A new organization starts without the system school's counters and legacy limits.
+        baseline_config.pop('limits', None)
+        for flag in ('rag_enabled', 'mcp_enabled', 'lti_publishing'):
+            baseline_config.get('features', {}).pop(flag, None)
+        # Each administrator decides whether a model reads the documents of their own organization.
+        for setup in baseline_config.get('setups', {}).values():
+            for setting in ('document_summaries', 'figure_descriptions', 'retrieved_images'):
+                setup.get('library', {}).pop(setting, None)
 
         # Modify for non-system organizations
         baseline_config['metadata'] = {
             "description": "Organization created from system baseline",
             "system_managed": False,
             "created_from_system": True
-        }
-
-        # Set reasonable limits (not unlimited like system org)
-        baseline_config['limits'] = {
-            "usage": {
-                "tokens_per_month": 1000000,
-                "max_assistants": 100,
-                "max_assistants_per_user": 10,
-                "storage_gb": 10
-            }
         }
 
         # Disable signup by default (will be configured during creation)
@@ -2358,15 +1575,6 @@ class LambDatabaseManager:
             del baseline_config['features']['signup_key']
 
         return baseline_config
-
-    def get_system_org_users(self) -> List[Dict[str, Any]]:
-        """Get all users from the system organization ('lamb') for admin assignment"""
-        system_org = self.get_organization_by_slug("lamb")
-        if not system_org:
-            logger.error("System organization not found")
-            return []
-
-        return self.get_organization_users(system_org['id'])
 
     def validate_signup_key_uniqueness(self, signup_key: str, exclude_org_id: Optional[int] = None) -> bool:
         """Validate that signup key is unique across all organizations"""
@@ -2437,6 +1645,11 @@ class LambDatabaseManager:
         if signup_key.startswith(('-', '_')) or signup_key.endswith(('-', '_')):
             return False, "Signup key cannot start or end with hyphen or underscore"
 
+        # A key printed in LAMB's own example files is known to everyone
+        from lamb.lti_security import PUBLIC_EXAMPLE_SECRETS
+        if signup_key.lower() in PUBLIC_EXAMPLE_SECRETS:
+            return False, "This signup key is an example value published with LAMB. Choose another one"
+
         return True, ""
 
     def get_organization_by_signup_key(self, signup_key: str) -> Optional[Dict[str, Any]]:
@@ -2497,23 +1710,10 @@ class LambDatabaseManager:
             connection.close()
 
     def is_system_admin(self, user_email: str) -> bool:
-        """
-        Check if a user is a system admin by verifying:
-        1. They have admin role in OWI
-        2. They have admin role in the system organization ("lamb")
-
-        This handles the dual admin requirement in our evolving system.
-        """
         try:
-            # Check OWI admin status
-            owi_manager = OwiUserManager()
-            owi_user = owi_manager.get_user_by_email(user_email)
-            if not owi_user or owi_user.get('role') != 'admin':
-                return False
-
             # Check LAMB system organization admin status
             creator_user = self.get_creator_user_by_email(user_email)
-            if not creator_user:
+            if not creator_user or not creator_user.get('enabled') or creator_user.get('role') != 'admin':
                 return False
 
             # Get system organization
@@ -2671,6 +1871,25 @@ class LambDatabaseManager:
         finally:
             connection.close()
 
+    def update_creator_user(self, user_id: int, *, user_name: Optional[str] = None,
+                            enabled: Optional[bool] = None) -> bool:
+        """Change the display name, the enabled status or both, in one step. False when nothing was saved."""
+        values = {key: value for key, value in (("user_name", user_name), ("enabled", enabled)) if value is not None}
+        connection = self.get_connection()
+        if not connection:
+            return False
+        try:
+            with connection:
+                return connection.execute(
+                    f"UPDATE {self.table_prefix}Creator_users "
+                    f"SET {', '.join(f'{key} = ?' for key in values)}, updated_at = ? WHERE id = ?",
+                    (*values.values(), int(time.time()), user_id)).rowcount > 0
+        except sqlite3.Error as e:
+            logger.error(f"Error updating creator user {user_id}: {e}")
+            return False
+        finally:
+            connection.close()
+
     def update_creator_user_role(self, user_email: str, role: str) -> bool:
         """Update the role column for a creator user."""
         connection = self.get_connection()
@@ -2700,11 +1919,13 @@ class LambDatabaseManager:
             user_name (str): User's name
             password (str): User's password
             organization_id (int): Organization ID (if None, uses system org)
-            user_type (str): Type of user - 'creator' (default) or 'end_user'
+            user_type (str): Must be creator.
 
         Returns:
             Optional[int]: ID of created user or None if creation fails
         """
+        if user_type != "creator":
+            raise ValueError("Only Creator accounts can be created")
         logger.debug(f"Creating creator user: {user_email}")
 
         try:
@@ -2729,24 +1950,6 @@ class LambDatabaseManager:
             # Hash password locally (LAMB is source of truth)
             from lamb.auth import hash_password
             local_hash = hash_password(password)
-
-            # Create OWI mirror user (best-effort, non-fatal during dual-write)
-            try:
-                owi_manager = OwiUserManager()
-                owi_user = owi_manager.get_user_by_email(user_email)
-
-                if not owi_user:
-                    logger.debug(f"Creating OWI mirror user for {user_email}")
-                    owi_user = owi_manager.create_user(
-                        name=user_name,
-                        email=user_email,
-                        password=password,
-                        role="user"
-                    )
-                    if not owi_user:
-                        logger.warning(f"Failed to create OWI mirror user for {user_email} (non-fatal)")
-            except Exception as owi_err:
-                logger.warning(f"OWI mirror user creation failed for {user_email} (non-fatal): {owi_err}")
 
             # If no organization_id provided, use system organization
             if organization_id is None:
@@ -3320,122 +2523,6 @@ class LambDatabaseManager:
             if connection:
                 connection.close()
 
-    def get_bulk_import_logs(
-        self,
-        organization_id: Optional[int] = None,
-        admin_user_id: Optional[int] = None,
-        limit: int = 50,
-        offset: int = 0
-    ) -> List[Dict[str, Any]]:
-        """
-        Retrieve bulk import logs
-
-        Args:
-            organization_id: Filter by organization (optional)
-            admin_user_id: Filter by admin user (optional)
-            limit: Maximum number of logs to return
-            offset: Offset for pagination
-
-        Returns:
-            List of log dicts
-        """
-        connection = self.get_connection()
-        if not connection:
-            logger.error("Failed to get database connection")
-            return []
-
-        try:
-            with connection:
-                cursor = connection.cursor()
-
-                # Build query with optional filters
-                query = f"""
-                    SELECT 
-                        l.id,
-                        l.organization_id,
-                        l.admin_user_id,
-                        l.admin_email,
-                        l.operation_type,
-                        l.total_count,
-                        l.success_count,
-                        l.failure_count,
-                        l.details,
-                        l.created_at,
-                        o.name as organization_name,
-                        u.user_name as admin_name
-                    FROM {self.table_prefix}bulk_import_logs l
-                    LEFT JOIN {self.table_prefix}organizations o ON l.organization_id = o.id
-                    LEFT JOIN {self.table_prefix}Creator_users u ON l.admin_user_id = u.id
-                    WHERE 1=1
-                """
-                params = []
-
-                if organization_id is not None:
-                    query += " AND l.organization_id = ?"
-                    params.append(organization_id)
-
-                if admin_user_id is not None:
-                    query += " AND l.admin_user_id = ?"
-                    params.append(admin_user_id)
-
-                query += " ORDER BY l.created_at DESC LIMIT ? OFFSET ?"
-                params.extend([limit, offset])
-
-                cursor.execute(query, params)
-                rows = cursor.fetchall()
-
-                logs = []
-                for row in rows:
-                    logs.append({
-                        'id': row[0],
-                        'organization_id': row[1],
-                        'admin_user_id': row[2],
-                        'admin_email': row[3],
-                        'operation_type': row[4],
-                        'total_count': row[5],
-                        'success_count': row[6],
-                        'failure_count': row[7],
-                        'details': json.loads(row[8]) if row[8] else {},
-                        'created_at': row[9],
-                        'organization_name': row[10],
-                        'admin_name': row[11]
-                    })
-
-                return logs
-
-        except sqlite3.Error as e:
-            logger.error(f"Error retrieving bulk import logs: {e}")
-            return []
-        finally:
-            if connection:
-                connection.close()
-
-    def create_lti_user(self, lti_user: LTIUser):
-        connection = self.get_connection()
-        if connection:
-            try:
-                with connection:
-                    cursor = connection.cursor()
-                    cursor.execute(f"""
-                        INSERT INTO {self.table_prefix}lti_users 
-                        (assistant_id, assistant_name, group_id, group_name, assistant_owner,
-                         user_email, user_name, user_display_name, lti_context_id, lti_app_id)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """, (lti_user.assistant_id, lti_user.assistant_name, lti_user.group_id,
-                          lti_user.group_name, lti_user.assistant_owner, lti_user.user_email,
-                          lti_user.user_name, lti_user.user_display_name,
-                          lti_user.lti_context_id, lti_user.lti_app_id))
-                    logger.info(
-                        f"LTI user {lti_user.user_email} created with id: {cursor.lastrowid}")
-                    return cursor.lastrowid
-            except sqlite3.Error as e:
-                logger.error(f"Error creating LTI user: {e}")
-                return None
-            finally:
-                connection.close()
-   #             logger.debug("Database connection closed")
-        return None
-
     def get_lti_user_by_email(self, user_email):
         connection = self.get_connection()
         if connection:
@@ -3600,18 +2687,22 @@ class LambDatabaseManager:
         This mapping is handled by the Assistant model's property. DO NOT change the SQL column name.
         Deprecated fields (pre/post_retrieval_endpoint, RAG_endpoint) are stored as empty strings.
         """
+        from lamb.assistant_model_config import check_connector
+        check_connector(assistant.api_callback)
         connection = self.get_connection()
         if connection:
             try:
                 with connection:
+                    from lamb.creator_files import check_binding
+                    check_binding(connection, self.table_prefix, assistant.api_callback, assistant.owner)
                     cursor = connection.cursor()
                     # Ensure deprecated fields are always empty strings
                     cursor.execute(f"""
                         INSERT INTO {self.table_prefix}assistants 
                         (organization_id, name, description, owner, api_callback, system_prompt, prompt_template, 
                         RAG_endpoint, RAG_Top_k, RAG_collections, pre_retrieval_endpoint, post_retrieval_endpoint,
-                        created_at, updated_at)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        created_at, updated_at, enabled)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """, (assistant.organization_id, assistant.name, assistant.description, assistant.owner,
                           assistant.api_callback,  # This stores the metadata content
                           assistant.system_prompt, assistant.prompt_template,
@@ -3621,7 +2712,7 @@ class LambDatabaseManager:
                           "",  # post_retrieval_endpoint - DEPRECATED, always empty
                           # created_at (using time.time() since datetime was removed)
                           int(time.time()),
-                          int(time.time())))  # updated_at
+                          int(time.time()), int(assistant.enabled)))
                     logger.info(
                         f"Assistant {assistant.name} created with id: {cursor.lastrowid}")
                     return cursor.lastrowid
@@ -3693,9 +2784,21 @@ class LambDatabaseManager:
         except Exception as e:
             logger.error(f"Failed to log token usage for assistant {assistant_id}: {e}")
 
-    def check_assistant_quota(self, assistant_id: int) -> bool:
+    def priced_models(self) -> set[tuple[str, str]]:
+        """The provider and the name of every model that costs something. The others have no limit in USD."""
+        connection = self.get_connection()
+        if not connection:
+            return set()
+        try:
+            return set(connection.execute(f"""SELECT provider, model_name FROM {self.table_prefix}model_pricing
+                WHERE COALESCE(input_per_1m, 0) > 0 OR COALESCE(output_per_1m, 0) > 0"""))
+        finally:
+            connection.close()
+
+    def check_assistant_quota(self, assistant_id: int, free: bool = False) -> bool:
         """
         Check if the assistant is within its quota limit and isn't blocked.
+        A call to a free model spends nothing, so only a block stops it.
         Returns True if they can continue, False if blocked or over hard limit.
         """
         try:
@@ -3721,7 +2824,7 @@ class LambDatabaseManager:
                 if is_blocked:
                     return False
 
-                if quota_limit_usd is not None and cost_usd_total is not None:
+                if quota_limit_usd and cost_usd_total is not None and not free:  # zero is no limit
                     if float(cost_usd_total) >= float(quota_limit_usd):
                         return False
 
@@ -3733,35 +2836,19 @@ class LambDatabaseManager:
             return True # Fail open to avoid blocking
 
     def get_assistant_cost_usd(self, assistant_id: int) -> float:
-        """Return the total estimated cost in USD for all logged requests for this assistant.
+        """What the calls of this assistant cost, each at the price of its moment. The limit reads the same total.
 
-        Returns 0.0 when there is no pricing data or no usage logged.
-        Uses SQLite json_extract to pull token counts from the JSON blob.
-        """
-        query = f"""
-            SELECT
-              COALESCE(SUM(
-                COALESCE(json_extract(ul.usage_data, '$.prompt_tokens'), 0)
-                  * COALESCE(mp.input_per_1m, 0) / 1000000.0
-                +
-                COALESCE(json_extract(ul.usage_data, '$.completion_tokens'), 0)
-                  * COALESCE(mp.output_per_1m, 0) / 1000000.0
-              ), 0.0)
-            FROM {self.table_prefix}usage_logs ul
-            LEFT JOIN {self.table_prefix}model_pricing mp
-                   ON ul.model_name = mp.model_name
-                  AND ul.provider   = mp.provider
-            WHERE ul.assistant_id = ?
+        A call to a model without a price adds nothing, so a limit in USD does not stop it.
         """
         try:
             connection = self.get_connection()
             if not connection:
                 return 0.0
             try:
-                cursor = connection.cursor()
-                cursor.execute(query, (assistant_id,))
-                row = cursor.fetchone()
-                return float(row[0]) if row and row[0] is not None else 0.0
+                row = connection.execute(
+                    f"SELECT cost_usd_total FROM {self.table_prefix}assistant_usage_totals WHERE assistant_id=?",
+                    (assistant_id,)).fetchone()
+                return float(row[0] or 0.0) if row else 0.0
             finally:
                 connection.close()
         except Exception as e:
@@ -3880,6 +2967,7 @@ class LambDatabaseManager:
             # Create Assistant object from dictionary
             assistant = Assistant(
                 id=assistant_dict['id'],
+                enabled=bool(assistant_dict['enabled']),
                 organization_id=assistant_dict.get('organization_id'),
                 name=assistant_dict['name'],
                 description=assistant_dict['description'],
@@ -3924,7 +3012,7 @@ class LambDatabaseManager:
                 # Get assistant with publication data using LEFT JOIN
                 query = f"""
                     SELECT
-                        a.id, a.name, a.description, a.owner, a.api_callback,
+                        a.id, a.name, a.description, a.owner, a.api_callback, a.enabled,
                         a.organization_id,
                         a.system_prompt, a.prompt_template, a.RAG_endpoint, a.RAG_Top_k,
                         a.RAG_collections, a.pre_retrieval_endpoint, a.post_retrieval_endpoint,
@@ -3949,12 +3037,13 @@ class LambDatabaseManager:
 
                 assistant_dict = dict(zip(columns, result))
                 # Convert boolean flag back to Python boolean
+                assistant_dict['enabled'] = bool(assistant_dict['enabled'])
                 assistant_dict['published'] = bool(
                     assistant_dict.get('published'))
                 # Handle null strings
                 if assistant_dict.get('oauth_consumer_name') == "null":
                     assistant_dict['oauth_consumer_name'] = None
-                # Map api_callback to metadata field for new API responses (Phase 1 refactor completion)
+                # Map api_callback to metadata field for new API responses
                 assistant_dict['metadata'] = assistant_dict.get(
                     'api_callback', '')
 
@@ -3994,6 +3083,7 @@ class LambDatabaseManager:
                             # Create Assistant object from dictionary
                             assistant = Assistant(
                                 id=assistant_dict['id'],
+                                enabled=bool(assistant_dict['enabled']),
                                 name=assistant_dict['name'],
                                 description=assistant_dict['description'],
                                 owner=assistant_dict['owner'],
@@ -4063,49 +3153,6 @@ class LambDatabaseManager:
         finally:
             connection.close()
 
-    def get_full_list_of_assistants(self):
-        connection = self.get_connection()
-        if connection:
-            try:
-                with connection:
-                    cursor = connection.cursor()
-                    # Get column names
-                    cursor.execute(
-                        f"PRAGMA table_info({self.table_prefix}assistants)")
-                    columns = [column[1] for column in cursor.fetchall()]
-
-                    cursor.execute(
-                        f"SELECT * FROM {self.table_prefix}assistants")
-                    assistants_data = cursor.fetchall()
-
-                    # Convert the tuples to dictionaries with proper keys
-                    assistants_list = []
-                    for assistant_data in assistants_data:
-                        assistant_dict = dict(zip(columns, assistant_data))
-                        assistants_list.append({
-                            'id': assistant_dict['id'],
-                            'name': assistant_dict['name'],
-                            'description': assistant_dict['description'],
-                            'owner': assistant_dict['owner'],
-                            'api_callback': assistant_dict['api_callback'],
-                            'system_prompt': assistant_dict['system_prompt'],
-                            'prompt_template': assistant_dict['prompt_template'],
-                            'RAG_endpoint': assistant_dict['RAG_endpoint'],
-                            'RAG_Top_k': assistant_dict['RAG_Top_k'],
-                            'RAG_collections': assistant_dict['RAG_collections'],
-                            'pre_retrieval_endpoint': assistant_dict['pre_retrieval_endpoint'],
-                            'post_retrieval_endpoint': assistant_dict['post_retrieval_endpoint']
-                        })
-                    return assistants_list
-            except sqlite3.Error as e:
-                logger.error(f"Error getting assistants: {e}")
-                return None
-            finally:
-                if connection:
-                    connection.close()
-                    logger.debug("Database connection closed")
-        return None
-
     def get_all_assistants_with_publication(self) -> List[Dict[str, Any]]:
         """
         Get all assistants with publication data and correct published flag
@@ -4128,7 +3175,7 @@ class LambDatabaseManager:
                 # Get assistants with publication data using LEFT JOIN
                 query = f"""
                     SELECT
-                        a.id, a.name, a.description, a.owner, a.api_callback,
+                        a.id, a.name, a.description, a.owner, a.api_callback, a.enabled,
                         a.system_prompt, a.prompt_template, a.RAG_endpoint, a.RAG_Top_k,
                         a.RAG_collections, a.pre_retrieval_endpoint, a.post_retrieval_endpoint,
                         p.group_id, p.group_name, p.oauth_consumer_name, p.created_at as published_at,
@@ -4149,6 +3196,7 @@ class LambDatabaseManager:
                 for row in rows:
                     assistant_dict = dict(zip(columns, row))
                     # Convert boolean flag back to Python boolean
+                    assistant_dict['enabled'] = bool(assistant_dict['enabled'])
                     assistant_dict['published'] = bool(
                         assistant_dict.get('published'))
                     # Handle null strings
@@ -4164,10 +3212,12 @@ class LambDatabaseManager:
         finally:
             connection.close()
 
-    def get_list_of_assitants_id_and_name(self):
-        """Get list of assistants providing only id, name, owner, api_callback, and published status"""
+    def get_list_of_assitants_id_and_name(self, *, strict=False):
+        """List assistant metadata. Strict callers distinguish a failed query from an empty list."""
         connection = self.get_connection()
         if not connection:
+            if strict:
+                raise sqlite3.OperationalError("Assistant catalogue is unavailable")
             return []
         assistants_list = []
         assistants_table = self._get_table_name('assistants')
@@ -4184,6 +3234,7 @@ class LambDatabaseManager:
                         END as published
                     FROM {assistants_table} a
                     LEFT JOIN {published_table} p ON a.id = p.assistant_id
+                    WHERE a.enabled=1
                 """)
                 rows = cursor.fetchall()
                 for row in rows:
@@ -4197,81 +3248,61 @@ class LambDatabaseManager:
                 return assistants_list
         except sqlite3.Error as e:
             logger.error(f"Error getting list of assistants: {e}")
+            if strict:
+                raise
             return []
         finally:
             connection.close()
 
-    def get_assistants_by_owner_paginated(self, owner: str, limit: int, offset: int) -> Tuple[List[Dict[str, Any]], int]:
-        """Get a paginated list of assistants for an owner, including publication status."""
-        connection = self.get_connection()
-        if not connection:
-            return [], 0
-
-        assistants_list = []
-        total_count = 0
-        assistants_table = self._get_table_name('assistants')
-        published_table = self._get_table_name('assistant_publish')
-
-        try:
-            with connection:
-                cursor = connection.cursor()
-
-                # Get total count for the owner
-                count_query = f"SELECT COUNT(*) FROM {assistants_table} WHERE owner = ?"
-                cursor.execute(count_query, (owner,))
-                total_count = cursor.fetchone()[0]
-
-                # Get paginated assistants with publication data using LEFT JOIN
-                query = f"""
-                    SELECT
-                        a.id, a.name, a.description, a.owner, a.api_callback,
-                        a.system_prompt, a.prompt_template, a.RAG_endpoint, a.RAG_Top_k,
-                        a.RAG_collections, a.pre_retrieval_endpoint, a.post_retrieval_endpoint,
-                        a.created_at, a.updated_at,
-                        p.group_id, p.group_name, p.oauth_consumer_name, p.created_at as published_at,
-                        CASE 
-                            WHEN p.oauth_consumer_name IS NOT NULL AND p.oauth_consumer_name != 'null' THEN 1 
-                            ELSE 0 
-                        END as published
-                    FROM {assistants_table} a
-                    LEFT JOIN {published_table} p ON a.id = p.assistant_id
-                    WHERE a.owner = ?
-                    ORDER BY a.id DESC -- Or another suitable order
-                    LIMIT ? OFFSET ?
-                """
-                cursor.execute(query, (owner, limit, offset))
-                rows = cursor.fetchall()
-
-                # Get column names from the cursor description after execution
-                columns = [desc[0] for desc in cursor.description]
-
-                # --- Add Logging --- #
-                # logger.info(f"DB Query for owner '{owner}' (limit={limit}, offset={offset}) - Total Count: {total_count}")
-                # logger.debug(f"DB Query Raw Rows ({len(rows)}): {rows}")
-                # --- End Logging --- #
-
-                for row in rows:
-                    assistant_dict = dict(zip(columns, row))
-                    # Convert boolean flag back to Python boolean
-                    assistant_dict['published'] = bool(
-                        assistant_dict.get('published'))
-                    # Map api_callback to metadata field for new API responses (Phase 1 refactor completion)
-                    assistant_dict['metadata'] = assistant_dict.get(
-                        'api_callback', '')
-                    assistants_list.append(assistant_dict)
-
-                return assistants_list, total_count
-
-        except sqlite3.Error as e:
-            logger.error(
-                f"Error getting paginated assistants for owner {owner}: {e}")
-            return [], 0  # Return empty list and 0 count on error
-        finally:
-            connection.close()
+    def get_assistants_by_owner_paginated(
+        self, owner: Optional[str], limit: int, offset: int, *, organization_id: Optional[int] = None,
+        search: Optional[str] = None, status: Optional[str] = None, sort_by: str = "id",
+        sort_order: str = "desc", admin_scope: bool = False,
+    ) -> Tuple[List[Dict[str, Any]], int]:
+        """One count and one page within the same authorized scope and read snapshot."""
+        from contextlib import closing
+        from lamb.list_query import order_clause, page_filter, search_slot, search_terms, window
+        window(limit, offset)
+        if not owner and not organization_id:
+            raise ValueError("An owner or organization is required")
+        p = self.table_prefix
+        order = order_clause({"name": "a.name COLLATE NOCASE", "created_at": "a.created_at",
+                              "updated_at": "a.updated_at", "id": "a.id"}, sort_by, sort_order, "a.id")
+        published = "(pub.oauth_consumer_name IS NOT NULL AND pub.oauth_consumer_name!='null')"
+        base = f"FROM {p}assistants a LEFT JOIN {p}assistant_publish pub ON pub.assistant_id=a.id"
+        conditions, args = [], []
+        if admin_scope:
+            conditions.append(PERSONAL_ASSISTANT)
+        if owner:
+            conditions.append("a.owner=?")
+            args.append(owner)
+        if organization_id:
+            conditions.append("a.organization_id=? AND a.owner!=?")
+            args.extend((organization_id, "deleted_assistant@owi.com"))
+        if status is not None:
+            if status not in {"published", "unpublished"}:
+                raise ValueError("Invalid publication status")
+            conditions.append(published if status == "published" else "NOT " + published)
+        with search_slot(search), closing(self.get_connection()) as c, c:
+            c.row_factory = sqlite3.Row
+            filtering = search_terms(c, ("a.name", "a.description"), search, conditions)
+            where = " WHERE " + " AND ".join(conditions)
+            c.execute("BEGIN")
+            count, page, values = page_filter(c, base, where, args, "a.id", order, limit, offset, filtering)
+            rows = c.execute(f"""
+                SELECT a.id, a.name, a.description, a.owner, a.organization_id, a.api_callback, a.enabled,
+                    a.system_prompt, a.prompt_template, a.RAG_endpoint, a.RAG_Top_k,
+                    a.RAG_collections, a.pre_retrieval_endpoint, a.post_retrieval_endpoint,
+                    a.created_at, a.updated_at, pub.group_id, pub.group_name, pub.oauth_consumer_name,
+                    pub.created_at AS published_at, {published} AS published
+                {base} {page}
+            """, values).fetchall()
+        return [dict(row, published=bool(row["published"]), enabled=bool(row["enabled"]),
+                     metadata=row["api_callback"] or "") for row in rows], count
 
     def get_assistants_by_organization(self, organization_id: int) -> List[Dict[str, Any]]:
         """
-        Get all assistants in an organization with publication status
+        Administrative listing of personal assistants in an organization with publication status
 
         Args:
             organization_id: ID of the organization
@@ -4293,7 +3324,7 @@ class LambDatabaseManager:
                 # Get all assistants in organization with publication data
                 query = f"""
                     SELECT
-                        a.id, a.name, a.description, a.owner, a.api_callback,
+                        a.id, a.name, a.description, a.owner, a.api_callback, a.enabled,
                         a.system_prompt, a.prompt_template, a.RAG_endpoint, a.RAG_Top_k,
                         a.RAG_collections, a.pre_retrieval_endpoint, a.post_retrieval_endpoint,
                         a.created_at, a.updated_at,
@@ -4304,7 +3335,7 @@ class LambDatabaseManager:
                         END as published
                     FROM {assistants_table} a
                     LEFT JOIN {published_table} p ON a.id = p.assistant_id
-                    WHERE a.organization_id = ?
+                    WHERE a.organization_id = ? AND {PERSONAL_ASSISTANT}
                     ORDER BY a.created_at DESC
                 """
                 cursor.execute(query, (organization_id,))
@@ -4315,6 +3346,7 @@ class LambDatabaseManager:
 
                 for row in rows:
                     assistant_dict = dict(zip(columns, row))
+                    assistant_dict['enabled'] = bool(assistant_dict['enabled'])
                     assistant_dict['published'] = bool(
                         assistant_dict.get('published'))
                     assistant_dict['metadata'] = assistant_dict.get(
@@ -4366,57 +3398,26 @@ class LambDatabaseManager:
                     logger.debug("Database connection closed")
         return False
 
-    def get_lti_users_by_assistant_id(self, assistant_id: str) -> list[LTIUser]:
-        connection = self.get_connection()
-        if connection:
-            try:
-                with connection:
-                    cursor = connection.cursor()
-                    cursor.execute(
-                        f"SELECT * FROM {self.table_prefix}lti_users WHERE assistant_id = ?", (assistant_id,))
-                    rows = cursor.fetchall()
-
-                    # Get column names
-                    cursor.execute(
-                        f"PRAGMA table_info({self.table_prefix}lti_users)")
-                    columns = [column[1] for column in cursor.fetchall()]
-
-                    users = []
-                    for row in rows:
-                        # Create a dictionary mapping column names to values
-                        user_dict = dict(zip(columns, row))
-                        users.append({
-                            'id': user_dict['id'],
-                            'assistant_id': user_dict['assistant_id'],
-                            'user_email': user_dict['user_email'],
-                            'owner': user_dict['owner'],
-                            'user_display_name': user_dict['user_display_name'],
-                            'lti_context_id': user_dict['lti_context_id'],
-                            'lti_app_id': user_dict['lti_app_id']
-                        })
-                    return users
-            except sqlite3.Error as e:
-                logger.error(
-                    f"Database error when fetching LTI users by assistant_id: {e}")
-                raise e
-            finally:
-                connection.close()
-        return []
-
     def publish_assistant(self, assistant_id: int, assistant_name: str, assistant_owner: str,
                           group_id: str, group_name: str, oauth_consumer_name: Optional[str]) -> bool:  # Allow None for oauth_consumer_name
-        """Publish an assistant. Uses INSERT OR REPLACE based on assistant_id primary key."""
+        """Publish, change or withdraw a link without displacing another assistant's link."""
+        from lamb.assistant_availability import check_publish
         connection = self.get_connection()
         if connection:
             try:
                 with connection:
                     cursor = connection.cursor()
-                    # Using INSERT OR REPLACE because assistant_id is the primary key
+                    cursor.execute("BEGIN IMMEDIATE")
+                    check_publish(connection, self.table_prefix, assistant_id, oauth_consumer_name)
                     cursor.execute(f"""
-                        INSERT OR REPLACE INTO {self.table_prefix}assistant_publish
+                        INSERT INTO {self.table_prefix}assistant_publish
                         (assistant_id, assistant_name, assistant_owner, group_id,
                          group_name, oauth_consumer_name, created_at)
                         VALUES (?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(assistant_id) DO UPDATE SET
+                           assistant_name=excluded.assistant_name, assistant_owner=excluded.assistant_owner,
+                           group_id=excluded.group_id, group_name=excluded.group_name,
+                           oauth_consumer_name=excluded.oauth_consumer_name, created_at=excluded.created_at
                     """, (assistant_id, assistant_name, assistant_owner, group_id,
                           group_name, oauth_consumer_name, int(time.time())))
                     logger.info(
@@ -4427,7 +3428,7 @@ class LambDatabaseManager:
                 if "UNIQUE constraint failed" in str(e) and "oauth_consumer_name" in str(e):
                     logger.error(
                         f"Error publishing assistant {assistant_id}: OAuth Consumer Name '{oauth_consumer_name}' is already in use.")
-                    # Re-raise or return specific error? For now, just log and return False
+                    # Name already in use: logged, and False like any other failure
                     return False
                 logger.error(f"Error publishing assistant {assistant_id}: {e}")
                 return False
@@ -4442,11 +3443,14 @@ class LambDatabaseManager:
         Updates group/oauth fields in place (name/owner are unchanged on update).
         Returns True if a publication row was updated.
         """
+        from lamb.assistant_availability import check_publish
         connection = self.get_connection()
         if connection:
             try:
                 with connection:
                     cursor = connection.cursor()
+                    cursor.execute("BEGIN IMMEDIATE")
+                    check_publish(connection, self.table_prefix, assistant_id, oauth_consumer_name)
                     cursor.execute(f"""
                         UPDATE {self.table_prefix}assistant_publish
                         SET group_id = ?, group_name = ?, oauth_consumer_name = ?
@@ -4554,6 +3558,56 @@ class LambDatabaseManager:
                 connection.close()
         return None
 
+    def get_creator_users_filtered(self, *, limit=10, offset=0, search=None, role=None, user_type=None,
+                                   enabled=None, organization_id=None, auth_provider=None,
+                                   sort_by="id", sort_order="asc"):
+        """Return one page and both counts in one snapshot for the system admin."""
+        from contextlib import closing
+        from lamb.list_query import order_clause, page_filter, search_slot, search_terms, window
+        window(limit, offset)
+        order = order_clause({
+            "name": "u.user_name COLLATE NOCASE", "email": "u.user_email COLLATE NOCASE",
+            "created_at": "u.created_at", "organization": "o.name COLLATE NOCASE", "id": "u.id",
+        }, sort_by, sort_order, "u.id")
+        p = self.table_prefix
+        conditions, args = ["COALESCE(u.auth_provider,'password')!='team'"], []
+        for field, value in (("role", role), ("user_type", user_type), ("enabled", enabled),
+                             ("organization_id", organization_id)):
+            if value is not None:
+                conditions.append("u." + field + "=?")
+                args.append(value)
+        if auth_provider == "lti_creator":
+            conditions.append("u.auth_provider='lti_creator'")
+        elif auth_provider == "non_lti":
+            conditions.append("COALESCE(u.auth_provider, 'password')!='lti_creator'")
+        elif auth_provider is not None:
+            raise ValueError("Invalid authentication provider")
+        with search_slot(search), closing(self.get_connection()) as c, c:
+            c.row_factory = sqlite3.Row
+            filtering = search_terms(c, ("u.user_name", "u.user_email", "o.name"), search, conditions)
+            base = f" FROM {p}Creator_users u LEFT JOIN {p}organizations o ON o.id=u.organization_id"
+            where = " WHERE " + " AND ".join(conditions) if conditions else ""
+            c.execute("BEGIN")
+            overall = c.execute(f"SELECT COUNT(*) FROM {p}Creator_users "
+                                "WHERE COALESCE(auth_provider,'password')!='team'").fetchone()[0]
+            count, page, values = page_filter(c, base, where, args, "u.id", order, limit, offset, filtering)
+            rows = c.execute(f"""
+                SELECT u.id, u.user_email AS email, u.user_name AS name, u.user_config, u.organization_id,
+                       o.name AS org_name, o.slug AS org_slug, o.is_system, u.user_type, u.enabled,
+                       COALESCE(r.role, 'member') AS organization_role, u.auth_provider, u.lti_user_id,
+                       u.role, u.created_at
+                {base} LEFT JOIN {p}organization_roles r ON r.user_id=u.id AND r.organization_id=u.organization_id
+                {page}
+            """, values).fetchall()
+        users = []
+        for row in rows:
+            user = dict(row)
+            user["enabled"] = bool(row["enabled"])
+            user["organization"] = {"name": user.pop("org_name"), "slug": user.pop("org_slug"),
+                                    "is_system": bool(user.pop("is_system"))}
+            users.append(user)
+        return users, count, overall
+
     def get_creator_users(self) -> List[Dict]:
         """
         Get all creator users with their organization information
@@ -4577,6 +3631,7 @@ class LambDatabaseManager:
                     FROM {self.table_prefix}Creator_users u
                     LEFT JOIN {self.table_prefix}organizations o ON u.organization_id = o.id
                     LEFT JOIN {self.table_prefix}organization_roles r ON u.id = r.user_id AND r.organization_id = u.organization_id
+                    WHERE COALESCE(u.auth_provider,'password')!='team'
                     ORDER BY u.id
                 """)
 
@@ -4906,8 +3961,8 @@ class LambDatabaseManager:
             if connection:
                 connection.close()
 
-    def create_lti_creator_user(self, organization_id: int, lti_user_id: str, 
-                                 user_email: str, user_name: str) -> Optional[int]:
+    def create_lti_creator_user(self, organization_id: int, lti_user_id: str,
+                                 user_email: str, user_name: str, allow_system: bool = False) -> Optional[int]:
         """
         Create a new LTI creator user.
         
@@ -4918,7 +3973,9 @@ class LambDatabaseManager:
         - Are identified by (organization_id, lti_user_id)
         
         Args:
-            organization_id: The organization ID (must not be system org)
+            organization_id: The organization ID
+            allow_system: accept the system organization. Only a creator code does (a small
+                installation may have no other organization); the LTI Creator tool never does.
             lti_user_id: The LTI user ID from LMS
             user_email: Generated email for the user
             user_name: Display name from LMS
@@ -4926,84 +3983,29 @@ class LambDatabaseManager:
         Returns:
             User ID if created, None if failed
         """
-        # Check org is not system
-        org = self.get_organization_by_id(organization_id)
-        if not org:
-            logger.error(f"Organization {organization_id} not found")
-            return None
-        if org.get('is_system'):
-            logger.error("Cannot create LTI creator user in system organization")
-            return None
+        from lamb import lti_accounts
 
         connection = self.get_connection()
         if not connection:
-            logger.error("Could not establish database connection")
             return None
-
         try:
-            # First check if user already exists
-            existing = self.get_creator_user_by_lti(organization_id, lti_user_id)
-            if existing:
-                logger.warning(f"LTI creator user already exists for org {organization_id}, lti_user_id {lti_user_id}")
-                return existing['id']
-
-            # Also check by email
-            existing_by_email = self.get_creator_user_by_email(user_email)
-            if existing_by_email:
-                logger.warning(f"User with email {user_email} already exists")
-                return None
-
-            # Create OWI user (with random password since LTI users don't use password)
-            import secrets
-            random_password = secrets.token_urlsafe(32)
-            
-            owi_manager = OwiUserManager()
-            owi_user = owi_manager.get_user_by_email(user_email)
-            
-            if not owi_user:
-                logger.debug(f"Creating OWI user for LTI creator: {user_email}")
-                owi_user = owi_manager.create_user(
-                    name=user_name,
-                    email=user_email,
-                    password=random_password,
-                    role="user"
-                )
-                if not owi_user:
-                    logger.error(f"Failed to create OWI user for LTI creator: {user_email}")
-                    return None
-
-            # Create the creator user (password_hash NULL for LTI users, role defaults to 'user')
-            now = int(time.time())
-            user_id = None
             with connection:
-                cursor = connection.cursor()
-                cursor.execute(f"""
-                    INSERT INTO {self.table_prefix}Creator_users
-                    (organization_id, user_email, user_name, user_type, user_config,
-                     lti_user_id, auth_provider, enabled, password_hash, role, created_at, updated_at)
-                    VALUES (?, ?, ?, 'creator', '{{}}', ?, 'lti_creator', 1, NULL, 'user', ?, ?)
-                """, (organization_id, user_email, user_name, lti_user_id, now, now))
-
-                user_id = cursor.lastrowid
-                logger.info(f"Created LTI creator user {user_email} (ID: {user_id}) for org {organization_id}")
-
-        except sqlite3.IntegrityError as e:
-            logger.warning(f"LTI creator user creation failed (constraint violation): {e}")
-            return None
-        except sqlite3.Error as e:
-            logger.error(f"Database error in create_lti_creator_user: {e}")
+                connection.execute("BEGIN IMMEDIATE")
+                org = connection.execute(f"SELECT is_system FROM {self.table_prefix}organizations WHERE id=?",
+                                         (organization_id,)).fetchone()
+                if not org or (org[0] and not allow_system):
+                    return None
+                existing = connection.execute(f"""SELECT id, auth_provider FROM {self.table_prefix}Creator_users
+                    WHERE organization_id=? AND lti_user_id=?""", (organization_id, lti_user_id)).fetchone()
+                if existing:
+                    return existing[0] if existing[1] == "lti_creator" else None
+                return lti_accounts.create_member(connection, self.table_prefix, organization_id, lti_user_id,
+                                                  user_email, user_name, int(time.time()))
+        except sqlite3.Error:
+            logger.error("Could not save an LTI Creator account and organization membership")
             return None
         finally:
-            if connection:
-                connection.close()
-        
-        # Assign member role AFTER connection is closed to avoid "database is locked" error
-        # (assign_organization_role creates its own connection)
-        if user_id:
-            self.assign_organization_role(organization_id, user_id, 'member')
-            return user_id
-        
-        return None
+            connection.close()
 
     # ==================== End LTI Creator Methods ====================
 
@@ -5090,11 +4092,20 @@ class LambDatabaseManager:
         IMPORTANT: The database column 'api_callback' stores what is semantically 'metadata'.
         Deprecated fields are always set to empty strings regardless of input.
         """
+        from lamb.assistant_model_config import check_connector
+        check_connector(assistant.api_callback)
         connection = self.get_connection()
         if connection:
             try:
                 with connection:
+                    from lamb.creator_files import check_binding
+                    check_binding(connection, self.table_prefix, assistant.api_callback, assistant.owner)
                     cursor = connection.cursor()
+                    if "enabled" in assistant.model_fields_set:
+                        from lamb.assistant_availability import change
+                        cursor.execute("BEGIN IMMEDIATE")
+                        if not change(connection, self.table_prefix, assistant_id, assistant.enabled):
+                            return False
                     cursor.execute(f"""
                         UPDATE {self.table_prefix}assistants 
                         SET name = ?, description = ?, owner = ?, api_callback = ?, 
@@ -5118,25 +4129,6 @@ class LambDatabaseManager:
                 connection.close()
                 logger.debug("Database connection closed")
         return False
-
-    def get_published_assistants_by_owner(self, owner: str) -> list:
-        """Get list of published assistants filtered by owner"""
-        connection = self.get_connection()
-        if connection:
-            try:
-                with connection:
-                    cursor = connection.cursor()
-                    query = f"SELECT * FROM {self.table_prefix}assistant_publish WHERE assistant_owner = ?"
-                    cursor.execute(query, (owner,))
-                    columns = [col[0] for col in cursor.description]
-                    return [dict(zip(columns, row)) for row in cursor.fetchall()]
-            except sqlite3.Error as e:
-                logger.error(
-                    f"Error getting published assistants for owner {owner}: {e}")
-                return []
-            finally:
-                connection.close()
-        return []
 
     def get_publication_by_assistant_id(self, assistant_id: int) -> Optional[Dict[str, Any]]:
         """
@@ -5182,140 +4174,6 @@ class LambDatabaseManager:
             return None
         finally:
             connection.close()
-
-    def get_creator_user_by_token(self, token: str) -> Optional[Dict[str, Any]]:
-        """
-        Get creator user details by JWT token
-
-        Args:
-            token (str): JWT token to verify
-
-        Returns:
-            Optional[Dict]: User details if token is valid, None otherwise
-        """
-        try:
-            # Decode JWT token
-            payload = jwt.decode(token, os.getenv(
-                'JWT_SECRET_KEY', 'your-secret-key'), algorithms=['HS256'])
-            user_email = payload.get('email')
-
-            if not user_email:
-                return None
-
-            # Get user details from database
-            return self.get_creator_user_by_email(user_email)
-
-        except jwt.InvalidTokenError:
-            logger.error("Invalid JWT token")
-            return None
-        except Exception as e:
-            logger.error(f"Error verifying token: {e}")
-            return None
-
-    def get_collections_by_owner(self, owner: str) -> List[Dict[str, Any]]:
-        """Get all collections owned by a specific user"""
-        conn = self.get_connection()
-        try:
-            cursor = conn.cursor()
-            cursor.execute(f'''
-                SELECT 
-                    id,
-                    collection_name,
-                    owner,
-                    metadata,
-                    created_at,
-                    updated_at
-                FROM {self.table_prefix}collections 
-                WHERE owner = ?
-            ''', (owner,))
-
-            collections = cursor.fetchall()
-
-            return [{
-                'id': row[0],
-                'collection_name': row[1],
-                'owner': row[2],
-                'metadata': row[3],
-                'created_at': row[4],
-                'updated_at': row[5]
-            } for row in collections]
-
-        except Exception as e:
-            logger.error(f"Error getting collections by owner: {str(e)}")
-            return []
-        finally:
-            cursor.close()
-            conn.close()
-
-    def get_collection_by_id(self, collection_id: str) -> Optional[Dict[str, Any]]:
-        """Get a specific collection by its ID"""
-        conn = self.get_connection()
-        try:
-            cursor = conn.cursor()
-            cursor.execute(f'''
-                SELECT 
-                    id,
-                    collection_name,
-                    owner,
-                    metadata,
-                    created_at,
-                    updated_at
-                FROM {self.table_prefix}collections 
-                WHERE id = ?
-            ''', (collection_id,))
-
-            row = cursor.fetchone()
-            if not row:
-                return None
-
-            return {
-                'id': row[0],
-                'collection_name': row[1],
-                'owner': row[2],
-                'metadata': row[3],
-                'created_at': row[4],
-                'updated_at': row[5]
-            }
-
-        except Exception as e:
-            logger.error(f"Error getting collection by ID: {str(e)}")
-            return None
-        finally:
-            cursor.close()
-            conn.close()
-
-    def insert_collection(self, collection_data: Dict[str, Any]) -> bool:
-        """Insert a new collection into the database"""
-        conn = self.get_connection()
-        try:
-            cursor = conn.cursor()
-            cursor.execute(f'''
-                INSERT INTO {self.table_prefix}collections (
-                    id,
-                    collection_name,
-                    owner,
-                    metadata,
-                    created_at,
-                    updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?)
-            ''', (
-                collection_data['id'],
-                collection_data['collection_name'],
-                collection_data['owner'],
-                collection_data['metadata'],
-                collection_data['created_at'],
-                collection_data['updated_at']
-            ))
-            conn.commit()
-            return True
-        except Exception as e:
-            logger.error(
-                f"Error inserting collection into database: {str(e)}")
-            conn.rollback()
-            return False
-        finally:
-            cursor.close()
-            conn.close()
 
     def delete_collection(self, collection_id: str) -> bool:
         """Delete a collection from the database"""
@@ -5379,25 +4237,6 @@ class LambDatabaseManager:
             return False
         finally:
             connection.close()
-
-    def get_config_key(self, key: str) -> Any:
-        """Get a specific config key"""
-        config = self.get_config()
-        return config.get(key)
-
-    def set_config_key(self, key: str, value: Any) -> bool:
-        """Set a specific config key"""
-        config = self.get_config()
-        config[key] = value
-        return self.update_config(config)
-
-    def delete_config_key(self, key: str) -> bool:
-        """Delete a specific config key"""
-        config = self.get_config()
-        if key in config:
-            del config[key]
-            return self.update_config(config)
-        return False
 
     # ========== Prompt Templates Methods ==========
 
@@ -5521,144 +4360,56 @@ class LambDatabaseManager:
             connection.close()
 
     def get_user_prompt_templates(self, owner_email: str, organization_id: int,
-                                  limit: int = 50, offset: int = 0) -> Tuple[List[Dict[str, Any]], int]:
-        """
-        Get prompt templates owned by a user.
-
-        Args:
-            owner_email: Owner email
-            organization_id: Organization ID
-            limit: Number of results to return
-            offset: Offset for pagination
-
-        Returns:
-            Tuple of (list of templates, total count)
-        """
-        connection = self.get_connection()
-        if not connection:
-            return [], 0
-
-        try:
-            with connection:
-                cursor = connection.cursor()
-
-                # Get total count
-                cursor.execute(f"""
-                    SELECT COUNT(*) 
-                    FROM {self.table_prefix}prompt_templates
-                    WHERE owner_email = ? AND organization_id = ?
-                """, (owner_email, organization_id))
-                total = cursor.fetchone()[0]
-
-                # Get templates
-                cursor.execute(f"""
-                    SELECT 
-                        pt.id, pt.organization_id, pt.owner_email, pt.name, pt.description,
-                        pt.system_prompt, pt.prompt_template, pt.is_shared, pt.metadata,
-                        pt.created_at, pt.updated_at,
-                        cu.user_name as owner_name
-                    FROM {self.table_prefix}prompt_templates pt
-                    LEFT JOIN {self.table_prefix}Creator_users cu ON pt.owner_email = cu.user_email
-                    WHERE pt.owner_email = ? AND pt.organization_id = ?
-                    ORDER BY pt.updated_at DESC
-                    LIMIT ? OFFSET ?
-                """, (owner_email, organization_id, limit, offset))
-
-                templates = []
-                for row in cursor.fetchall():
-                    templates.append({
-                        'id': row[0],
-                        'organization_id': row[1],
-                        'owner_email': row[2],
-                        'name': row[3],
-                        'description': row[4],
-                        'system_prompt': row[5],
-                        'prompt_template': row[6],
-                        'is_shared': bool(row[7]),
-                        'metadata': json.loads(row[8]) if row[8] else {},
-                        'created_at': row[9],
-                        'updated_at': row[10],
-                        'owner_name': row[11],
-                        'is_owner': True
-                    })
-
-                return templates, total
-
-        except sqlite3.Error as e:
-            logger.error(f"Database error getting user prompt templates: {e}")
-            return [], 0
-        finally:
-            connection.close()
+                                  limit: int = 50, offset: int = 0, *, search=None, is_shared=None,
+                                  sort_by="updated_at", sort_order="desc") -> Tuple[List[Dict[str, Any]], int]:
+        """Templates owned by this Creator in the active organization."""
+        return self._template_page(organization_id, owner_email, False, limit, offset,
+                                   search, is_shared, sort_by, sort_order)
 
     def get_organization_shared_templates(self, organization_id: int, requester_email: str,
-                                          limit: int = 50, offset: int = 0) -> Tuple[List[Dict[str, Any]], int]:
-        """
-        Get shared prompt templates within an organization (excluding requester's own).
+                                          limit: int = 50, offset: int = 0, *, search=None, is_shared=None,
+                                          sort_by="updated_at", sort_order="desc") -> Tuple[List[Dict[str, Any]], int]:
+        """Other Creators' shared templates in this organization."""
+        return self._template_page(organization_id, requester_email, True, limit, offset,
+                                   search, is_shared, sort_by, sort_order)
 
-        Args:
-            organization_id: Organization ID
-            requester_email: Email of user requesting (to exclude their templates)
-            limit: Number of results to return
-            offset: Offset for pagination
+    def _template_page(self, organization_id, email, shared_view, limit, offset,
+                       search, is_shared, sort_by, sort_order):
+        from contextlib import closing
+        from lamb.list_query import order_clause, page_filter, search_slot, search_terms, window
 
-        Returns:
-            Tuple of (list of templates, total count)
-        """
-        connection = self.get_connection()
-        if not connection:
-            return [], 0
-
-        try:
-            with connection:
-                cursor = connection.cursor()
-
-                # Get total count
-                cursor.execute(f"""
-                    SELECT COUNT(*) 
-                    FROM {self.table_prefix}prompt_templates
-                    WHERE organization_id = ? AND is_shared = 1 AND owner_email != ?
-                """, (organization_id, requester_email))
-                total = cursor.fetchone()[0]
-
-                # Get templates
-                cursor.execute(f"""
-                    SELECT 
-                        pt.id, pt.organization_id, pt.owner_email, pt.name, pt.description,
-                        pt.system_prompt, pt.prompt_template, pt.is_shared, pt.metadata,
-                        pt.created_at, pt.updated_at,
-                        cu.user_name as owner_name
-                    FROM {self.table_prefix}prompt_templates pt
-                    LEFT JOIN {self.table_prefix}Creator_users cu ON pt.owner_email = cu.user_email
-                    WHERE pt.organization_id = ? AND pt.is_shared = 1 AND pt.owner_email != ?
-                    ORDER BY pt.updated_at DESC
-                    LIMIT ? OFFSET ?
-                """, (organization_id, requester_email, limit, offset))
-
-                templates = []
-                for row in cursor.fetchall():
-                    templates.append({
-                        'id': row[0],
-                        'organization_id': row[1],
-                        'owner_email': row[2],
-                        'name': row[3],
-                        'description': row[4],
-                        'system_prompt': row[5],
-                        'prompt_template': row[6],
-                        'is_shared': bool(row[7]),
-                        'metadata': json.loads(row[8]) if row[8] else {},
-                        'created_at': row[9],
-                        'updated_at': row[10],
-                        'owner_name': row[11],
-                        'is_owner': False
-                    })
-
-                return templates, total
-
-        except sqlite3.Error as e:
-            logger.error(f"Database error getting shared templates: {e}")
-            return [], 0
-        finally:
-            connection.close()
+        # The existing Creator template picker requests up to 1000 items.
+        window(limit, offset, maximum=1000)
+        order = order_clause({"name": "pt.name COLLATE NOCASE", "created_at": "pt.created_at",
+                              "updated_at": "pt.updated_at"}, sort_by, sort_order, "pt.id")
+        p = self.table_prefix
+        conditions = ["pt.organization_id=?"]
+        if shared_view:
+            conditions.extend(["pt.owner_email!=?", "pt.is_shared=1"])
+        else:
+            conditions.append("pt.owner_email=?")
+        args = [organization_id, email]
+        if is_shared is not None:
+            conditions.append("COALESCE(pt.is_shared, 0)=?")
+            args.append(is_shared)
+        with search_slot(search), closing(self.get_connection()) as c, c:
+            c.row_factory = sqlite3.Row
+            filtering = search_terms(c, ("pt.name", "pt.description", "pt.system_prompt", "pt.prompt_template"),
+                         search, conditions)
+            where = " WHERE " + " AND ".join(conditions)
+            c.execute("BEGIN")
+            base = f"FROM {p}prompt_templates pt"
+            total, page, values = page_filter(c, base, where, args, "pt.id", order, limit, offset, filtering)
+            rows = c.execute(f"""
+                SELECT pt.id, pt.organization_id, pt.owner_email, pt.name, pt.description, pt.system_prompt,
+                       pt.prompt_template, pt.is_shared, pt.metadata, pt.created_at, pt.updated_at,
+                       cu.user_name AS owner_name
+                FROM {p}prompt_templates pt
+                LEFT JOIN {p}Creator_users cu ON pt.owner_email=cu.user_email
+                {page}
+            """, values).fetchall()
+        return [dict(row, is_shared=bool(row["is_shared"]), is_owner=not shared_view,
+                     metadata=json.loads(row["metadata"]) if row["metadata"] else {}) for row in rows], total
 
     def update_prompt_template(self, template_id: int, updates: Dict[str, Any], owner_email: str) -> bool:
         """
@@ -5860,7 +4611,8 @@ class LambDatabaseManager:
     # ========== KB Registry Methods ==========
 
     def register_kb(self, kb_id: str, kb_name: str, owner_user_id: int, organization_id: int,
-                    is_shared: bool = False, metadata: Dict[str, Any] = None) -> Optional[int]:
+                    is_shared: bool = False, metadata: Dict[str, Any] = None,
+                    engine: str = 'kb_server') -> Optional[int]:
         """
         Register a KB in LAMB's registry.
         Called when KB is created or auto-registered on first access.
@@ -5872,6 +4624,7 @@ class LambDatabaseManager:
             organization_id: Organization ID
             is_shared: Whether KB is shared with org (default: False)
             metadata: Optional metadata dict
+            engine: 'lamb' for a Knowledge Base inside LAMB, 'kb_server' for one on the old KB Server
 
         Returns:
             Registry entry ID if successful, None otherwise
@@ -5889,9 +4642,9 @@ class LambDatabaseManager:
 
                 cursor.execute(f"""
                     INSERT INTO {self.table_prefix}kb_registry 
-                    (kb_id, kb_name, owner_user_id, organization_id, is_shared, metadata, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                """, (kb_id, kb_name, owner_user_id, organization_id, is_shared, metadata_json, current_time, current_time))
+                    (kb_id, kb_name, owner_user_id, organization_id, is_shared, metadata, created_at, updated_at, engine)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, (kb_id, kb_name, owner_user_id, organization_id, is_shared, metadata_json, current_time, current_time, engine))
 
                 registry_id = cursor.lastrowid
                 logger.info(
@@ -5928,7 +4681,7 @@ class LambDatabaseManager:
                     SELECT 
                         kr.id, kr.kb_id, kr.kb_name, kr.owner_user_id, kr.organization_id,
                         kr.is_shared, kr.metadata, kr.created_at, kr.updated_at,
-                        cu.user_name as owner_name, cu.user_email as owner_email
+                        cu.user_name as owner_name, cu.user_email as owner_email, kr.engine
                     FROM {self.table_prefix}kb_registry kr
                     LEFT JOIN {self.table_prefix}Creator_users cu ON kr.owner_user_id = cu.id
                     WHERE kr.kb_id = ?
@@ -5949,7 +4702,8 @@ class LambDatabaseManager:
                     'created_at': row[7],
                     'updated_at': row[8],
                     'owner_name': row[9],
-                    'owner_email': row[10]
+                    'owner_email': row[10],
+                    'engine': row[11]
                 }
 
         except sqlite3.Error as e:
@@ -5980,7 +4734,7 @@ class LambDatabaseManager:
                     SELECT 
                         kr.id, kr.kb_id, kr.kb_name, kr.owner_user_id, kr.organization_id,
                         kr.is_shared, kr.metadata, kr.created_at, kr.updated_at,
-                        cu.user_name as owner_name, cu.user_email as owner_email
+                        cu.user_name as owner_name, cu.user_email as owner_email, kr.engine
                     FROM {self.table_prefix}kb_registry kr
                     LEFT JOIN {self.table_prefix}Creator_users cu ON kr.owner_user_id = cu.id
                     WHERE kr.organization_id = ? AND kr.owner_user_id = ?
@@ -6034,7 +4788,7 @@ class LambDatabaseManager:
                     SELECT 
                         kr.id, kr.kb_id, kr.kb_name, kr.owner_user_id, kr.organization_id,
                         kr.is_shared, kr.metadata, kr.created_at, kr.updated_at,
-                        cu.user_name as owner_name, cu.user_email as owner_email
+                        cu.user_name as owner_name, cu.user_email as owner_email, kr.engine
                     FROM {self.table_prefix}kb_registry kr
                     LEFT JOIN {self.table_prefix}Creator_users cu ON kr.owner_user_id = cu.id
                     WHERE kr.organization_id = ? 
@@ -6092,7 +4846,7 @@ class LambDatabaseManager:
                     SELECT 
                         kr.id, kr.kb_id, kr.kb_name, kr.owner_user_id, kr.organization_id,
                         kr.is_shared, kr.metadata, kr.created_at, kr.updated_at,
-                        cu.user_name as owner_name, cu.user_email as owner_email
+                        cu.user_name as owner_name, cu.user_email as owner_email, kr.engine
                     FROM {self.table_prefix}kb_registry kr
                     LEFT JOIN {self.table_prefix}Creator_users cu ON kr.owner_user_id = cu.id
                     WHERE kr.organization_id = ? 
@@ -6311,133 +5065,34 @@ class LambDatabaseManager:
         finally:
             connection.close()
 
-    def update_kb_registry_name(self, kb_id: str, kb_name: str) -> bool:
-        """
-        Update cached KB name.
-        Called when KB is renamed.
-
-        Args:
-            kb_id: KB UUID
-            kb_name: New KB name
-
-        Returns:
-            True if updated, False if not found
-        """
+    def get_kb_engines(self, kb_ids: List[str]) -> Dict[str, str]:
+        """Where each registered Knowledge Base lives, in the given order. Unknown ones are left out."""
         connection = self.get_connection()
         if not connection:
-            return False
-
+            raise sqlite3.OperationalError("Database unavailable")
         try:
-            with connection:
-                cursor = connection.cursor()
-                current_time = int(time.time())
-
-                cursor.execute(f"""
-                    UPDATE {self.table_prefix}kb_registry 
-                    SET kb_name = ?, updated_at = ?
-                    WHERE kb_id = ?
-                """, (kb_name, current_time, kb_id))
-
-                success = cursor.rowcount > 0
-                if success:
-                    logger.info(f"Updated KB {kb_id} name to '{kb_name}'")
-
-                return success
-
-        except sqlite3.Error as e:
-            logger.error(f"Database error updating KB registry name: {e}")
-            return False
+            found = dict(connection.execute(
+                f"SELECT kb_id, engine FROM {self.table_prefix}kb_registry "
+                f"WHERE kb_id IN ({','.join('?' for _ in kb_ids)})", list(kb_ids)).fetchall())
+            return {kb_id: found[kb_id] for kb_id in kb_ids if kb_id in found}
         finally:
             connection.close()
 
-    def get_all_kb_registry_entries(self) -> List[Dict[str, Any]]:
-        """
-        Get all KB registry entries (for migration operations).
-
-        Returns:
-            List of all KB registry entries
-        """
-        connection = self.get_connection()
-        if not connection:
-            return []
-
-        try:
-            with connection:
-                cursor = connection.cursor()
-
-                cursor.execute(f"""
-                    SELECT 
-                        kb_id, 
-                        kb_name, 
-                        owner_user_id, 
-                        organization_id, 
-                        is_shared, 
-                        created_at, 
-                        updated_at
-                    FROM {self.table_prefix}kb_registry
-                    ORDER BY created_at
-                """)
-
-                rows = cursor.fetchall()
-
-                if not rows:
-                    return []
-
-                entries = []
-                for row in rows:
-                    entries.append({
-                        'kb_id': row[0],
-                        'kb_name': row[1],
-                        'owner_user_id': row[2],
-                        'organization_id': row[3],
-                        'is_shared': bool(row[4]) if row[4] is not None else False,
-                        'created_at': row[5],
-                        'updated_at': row[6]
-                    })
-
-                return entries
-
-        except sqlite3.Error as e:
-            logger.error(f"Database error getting KB registry entries: {e}")
-            return []
-        finally:
-            connection.close()
-
-    def update_assistant_name(self, assistant_id: int, new_name: str) -> bool:
-        """
-        Update assistant name (for migration operations).
-
-        Args:
-            assistant_id: Assistant ID
-            new_name: New assistant name
-
-        Returns:
-            True if updated, False otherwise
-        """
+    def describe_kb(self, kb_id: str, name: Optional[str], description: Optional[str]) -> bool:
+        """Change the name or description of a Knowledge Base inside LAMB. None keeps the current one."""
         connection = self.get_connection()
         if not connection:
             return False
-
         try:
             with connection:
-                cursor = connection.cursor()
-                current_time = int(time.time())
-
-                cursor.execute(f"""
-                    UPDATE {self.table_prefix}assistants 
-                    SET name = ?, updated_at = ?
-                    WHERE id = ?
-                """, (new_name, current_time, assistant_id))
-
-                success = cursor.rowcount > 0
-                if success:
-                    logger.info(
-                        f"Updated assistant {assistant_id} name to '{new_name}'")
-
-                return success
-
+                return connection.execute(f"""
+                    UPDATE {self.table_prefix}kb_registry SET kb_name=COALESCE(?, kb_name), updated_at=?,
+                        metadata=CASE WHEN ? IS NULL THEN metadata
+                                 ELSE json_set(COALESCE(metadata, '{{}}'), '$.description', ?) END
+                    WHERE kb_id=? AND engine='lamb'
+                """, (name, int(time.time()), description, description, kb_id)).rowcount == 1
         except sqlite3.Error as e:
-            logger.error(f"Database error updating assistant name: {e}")
+            logger.error(f"Database error updating a Knowledge Base: {type(e).__name__}")
             return False
         finally:
             connection.close()
@@ -6908,14 +5563,15 @@ class LambDatabaseManager:
         finally:
             connection.close()
 
-    def write_audit_log(self, organization_id: int, actor_user_id: int,
+    def write_audit_log(self, organization_id: int, actor_user_id: Optional[int],
                         action: str, target_type: str, target_id: str,
-                        details: Dict[str, Any] = None) -> Optional[int]:
+                        details: Dict[str, Any] = None, *, actor_lti_user_id: Optional[str] = None) -> Optional[int]:
         """Write an entry to the audit log.
 
         Args:
             organization_id: Organization ID.
-            actor_user_id: User who performed the action.
+            actor_user_id: Creator ID, or None for a direct LTI launch.
+            actor_lti_user_id: LMS user ID scoped to the target activity on a direct launch.
             action: Action string (e.g. 'library.create').
             target_type: Target type ('library' or 'library_item').
             target_id: Target UUID.
@@ -6933,10 +5589,10 @@ class LambDatabaseManager:
                 now = int(time.time())
                 cursor.execute(f"""
                     INSERT INTO {self.table_prefix}audit_log
-                    (organization_id, actor_user_id, action, target_type, target_id, details, created_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    (organization_id, actor_user_id, action, target_type, target_id, details, created_at, actor_lti_user_id)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """, (organization_id, actor_user_id, action, target_type, target_id,
-                      json.dumps(details or {}), now))
+                      json.dumps(details or {}), now, actor_lti_user_id))
                 return cursor.lastrowid
         except sqlite3.Error as e:
             logger.error(f"Database error writing audit log: {e}")
@@ -7130,7 +5786,8 @@ class LambDatabaseManager:
                         s.shared_at,
                         s.shared_by_user_id,
                         u.user_email as shared_by_email,
-                        u.user_name as shared_by_name
+                        u.user_name as shared_by_name,
+                        a.enabled
                     FROM {self.table_prefix}assistant_shares s
                     JOIN {self.table_prefix}assistants a ON s.assistant_id = a.id
                     JOIN {self.table_prefix}Creator_users u ON s.shared_by_user_id = u.id
@@ -7157,6 +5814,7 @@ class LambDatabaseManager:
                         'shared_by_user_id': row[13],
                         'shared_by_email': row[14],
                         'shared_by_name': row[15],
+                        'enabled': bool(row[16]),
                         'is_shared': True  # Flag to indicate this is a shared assistant
                     })
 
@@ -7219,7 +5877,7 @@ class LambDatabaseManager:
             with connection:
                 cursor = connection.cursor()
 
-                # Get regular creator and end users
+                # Include historical accounts in the directory.
                 cursor.execute(f"""
                     SELECT 
                         u.id,
@@ -7317,30 +5975,6 @@ class LambDatabaseManager:
             return []
         finally:
             connection.close()
-
-    def user_can_access_rubric(self, rubric_id: str, user_id: int) -> bool:
-        """
-        Check if user has access to a rubric
-
-        Args:
-            rubric_id: ID of the rubric
-            user_id: ID of the user
-
-        Returns:
-            True if user has access, False otherwise
-
-        Note: This is a placeholder implementation.
-              Proper rubric sharing should be implemented when adding
-              sharing permission checks to KB/template/rubric sharing.
-        """
-        # For now, return True as rubric sharing is not fully implemented
-        # This should be replaced with actual rubric access checking
-        # when rubric sharing is implemented
-        return True
-
-    def get_published_assistant_by_id(self, assistant_id: int) -> Optional[Dict[str, Any]]:
-        """Alias for get_publication_by_assistant_id for consistency"""
-        return self.get_publication_by_assistant_id(assistant_id)
 
     # =========================================================================
     # LAMB Internal Chat Methods (lamb_chats table)
@@ -7601,68 +6235,38 @@ class LambDatabaseManager:
         message_id: str,
         role: str,
         content: str,
-        timestamp: int = None
+        timestamp: int = None,
+        *,
+        interrupted: bool = False,
+        reply_to: str | None = None,
+        figures: dict | None = None,
     ) -> bool:
-        """
-        Add a message to an existing chat.
-
-        Args:
-            chat_id: UUID of the chat
-            message_id: UUID for the new message
-            role: Message role ('user' or 'assistant')
-            content: Message content
-            timestamp: Unix timestamp (defaults to now)
-
-        Returns:
-            True if message added successfully
-        """
+        """Append to the selected dialogue, preserving other tabs and imported branches."""
+        from contextlib import closing
         import time
 
-        # Get current chat
-        chat = self.get_lamb_chat(chat_id)
-        if not chat:
-            logger.error(f"Cannot add message: lamb_chat {chat_id} not found")
+        from lamb.native_chat import add_creator_message
+
+        connection = self.get_connection()
+        if not connection:
             return False
-
-        timestamp = timestamp or int(time.time())
-
-        # Get existing messages and find parent
-        messages = chat.get("chat", {}).get("history", {}).get("messages", {})
-
-        # Find the last message to set as parent
-        parent_id = None
-        if messages:
-            # Sort by timestamp to find last message
-            sorted_msgs = sorted(
-                messages.items(),
-                key=lambda x: x[1].get("timestamp", 0)
-            )
-            if sorted_msgs:
-                parent_id = sorted_msgs[-1][0]
-                # Update parent's childrenIds
-                if "childrenIds" not in messages[parent_id]:
-                    messages[parent_id]["childrenIds"] = []
-                messages[parent_id]["childrenIds"].append(message_id)
-
-        # Create new message in OWI-compatible format
-        new_message = {
-            "id": message_id,
-            "parentId": parent_id,
-            "childrenIds": [],
-            "role": role,
-            "content": content,
-            "timestamp": timestamp
-        }
-
-        messages[message_id] = new_message
-
-        # Update chat with new messages
-        chat_data = chat.get("chat", {})
-        if "history" not in chat_data:
-            chat_data["history"] = {}
-        chat_data["history"]["messages"] = messages
-
-        return self.update_lamb_chat(chat_id, chat_json=chat_data)
+        table = f"{self.table_prefix}lamb_chats"
+        try:
+            with closing(connection) as conn, conn:
+                conn.execute("BEGIN IMMEDIATE")
+                row = conn.execute(f"SELECT chat FROM {table} WHERE id=?", (chat_id,)).fetchone()
+                if not row:
+                    return False
+                data = json.loads(row[0]) if row[0] else {}
+                now = int(time.time())
+                add_creator_message(data, message_id, role, content, timestamp or now,
+                                    interrupted=interrupted, reply_to=reply_to, figures=figures)
+                conn.execute(f"UPDATE {table} SET chat=?, updated_at=? WHERE id=?",
+                             (json.dumps(data), now, chat_id))
+                return True
+        except (sqlite3.Error, ValueError, TypeError, KeyError) as problem:
+            logger.error("Could not append a Creator message (%s)", type(problem).__name__)
+            return False
 
     def delete_lamb_chat(self, chat_id: str) -> bool:
         """
@@ -7797,38 +6401,6 @@ class LambDatabaseManager:
             logger.error(
                 f"Database error getting lamb_chats for analytics, assistant {assistant_id}: {e}")
             return []
-        finally:
-            connection.close()
-
-    def count_lamb_chats_for_assistant(self, assistant_id: int) -> int:
-        """
-        Get total count of chats for an assistant.
-
-        Args:
-            assistant_id: LAMB assistant ID
-
-        Returns:
-            Count of chats
-        """
-        connection = self.get_connection()
-        if not connection:
-            return 0
-
-        try:
-            with connection:
-                cursor = connection.cursor()
-                cursor.execute(f"""
-                    SELECT COUNT(*) FROM {self.table_prefix}lamb_chats
-                    WHERE assistant_id = ?
-                """, (assistant_id,))
-
-                result = cursor.fetchone()
-                return result[0] if result else 0
-
-        except sqlite3.Error as e:
-            logger.error(
-                f"Database error counting lamb_chats for assistant {assistant_id}: {e}")
-            return 0
         finally:
             connection.close()
 
@@ -8028,45 +6600,26 @@ class LambDatabaseManager:
         finally:
             connection.close()
 
-    def add_assistants_to_activity(self, activity_id: int, assistant_ids: List[int]) -> bool:
-        """Add assistants to an LTI activity (junction table)."""
-        connection = self.get_connection()
-        if not connection:
-            return False
-        try:
-            with connection:
-                cursor = connection.cursor()
-                now = int(time.time())
-                for aid in assistant_ids:
-                    cursor.execute(f"""
-                        INSERT OR IGNORE INTO {self.table_prefix}lti_activity_assistants
-                        (activity_id, assistant_id, added_at)
-                        VALUES (?, ?, ?)
-                    """, (activity_id, aid, now))
-                return True
-        except sqlite3.Error as e:
-            logger.error(f"Error adding assistants to activity: {e}")
-            return False
-        finally:
-            connection.close()
+    def set_activity_assistants(self, activity_id: int, assistant_ids: List[int]) -> Tuple[List[int], List[int]]:
+        """Replace the assistants of an LTI activity in one step. Returns what was added and removed.
 
-    def remove_assistants_from_activity(self, activity_id: int, assistant_ids: List[int]) -> bool:
-        """Remove assistants from an LTI activity."""
+        A database error leaves the earlier assistants in place and reaches the caller.
+        """
         connection = self.get_connection()
         if not connection:
-            return False
+            raise sqlite3.OperationalError("Cannot save the assistants of this activity")
+        table, chosen, now = f"{self.table_prefix}lti_activity_assistants", set(assistant_ids), int(time.time())
         try:
             with connection:
-                cursor = connection.cursor()
-                placeholders = ",".join("?" for _ in assistant_ids)
-                cursor.execute(f"""
-                    DELETE FROM {self.table_prefix}lti_activity_assistants
-                    WHERE activity_id = ? AND assistant_id IN ({placeholders})
-                """, [activity_id] + list(assistant_ids))
-                return True
-        except sqlite3.Error as e:
-            logger.error(f"Error removing assistants from activity: {e}")
-            return False
+                connection.execute("BEGIN IMMEDIATE")
+                current = {row[0] for row in connection.execute(
+                    f"SELECT assistant_id FROM {table} WHERE activity_id=?", (activity_id,))}
+                added, removed = sorted(chosen - current), sorted(current - chosen)
+                connection.executemany(f"DELETE FROM {table} WHERE activity_id=? AND assistant_id=?",
+                                       [(activity_id, aid) for aid in removed])
+                connection.executemany(f"INSERT INTO {table} (activity_id, assistant_id, added_at) VALUES (?,?,?)",
+                                       [(activity_id, aid, now) for aid in added])
+            return added, removed
         finally:
             connection.close()
 
@@ -8154,195 +6707,83 @@ class LambDatabaseManager:
         finally:
             connection.close()
 
-    def record_student_consent(self, activity_id: int, user_email: str) -> bool:
-        """Record that a student has accepted the chat visibility consent."""
+    def get_activity_students(self, activity_id: int, page: int = 1, per_page: int = 20,
+                              *, include_names: bool = True) -> Dict[str, Any]:
+        """Read one consistent page of learners using the chat dashboard's definition."""
         connection = self.get_connection()
         if not connection:
-            return False
+            raise sqlite3.OperationalError("Student access log unavailable")
         try:
             with connection:
-                cursor = connection.cursor()
-                cursor.execute(f"""
-                    UPDATE {self.table_prefix}lti_activity_users
-                    SET consent_given_at = ?
-                    WHERE activity_id = ? AND user_email = ?
-                """, (int(time.time()), activity_id, user_email))
-                return cursor.rowcount > 0
-        except sqlite3.Error as e:
-            logger.error(f"Error recording student consent: {e}")
-            return False
-        finally:
-            connection.close()
+                # The count and rows must refer to the same snapshot during a live class.
+                if not connection.in_transaction:
+                    connection.execute("BEGIN")
+                source = f"FROM {self.table_prefix}lti_activity_users WHERE activity_id = ? AND is_instructor = 0"
+                total = connection.execute(f"SELECT COUNT(*) {source}", (activity_id,)).fetchone()[0]
+                if not include_names:
+                    return {"students": [], "total": total}
 
-    def get_activity_user(self, activity_id: int, user_email: str) -> Optional[Dict[str, Any]]:
-        """Get a specific LTI activity user record."""
-        connection = self.get_connection()
-        if not connection:
-            return None
-        try:
-            with connection:
-                cursor = connection.cursor()
-                cursor.execute(f"""
-                    SELECT * FROM {self.table_prefix}lti_activity_users
-                    WHERE activity_id = ? AND user_email = ?
-                """, (activity_id, user_email))
-                row = cursor.fetchone()
-                if row:
-                    columns = [col[0] for col in cursor.description]
-                    return dict(zip(columns, row))
-                return None
-        except sqlite3.Error as e:
-            logger.error(f"Error getting activity user: {e}")
-            return None
-        finally:
-            connection.close()
-
-    def get_activity_students(self, activity_id: int, page: int = 1,
-                               per_page: int = 20) -> Dict[str, Any]:
-        """Get paginated list of students for an activity (for dashboard)."""
-        connection = self.get_connection()
-        if not connection:
-            return {"students": [], "total": 0}
-        try:
-            with connection:
-                cursor = connection.cursor()
-                # Count total
-                cursor.execute(f"""
-                    SELECT COUNT(*) FROM {self.table_prefix}lti_activity_users
-                    WHERE activity_id = ?
-                """, (activity_id,))
-                total = cursor.fetchone()[0]
-                # Get page
-                offset = (page - 1) * per_page
-                cursor.execute(f"""
-                    SELECT * FROM {self.table_prefix}lti_activity_users
-                    WHERE activity_id = ?
-                    ORDER BY created_at ASC
-                    LIMIT ? OFFSET ?
-                """, (activity_id, per_page, offset))
-                columns = [col[0] for col in cursor.description]
-                students = [dict(zip(columns, row)) for row in cursor.fetchall()]
-                return {"students": students, "total": total}
-        except sqlite3.Error as e:
-            logger.error(f"Error getting activity students: {e}")
-            return {"students": [], "total": 0}
-        finally:
-            connection.close()
-
-    def get_all_activity_user_owi_ids(self, activity_id: int) -> List[str]:
-        """Get all OWI user IDs for an activity (for chat queries)."""
-        connection = self.get_connection()
-        if not connection:
-            return []
-        try:
-            with connection:
-                cursor = connection.cursor()
-                cursor.execute(f"""
-                    SELECT owi_user_id FROM {self.table_prefix}lti_activity_users
-                    WHERE activity_id = ? AND owi_user_id IS NOT NULL AND owi_user_id != ''
-                """, (activity_id,))
-                return [row[0] for row in cursor.fetchall()]
-        except sqlite3.Error as e:
-            logger.error(f"Error getting activity user OWI IDs: {e}")
-            return []
+                cursor = connection.execute(
+                    f"""SELECT user_name, user_display_name, created_at, last_access_at, access_count
+                        {source} ORDER BY created_at ASC, id ASC LIMIT ? OFFSET ?""",
+                    (activity_id, per_page, (page - 1) * per_page),
+                )
+                columns = [column[0] for column in cursor.description]
+                return {"students": [dict(zip(columns, row)) for row in cursor], "total": total}
         finally:
             connection.close()
 
     def create_lti_identity_link(self, lms_user_id: str, creator_user_id: int,
                                   lms_email: str = None) -> Optional[int]:
         """Create a link between an LMS identity and a LAMB Creator user."""
+        from lamb import lti_accounts
+
         connection = self.get_connection()
         if not connection:
             return None
         try:
             with connection:
-                cursor = connection.cursor()
-                # Check if this exact link already exists
-                cursor.execute(f"""
-                    SELECT id FROM {self.table_prefix}lti_identity_links
-                    WHERE lms_user_id = ? AND creator_user_id = ?
-                """, (lms_user_id, creator_user_id))
-                existing = cursor.fetchone()
-                if existing:
-                    return existing[0]
-                cursor.execute(f"""
-                    INSERT INTO {self.table_prefix}lti_identity_links
-                    (lms_user_id, lms_email, creator_user_id, linked_at)
-                    VALUES (?, ?, ?, ?)
-                """, (lms_user_id, lms_email, creator_user_id, int(time.time())))
-                return cursor.lastrowid
-        except sqlite3.Error as e:
-            logger.error(f"Error creating LTI identity link: {e}")
+                connection.execute("BEGIN IMMEDIATE")
+                return lti_accounts.link(connection, self.table_prefix, lms_user_id, creator_user_id,
+                                         lms_email, int(time.time()))
+        except sqlite3.Error:
+            logger.error("Could not save an LMS identity link")
             return None
         finally:
             connection.close()
 
-    def get_creator_users_by_lms_identity(self, lms_user_id: str = None,
-                                           lms_email: str = None) -> List[Dict[str, Any]]:
+    def get_lti_creator_users_by_lms_user(self, lms_user_id: str) -> List[Dict[str, Any]]:
         """
-        Find Creator users matching an LMS identity.
-        Tries: 1) email match in Creator_users, 2) lti_user_id match, 3) lti_identity_links.
-        Returns list of Creator user dicts (may be multiple if in different orgs).
+        The enabled LTI creator accounts tied to an LTI 1.1 user id: those created for it
+        (Creator_users.lti_user_id) and those linked to it (lti_identity_links).
+
+        Only accounts with auth_provider 'lti_creator'. The email a launch carries identifies
+        nobody, and an account that signs in with a password takes no part in LTI endpoints,
+        whatever link was once made to it. Callers go through
+        LtiActivityManager.identify_instructor, which also applies the LMS instance.
         """
-        results = []
-        seen_ids = set()
+        if not lms_user_id:
+            return []
         connection = self.get_connection()
         if not connection:
-            return results
+            return []
         try:
             with connection:
                 cursor = connection.cursor()
-
-                # Strategy 1: Direct email match in Creator_users
-                if lms_email:
-                    cursor.execute(f"""
-                        SELECT id, organization_id, user_email, user_name, user_type, 
-                               enabled, lti_user_id, auth_provider
-                        FROM {self.table_prefix}Creator_users
-                        WHERE user_email = ? AND enabled = 1
-                    """, (lms_email,))
-                    for row in cursor.fetchall():
-                        columns = [col[0] for col in cursor.description]
-                        user = dict(zip(columns, row))
-                        if user['id'] not in seen_ids:
-                            results.append(user)
-                            seen_ids.add(user['id'])
-
-                # Strategy 2: Match by lti_user_id in Creator_users
-                if lms_user_id:
-                    cursor.execute(f"""
-                        SELECT id, organization_id, user_email, user_name, user_type,
-                               enabled, lti_user_id, auth_provider
-                        FROM {self.table_prefix}Creator_users
-                        WHERE lti_user_id = ? AND enabled = 1
-                    """, (lms_user_id,))
-                    for row in cursor.fetchall():
-                        columns = [col[0] for col in cursor.description]
-                        user = dict(zip(columns, row))
-                        if user['id'] not in seen_ids:
-                            results.append(user)
-                            seen_ids.add(user['id'])
-
-                # Strategy 3: Check lti_identity_links
-                if lms_user_id:
-                    cursor.execute(f"""
-                        SELECT cu.id, cu.organization_id, cu.user_email, cu.user_name,
-                               cu.user_type, cu.enabled, cu.lti_user_id, cu.auth_provider
-                        FROM {self.table_prefix}lti_identity_links lil
-                        JOIN {self.table_prefix}Creator_users cu ON lil.creator_user_id = cu.id
-                        WHERE lil.lms_user_id = ? AND cu.enabled = 1
-                    """, (lms_user_id,))
-                    for row in cursor.fetchall():
-                        columns = [col[0] for col in cursor.description]
-                        user = dict(zip(columns, row))
-                        if user['id'] not in seen_ids:
-                            results.append(user)
-                            seen_ids.add(user['id'])
-
-                return results
+                cursor.execute(f"""
+                    SELECT id, organization_id, user_email, user_name, user_type,
+                           enabled, lti_user_id, auth_provider
+                    FROM {self.table_prefix}Creator_users
+                    WHERE enabled = 1 AND auth_provider = 'lti_creator'
+                      AND (lti_user_id = ? OR id IN (
+                            SELECT creator_user_id FROM {self.table_prefix}lti_identity_links WHERE lms_user_id = ?))
+                    ORDER BY id
+                """, (lms_user_id, lms_user_id))
+                columns = [col[0] for col in cursor.description]
+                return [dict(zip(columns, row)) for row in cursor.fetchall()]
         except sqlite3.Error as e:
-            logger.error(f"Error finding creator users by LMS identity: {e}")
-            return results
+            logger.error(f"Error finding LTI creator users by LMS user: {e}")
+            return []
         finally:
             connection.close()
 
@@ -8351,7 +6792,7 @@ class LambDatabaseManager:
                                                creator_user_email: str) -> List[Dict[str, Any]]:
         """
         Get all published assistants accessible by a Creator user within an org.
-        Includes: owned assistants + assistants shared with them. Only published ones.
+        Includes personal work, the Teams this Creator owns and explicit shares.
         """
         connection = self.get_connection()
         if not connection:
@@ -8359,21 +6800,36 @@ class LambDatabaseManager:
         try:
             with connection:
                 cursor = connection.cursor()
-                # Published assistants owned by this user in this org
+                # Team members can edit live work. Only the owner may attach its
+                # publication to another class. Older databases have no Teams.
+                team_clause = ""
+                params = [creator_user_email, creator_user_email]
+                if cursor.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+                                  (self.table_prefix + "creator_teams",)).fetchone():
+                    team_clause = f""" OR (u.auth_provider='team' AND EXISTS (
+                        SELECT 1 FROM {self.table_prefix}team_members m
+                        JOIN {self.table_prefix}creator_teams t ON t.id=m.team_id
+                        JOIN {self.table_prefix}Creator_users person ON person.id=m.creator_user_id
+                        WHERE m.team_id=u.id AND t.organization_id=a.organization_id
+                          AND (m.role='owner' OR m.co_owner=1) AND m.removed_at IS NULL
+                          AND person.id=? AND person.user_email=? AND person.enabled=1
+                          AND person.organization_id=t.organization_id))"""
+                    params.extend([creator_user_id, creator_user_email])
+                params.append(organization_id)
                 cursor.execute(f"""
                     SELECT a.id, a.name, a.description, a.owner,
                            ap.oauth_consumer_name, ap.group_id, ap.group_name,
-                           'owned' as access_type,
+                           CASE WHEN a.owner=? THEN 'owned' ELSE 'team' END AS access_type,
                            a.api_callback,
                            u.user_name AS owner_name
                     FROM {self.table_prefix}assistants a
                     JOIN {self.table_prefix}assistant_publish ap ON a.id = ap.assistant_id
                     LEFT JOIN {self.table_prefix}Creator_users u ON u.user_email = a.owner
-                    WHERE a.owner = ? AND a.organization_id = ?
+                    WHERE (a.owner = ? {team_clause}) AND a.organization_id = ?
                           AND ap.oauth_consumer_name IS NOT NULL
                           AND ap.oauth_consumer_name != 'null'
                     ORDER BY a.name
-                """, (creator_user_email, organization_id))
+                """, params)
                 columns = [col[0] for col in cursor.description]
                 owned = [dict(zip(columns, row)) for row in cursor.fetchall()]
 
@@ -8432,120 +6888,6 @@ class LambDatabaseManager:
         return meta.get("rag_processor") == "rubric_rag"
 
     # ------------------------------------------------------------------ #
-    #  API keys — per-creator keys for the OpenAI-compatible facade       #
-    # ------------------------------------------------------------------ #
-
-    def create_api_key(self, key_hash: str, key_prefix: str,
-                       creator_user_id: int, organization_id: int,
-                       label: Optional[str] = None,
-                       expires_at: Optional[int] = None) -> Optional[int]:
-        """Store a new API key (hash only). Returns the new row id, or None."""
-        connection = self.get_connection()
-        if not connection:
-            return None
-        try:
-            with connection:
-                cursor = connection.cursor()
-                now = int(time.time())
-                cursor.execute(f"""
-                    INSERT INTO {self.table_prefix}api_keys
-                        (key_hash, key_prefix, creator_user_id, organization_id,
-                         label, status, created_at, expires_at)
-                    VALUES (?, ?, ?, ?, ?, 'active', ?, ?)
-                """, (key_hash, key_prefix, creator_user_id, organization_id,
-                      label, now, expires_at))
-                return cursor.lastrowid
-        except sqlite3.Error as e:
-            logger.error(f"Error creating api key: {e}")
-            return None
-        finally:
-            connection.close()
-
-    def get_api_key_by_hash(self, key_hash: str) -> Optional[Dict[str, Any]]:
-        """Look up an API key by its hash. Returns the full row (incl. status
-        and expiry) or None; callers must check status/expiry themselves."""
-        connection = self.get_connection()
-        if not connection:
-            return None
-        try:
-            with connection:
-                cursor = connection.cursor()
-                cursor.execute(f"""
-                    SELECT id, key_hash, key_prefix, creator_user_id, organization_id,
-                           label, status, created_at, last_used_at, expires_at
-                    FROM {self.table_prefix}api_keys
-                    WHERE key_hash = ?
-                """, (key_hash,))
-                row = cursor.fetchone()
-                if not row:
-                    return None
-                cols = [c[0] for c in cursor.description]
-                return dict(zip(cols, row))
-        except sqlite3.Error as e:
-            logger.error(f"Error looking up api key: {e}")
-            return None
-        finally:
-            connection.close()
-
-    def list_api_keys_for_user(self, creator_user_id: int) -> List[Dict[str, Any]]:
-        """List a user's API keys — metadata only, never the hash."""
-        connection = self.get_connection()
-        if not connection:
-            return []
-        try:
-            with connection:
-                cursor = connection.cursor()
-                cursor.execute(f"""
-                    SELECT id, key_prefix, label, status, created_at, last_used_at, expires_at
-                    FROM {self.table_prefix}api_keys
-                    WHERE creator_user_id = ?
-                    ORDER BY created_at DESC
-                """, (creator_user_id,))
-                cols = [c[0] for c in cursor.description]
-                return [dict(zip(cols, row)) for row in cursor.fetchall()]
-        except sqlite3.Error as e:
-            logger.error(f"Error listing api keys: {e}")
-            return []
-        finally:
-            connection.close()
-
-    def revoke_api_key(self, key_id: int, creator_user_id: int) -> bool:
-        """Revoke a key, scoped to its owner (so a user can't revoke another's)."""
-        connection = self.get_connection()
-        if not connection:
-            return False
-        try:
-            with connection:
-                cursor = connection.cursor()
-                cursor.execute(f"""
-                    UPDATE {self.table_prefix}api_keys
-                    SET status = 'revoked'
-                    WHERE id = ? AND creator_user_id = ?
-                """, (key_id, creator_user_id))
-                return cursor.rowcount > 0
-        except sqlite3.Error as e:
-            logger.error(f"Error revoking api key: {e}")
-            return False
-        finally:
-            connection.close()
-
-    def touch_api_key(self, key_id: int) -> None:
-        """Record last-used time. Best-effort; failures are non-fatal."""
-        connection = self.get_connection()
-        if not connection:
-            return
-        try:
-            with connection:
-                cursor = connection.cursor()
-                cursor.execute(f"""
-                    UPDATE {self.table_prefix}api_keys SET last_used_at = ? WHERE id = ?
-                """, (int(time.time()), key_id))
-        except sqlite3.Error as e:
-            logger.error(f"Error touching api key: {e}")
-        finally:
-            connection.close()
-
-    # ------------------------------------------------------------------ #
     #  User Profile — aggregated overview of a user's resources           #
     # ------------------------------------------------------------------ #
 
@@ -8582,7 +6924,7 @@ class LambDatabaseManager:
                     LEFT JOIN {self.table_prefix}organizations o ON u.organization_id = o.id
                     LEFT JOIN {self.table_prefix}organization_roles r 
                         ON r.user_id = u.id AND r.organization_id = u.organization_id
-                    WHERE u.id = ?
+                    WHERE u.id = ? AND COALESCE(u.auth_provider, 'password') != 'team'
                 """, (user_id,))
 
                 row = cursor.fetchone()

@@ -5,23 +5,25 @@ Direct business logic layer - no HTTP proxying.
 
 import logging
 import json
-import io
 import re
 from urllib.parse import quote
-from typing import Dict, List, Optional, Any
+from typing import Dict, Optional, Any, Literal
+from pydantic import BaseModel, Field
 from datetime import datetime
 
-from fastapi import APIRouter, HTTPException, Depends, Query, Form, UploadFile, File, Request, Security
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from fastapi import APIRouter, HTTPException, Depends, Query, Form, UploadFile, File, Request
+from fastapi.security import HTTPBearer
 # Note: Security is kept for backward compat but get_current_creator_user now uses AuthContext
-from fastapi.responses import StreamingResponse, JSONResponse, Response
+from fastapi.responses import JSONResponse, Response
 
-from .user_creator import UserCreatorManager
 
 # Import business logic functions
+from lamb.creation_request import CreationRequest
 from lamb.evaluaitor import rubric_service
+from lamb.evaluaitor.rubric_database import RubricChanged
 from lamb.evaluaitor.ai_generator import generate_rubric_ai
-from lamb.auth_context import AuthContext, get_auth_context
+from creator_interface.request_data import invalid, read_object, text_fields
+from lamb.auth_context import allows_organization_shares, AuthContext, get_auth_context
 
 # Initialize security context for dependency injection
 security = HTTPBearer()
@@ -78,6 +80,7 @@ async def create_rubric(
         }
 
         # Call business logic function
+        creation = CreationRequest.read(request, creator_user, 'rubric.create', [title, description, metadata, scoringType, maxScore, criteria_data])
         result = rubric_service.create_rubric_logic(
             title=title,
             description=description,
@@ -86,13 +89,17 @@ async def create_rubric(
             scoring_type=scoringType,
             max_score=maxScore,
             user_email=creator_user['email'],
-            organization_id=creator_user.get('organization_id', 1)
+            organization_id=creator_user.get('organization_id', 1),
+            **({'creation': creation} if creation else {})
         )
-
+        from lamb.teams.workspace import created
+        created(getattr(request.state, "team_auth", None), (result.get("rubric") or {}).get("rubric_id"))
         return result
 
     except json.JSONDecodeError:
         raise HTTPException(status_code=400, detail="Invalid criteria JSON")
+    except HTTPException:
+        raise
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
     except Exception as e:
@@ -100,157 +107,71 @@ async def create_rubric(
         raise HTTPException(status_code=500, detail="Failed to create rubric")
 
 
+class RubricListQuery(BaseModel):
+    limit: int = Field(10, ge=1, le=100)
+    offset: int = Field(0, ge=0, lt=2**63)
+    subject: Optional[str] = Field(None, max_length=256)
+    grade_level: Optional[str] = Field(None, max_length=256)
+    search: Optional[str] = Field(None, max_length=256)
+    is_shared: Optional[bool] = None
+    sort_by: Optional[Literal["name", "created_at", "updated_at"]] = None
+    sort_order: Literal["asc", "desc"] = "desc"
+    page_info: bool = False
+
+
 @router.get("")
-async def list_rubrics(
-    request: Request,
-    limit: int = Query(10, ge=1, le=100),
-    offset: int = Query(0, ge=0),
-    subject: Optional[str] = Query(None),
-    grade_level: Optional[str] = Query(None),
-    search: Optional[str] = Query(None),
-    tab: str = Query("my", description="Tab: 'my' or 'templates'"),
+def list_rubrics(
+    tab: Literal["my", "templates"] = "my",
+    query: RubricListQuery = Depends(),
     auth: AuthContext = Depends(get_auth_context)
 ):
-    """
-    List rubrics (my rubrics or public templates)
-
-    GET /creator/rubrics?tab=my|templates
-    """
-    try:
-        creator_user = auth.user
-
-        if tab == "templates":
-            # Get public rubrics from organization
-            result = rubric_service.list_public_rubrics_logic(
-                organization_id=creator_user.get('organization_id', 1),
-                limit=limit,
-                offset=offset,
-                subject=subject,
-                grade_level=grade_level,
-                search=search
-            )
-        else:
-            # Get user's own rubrics
-            result = rubric_service.list_rubrics_logic(
-                user_email=creator_user['email'],
-                limit=limit,
-                offset=offset,
-                subject=subject,
-                grade_level=grade_level,
-                search=search
-            )
-
-        return result
-
-    except Exception as e:
-        logger.error(f"Error listing rubrics: {e}")
-        raise HTTPException(status_code=500, detail="Failed to list rubrics")
+    """Filter owned rubrics or the public gallery. The name sort uses the rubric title."""
+    if tab == "templates":
+        return list_public_rubrics(query=query, auth=auth)
+    return rubric_service.list_rubrics_logic(user_email=auth.user["email"], **query.model_dump())
 
 
 @router.get("/public")
-async def list_public_rubrics(
-    request: Request,
-    limit: int = Query(10, ge=1, le=100),
-    offset: int = Query(0, ge=0),
-    subject: Optional[str] = Query(None),
-    grade_level: Optional[str] = Query(None),
-    search: Optional[str] = Query(None),
+def list_public_rubrics(
+    query: RubricListQuery = Depends(),
     auth: AuthContext = Depends(get_auth_context)
 ):
-    """
-    List public rubrics (templates)
-
-    GET /creator/rubrics/public
-    """
-    try:
-        creator_user = auth.user
-
-        # Get user's organization
-        organization_id = creator_user.get('organization_id')
-        if not organization_id:
-            raise HTTPException(status_code=400, detail="User not associated with an organization")
-
-        # Call business logic
-        result = rubric_service.list_public_rubrics_logic(
-            organization_id=organization_id,
-            limit=limit,
-            offset=offset,
-            subject=subject,
-            grade_level=grade_level,
-            search=search
-        )
-
-        return result
-
-    except Exception as e:
-        logger.error(f"Error listing public rubrics: {e}")
-        raise HTTPException(status_code=500, detail="Failed to list public rubrics")
+    """Public rubrics from the current organization and the system gallery."""
+    organization_id = auth.user.get("organization_id")
+    if not organization_id:
+        raise HTTPException(status_code=400, detail="User not associated with an organization")
+    return rubric_service.list_public_rubrics_logic(
+        organization_id=organization_id, include_organization=allows_organization_shares(auth), **query.model_dump())
 
 
 @router.get("/accessible")
-async def get_accessible_rubrics(
-    request: Request,
+def get_accessible_rubrics(
     limit: int = Query(50, ge=1, le=200),
-    search: Optional[str] = Query(None),
+    search: Optional[str] = Query(None, max_length=256),
+    offset: int = Query(0, ge=0, lt=2**63),
+    page_info: bool = Query(False),
+    selected_id: Optional[str] = Query(None, max_length=128),
+    sort_by: Literal["name", "created_at", "updated_at"] = Query("updated_at"),
+    sort_order: Literal["asc", "desc"] = Query("desc"),
     auth: AuthContext = Depends(get_auth_context)
 ):
-    """
-    Get all rubrics accessible to the user (owned + public in org)
-    Used for assistant rubric selection.
-
-    GET /creator/rubrics/accessible
-    """
+    """List rubrics an assistant may use. Enable page_info for one searchable page and the saved selection."""
+    organization_id = auth.user.get("organization_id")
+    if not organization_id:
+        raise HTTPException(400, "User not associated with an organization")
+    if not page_info and (offset or selected_id or sort_by != "updated_at" or sort_order != "desc"):
+        raise HTTPException(422, "Set page_info=true for paging, sorting or a saved selection")
     try:
-        creator_user = auth.user
-
-        # Get user's rubrics (empty list if none)
-        try:
-            my_rubrics = rubric_service.list_rubrics_logic(
-                user_email=creator_user['email'],
-                limit=limit,
-                offset=0,
-                search=search
-            )
-        except Exception as e:
-            logger.warning(f"Error listing user rubrics: {e}")
-            my_rubrics = {"rubrics": [], "total": 0}
-
-        # Get public rubrics (empty list if none)
-        try:
-            public_rubrics = rubric_service.list_public_rubrics_logic(
-                organization_id=creator_user.get('organization_id', 1),
-                limit=limit,
-                offset=0,
-                search=search
-            )
-        except Exception as e:
-            logger.warning(f"Error listing public rubrics: {e}")
-            public_rubrics = {"rubrics": [], "total": 0}
-
-        # Combine and deduplicate by rubric_id
-        all_rubrics = my_rubrics.get('rubrics', [])
-        seen_ids = {r.get('rubric_id') for r in all_rubrics if r.get('rubric_id')}
-        
-        for rubric in public_rubrics.get('rubrics', []):
-            rubric_id = rubric.get('rubric_id')
-            if rubric_id and rubric_id not in seen_ids:
-                all_rubrics.append(rubric)
-                seen_ids.add(rubric_id)
-
-        return {
-            "rubrics": all_rubrics,
-            "total": len(all_rubrics)
-        }
-
+        return rubric_service.accessible_rubrics(
+            auth.user["email"], organization_id, limit=limit, search=search, offset=offset,
+            sort_by=sort_by, sort_order=sort_order, page_info=page_info, selected_id=selected_id,
+            include_organization=allows_organization_shares(auth)
+        )
     except HTTPException:
         raise
-    except Exception as e:
-        logger.error(f"Error getting accessible rubrics: {e}", exc_info=True)
-        # Return empty list instead of error for better UX
-        return {
-            "rubrics": [],
-            "total": 0
-        }
+    except Exception as exc:
+        logger.exception("Could not load the assistant rubric picker")
+        raise HTTPException(503, "Unable to load available rubrics. Try again.") from exc
 
 
 @router.get("/{rubric_id}")
@@ -337,11 +258,14 @@ async def update_rubric(
             criteria=criteria_data,
             scoring_type=scoringType,
             max_score=maxScore,
-            user_email=creator_user['email']
+            user_email=creator_user['email'],
+            expected_revision=submitted.get("revision", existing_rubric.get("revision")),
         )
 
         return result
 
+    except RubricChanged as exc:
+        raise HTTPException(409, detail=str(exc)) from exc
     except json.JSONDecodeError:
         raise HTTPException(status_code=400, detail="Invalid criteria JSON")
     except ValueError as e:
@@ -453,6 +377,7 @@ async def delete_rubric(
 
 @router.post("/{rubric_id}/duplicate")
 async def duplicate_rubric(
+    request: Request,
     rubric_id: str,
     creator_user: Dict[str, Any] = Depends(get_current_creator_user)
 ):
@@ -462,14 +387,19 @@ async def duplicate_rubric(
     POST /creator/rubrics/{rubric_id}/duplicate
     """
     try:
+        creation = CreationRequest.read(request, creator_user, 'rubric.duplicate', rubric_id)
         result = rubric_service.duplicate_rubric_logic(
             rubric_id=rubric_id,
             user_email=creator_user['email'],
-            organization_id=creator_user.get('organization_id', 1)
+            organization_id=creator_user.get('organization_id', 1),
+            **({'creation': creation} if creation else {})
         )
-
+        from lamb.teams.workspace import created
+        created(getattr(request.state, "team_auth", None), (result.get("rubric") or {}).get("rubric_id"))
         return result
 
+    except HTTPException:
+        raise
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
     except Exception as e:
@@ -481,6 +411,7 @@ async def duplicate_rubric(
 
 @router.post("/import")
 async def import_rubric(
+    request: Request,
     file: UploadFile = File(...),
     creator_user: Dict[str, Any] = Depends(get_current_creator_user)
 ):
@@ -493,15 +424,21 @@ async def import_rubric(
         # Read file content
         content = await file.read()
 
+        import hashlib
+        creation = CreationRequest.read(request, creator_user, 'rubric.import', [file.filename, hashlib.sha256(content).hexdigest()])
         result = rubric_service.import_rubric_logic(
             file_content=content,
             filename=file.filename,
             user_email=creator_user['email'],
-            organization_id=creator_user.get('organization_id', 1)
+            organization_id=creator_user.get('organization_id', 1),
+            **({'creation': creation} if creation else {})
         )
-
+        from lamb.teams.workspace import created
+        created(getattr(request.state, "team_auth", None), (result.get("rubric") or {}).get("rubric_id"))
         return result
 
+    except HTTPException:
+        raise
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
     except Exception as e:
@@ -611,23 +548,28 @@ async def ai_generate_rubric(request: Request, auth: AuthContext = Depends(get_a
         creator_user = auth.user
 
         # Parse JSON body
-        body = await request.json()
+        body = await read_object(request)
+        text_fields(body, "prompt", "language")
+        if body.get("model") is not None:
+            text_fields(body, "model")
         prompt = body.get('prompt')
         language = body.get('language', 'en')
         model = body.get('model')
         
-        if not prompt:
-            raise HTTPException(status_code=400, detail="Prompt is required")
+        if not prompt or not prompt.strip():
+            invalid("prompt", "Provide instructions for generating the rubric.")
 
-        # Call AI generator directly
-        result = generate_rubric_ai(
-            user_prompt=prompt,
-            user_email=creator_user['email'],
-            language=language,
-            model=model
-        )
+        def generate():
+            return generate_rubric_ai(user_prompt=prompt, user_email=creator_user['email'],
+                                      language=language, model=model)
 
-        return result
+        creation = CreationRequest.read(request, creator_user, 'rubric.generate', [prompt, language, model])
+        if creation is None:
+            return generate()
+        from lamb.database_manager import LambDatabaseManager
+        from lamb.evaluaitor.drafts import generate_once
+        from starlette.concurrency import run_in_threadpool
+        return await run_in_threadpool(generate_once, LambDatabaseManager(), creation, generate)
 
     except HTTPException:
         raise
@@ -637,41 +579,49 @@ async def ai_generate_rubric(request: Request, auth: AuthContext = Depends(get_a
 
 
 @router.post("/{rubric_id}/ai-modify")
-async def ai_modify_rubric(
+def ai_modify_rubric(
+    request: Request,
     rubric_id: str,
     prompt: str = Form(..., min_length=10, max_length=1000),
     creator_user: Dict[str, Any] = Depends(get_current_creator_user)
 ):
-    """
-    Modify an existing rubric using AI
+    """Preview a revision of an accessible saved rubric. The usual PUT saves it."""
+    from lamb.evaluaitor.ai_generator import AIRubricGenerator
 
-    POST /creator/rubrics/{rubric_id}/ai-modify
-    """
+    # This route uses a blocking model client, so FastAPI runs it in a worker.
+    instruction = prompt.strip()
+    if len(instruction) < 10:
+        raise HTTPException(status_code=422, detail="Provide at least 10 characters of instructions")
     try:
-        # Get existing rubric
-        rubric = rubric_service.get_rubric_logic(
-            rubric_id=rubric_id,
-            user_email=creator_user['email']
-        )
+        rubric = rubric_service.get_rubric_logic(rubric_id, creator_user["email"])
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Rubric not found or access denied") from None
+    if not rubric:
+        raise HTTPException(status_code=404, detail="Rubric not found or access denied")
 
-        if not rubric:
-            raise HTTPException(status_code=404, detail="Rubric not found or access denied")
+    creation = CreationRequest.read(request, creator_user, 'rubric.modify', [rubric_id, instruction])
+    if creation:
+        from lamb.database_manager import LambDatabaseManager
+        from lamb.evaluaitor.drafts import generate_once
+        from lamb.evaluaitor.rubric_revision import validated_revision
 
-        # Import AI modifier
-        from lamb.evaluaitor.ai_generator import modify_rubric_ai
-        
-        # Modify rubric with AI
-        result = modify_rubric_ai(
-            rubric_id=rubric_id,
-            modification_prompt=prompt,
-            user_email=creator_user['email']
-        )
+        def preview():
+            # Report a failure as a result. The number then stays settled and the next try uses a new one.
+            try:
+                return AIRubricGenerator(creator_user["email"]).preview_revision(rubric, instruction)
+            except Exception as exc:
+                logger.warning("Rubric revision failed (%s)", type(exc).__name__)
+                return {"success": False, "error": "Could not generate a valid rubric revision"}
 
-        return result
+        return generate_once(LambDatabaseManager(), creation, preview,
+                             reopen=lambda draft, explanation: validated_revision(rubric, draft, explanation))
 
-    except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
-    except Exception as e:
-        logger.error(f"Error modifying rubric {rubric_id} with AI: {e}")
-        raise HTTPException(status_code=500, detail=f"Failed to modify rubric with AI: {str(e)}")
-
+    try:
+        generator = AIRubricGenerator(creator_user["email"])
+    except Exception:
+        raise HTTPException(status_code=503, detail="Rubric generation unavailable") from None
+    try:
+        return generator.preview_revision(rubric, instruction)
+    except Exception as exc:
+        logger.warning("Rubric revision failed (%s)", type(exc).__name__)
+        raise HTTPException(status_code=502, detail="Could not generate a valid rubric revision") from None

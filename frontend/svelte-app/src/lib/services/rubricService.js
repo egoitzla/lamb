@@ -1,3 +1,5 @@
+import { postCreation } from './creationRequest';
+import { activeToken } from '$lib/session/team';
 import { browser } from '$app/environment';
 // Routed through apiFetch so 401 triggers global session recovery (#352).
 import { apiFetch } from '$lib/services/apiClient';
@@ -35,131 +37,83 @@ async function authenticatedFetch(url, options = {}) {
 
 /**
  * @typedef {Object} RubricData - The complete rubric JSON structure
- * @property {string} rubricId - Unique identifier
+ * @property {string} [rubricId] - Present for an existing rubric
  * @property {string} title - Rubric title
  * @property {string} description - Rubric description
- * @property {Object} metadata - Rubric metadata
- * @property {Array} criteria - Array of criterion objects
- * @property {string} scoringType - Type of scoring (points, percentage, etc.)
- * @property {number} maxScore - Maximum possible score
+ * @property {{subject?: string, gradeLevel?: string, createdAt?: string, modifiedAt?: string}} metadata - Rubric metadata
+ * @property {import('$lib/stores/rubricStore.svelte.js').Criterion[]} criteria - Criterion rows
+ * @property {string} [scoringType] - Type of scoring (points, percentage, etc.)
+ * @property {number} [maxScore] - Maximum possible score
  */
 
 /**
- * Fetch all rubrics for the current user
- * @param {number} [limit=10] - Number of rubrics per page
- * @param {number} [offset=0] - Offset for pagination
- * @param {Object} [filters={}] - Optional filters (subject, gradeLevel, etc.)
- * @returns {Promise<{rubrics: Rubric[], total: number}>}
- * @throws {Error} If not authenticated or fetch fails
+ * @typedef {object} RubricListRow
+ * @property {number} id
+ * @property {string} rubric_id
+ * @property {string} title
+ * @property {string} [description]
+ * @property {boolean | number} is_public
+ * @property {boolean | number} is_showcase
+ * @property {number} updated_at
+ * @property {string} [subject]
+ * @property {string} [gradeLevel]
+ * @property {{metadata?: {subject?: string, gradeLevel?: string}}} [rubric_data]
  */
-export async function fetchRubrics(limit = 10, offset = 0, filters = {}) {
-    if (!browser) {
-        throw new Error('fetchRubrics called outside browser context');
-    }
-    const token = localStorage.getItem('userToken');
-    if (!token) {
-        throw new Error('Not authenticated');
-    }
 
-    // Build query parameters
-    const params = new URLSearchParams({
-        limit: limit.toString(),
-        offset: offset.toString()
-    });
-
-    // Add filters if provided
-    Object.entries(filters).forEach(([key, value]) => {
+/**
+ * The two rubric lists share the same page contract. An invalid reply must
+ * never be displayed as an empty collection or passed to the keyed table.
+ * @param {string} path
+ * @param {number} limit
+ * @param {number} offset
+ * @param {Record<string, unknown>} filters
+ * @param {AbortSignal} [signal]
+ * @returns {Promise<{rubrics: RubricListRow[], total: number}>}
+ */
+async function rubricPage(path, limit, offset, filters, signal) {
+    if (!browser) throw new Error('Rubrics require a browser');
+    const token = activeToken();
+    if (!token) throw new Error('Not authenticated');
+    const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+    for (const [key, value] of Object.entries(filters)) {
         if (value !== undefined && value !== null && value !== '') {
-            params.append(key, value.toString());
+            params.append(key, String(value));
         }
-    });
-
-    const apiUrl = `/rubrics?${params}`;
-    console.log('Fetching rubrics from:', apiUrl);
-
-    const response = await apiFetch(apiUrl, {
-        headers: {
-            'Authorization': `Bearer ${token}`,
-            'Content-Type': 'application/json'
-        }
-    });
-
-    if (!response.ok) {
-        let errorDetail = 'Failed to fetch rubrics';
-        try {
-            const error = await response.json();
-            errorDetail = error?.detail || errorDetail;
-        } catch (e) {
-            // Ignore if response is not JSON
-        }
-        console.error('API error response status:', response.status, 'Detail:', errorDetail);
-        throw new Error(errorDetail);
     }
 
+    const response = await apiFetch(`${path}?${params}`, {
+        headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
+        signal
+    });
+    if (!response.ok) throw new Error('Failed to fetch rubrics');
     const data = await response.json();
+    if (data?.limit !== limit || data.offset !== offset ||
+        !Number.isSafeInteger(data.total) || data.total < 0 ||
+        !Array.isArray(data.rubrics) ||
+        data.rubrics.length !== Math.max(0, Math.min(limit, data.total - offset))) {
+        throw new Error('Invalid rubric page');
+    }
 
-    // Return expected structure
-    return {
-        rubrics: Array.isArray(data?.rubrics) ? data.rubrics : [],
-        total: typeof data?.total === 'number' ? data.total : 0
-    };
+    const keys = new Set();
+    for (const row of data.rubrics) {
+        if (!Number.isSafeInteger(row?.id) || keys.has(row.id) ||
+            typeof row.rubric_id !== 'string' || !row.rubric_id.trim() ||
+            typeof row.title !== 'string') {
+            throw new Error('Invalid rubric row');
+        }
+        keys.add(row.id);
+    }
+    return { rubrics: data.rubrics, total: data.total };
 }
 
-/**
- * Fetch public rubrics in the organization
- * @param {number} [limit=10] - Number of rubrics per page
- * @param {number} [offset=0] - Offset for pagination
- * @param {Object} [filters={}] - Optional filters
- * @returns {Promise<{rubrics: Rubric[], total: number}>}
- * @throws {Error} If not authenticated or fetch fails
- */
-export async function fetchPublicRubrics(limit = 10, offset = 0, filters = {}) {
-    if (!browser) {
-        throw new Error('fetchPublicRubrics called outside browser context');
-    }
-    const token = localStorage.getItem('userToken');
-    if (!token) {
-        throw new Error('Not authenticated');
-    }
+/** @param {AbortSignal} [signal] */
+export function fetchRubrics(limit = 10, offset = 0, filters = {}, signal = undefined) {
+    return rubricPage('/rubrics', limit, offset, filters, signal);
+}
 
-    const params = new URLSearchParams({
-        limit: limit.toString(),
-        offset: offset.toString()
-    });
-
-    Object.entries(filters).forEach(([key, value]) => {
-        if (value !== undefined && value !== null && value !== '') {
-            params.append(key, value.toString());
-        }
-    });
-
-    const apiUrl = `/rubrics/public?${params}`;
-    console.log('Fetching public rubrics from:', apiUrl);
-
-    const response = await apiFetch(apiUrl, {
-        headers: {
-            'Authorization': `Bearer ${token}`,
-            'Content-Type': 'application/json'
-        }
-    });
-
-    if (!response.ok) {
-        let errorDetail = 'Failed to fetch public rubrics';
-        try {
-            const error = await response.json();
-            errorDetail = error?.detail || errorDetail;
-        } catch (e) {
-            // Ignore
-        }
-        console.error('API error response status:', response.status, 'Detail:', errorDetail);
-        throw new Error(errorDetail);
-    }
-
-    const data = await response.json();
-    return {
-        rubrics: Array.isArray(data?.rubrics) ? data.rubrics : [],
-        total: typeof data?.total === 'number' ? data.total : 0
-    };
+/** @param {AbortSignal} [signal] */
+export function fetchPublicRubrics(limit = 10, offset = 0, filters = {}, signal = undefined) {
+    return rubricPage('/rubrics/public', limit, offset, filters, signal);
 }
 
 /**
@@ -171,7 +125,7 @@ export async function fetchShowcaseRubrics() {
     if (!browser) {
         throw new Error('fetchShowcaseRubrics called outside browser context');
     }
-    const token = localStorage.getItem('userToken');
+    const token = activeToken();
     if (!token) {
         throw new Error('Not authenticated');
     }
@@ -203,16 +157,39 @@ export async function fetchShowcaseRubrics() {
 }
 
 /**
+ * A single read or update returns the stored row. A new copy wraps it in a receipt.
+ * The outer ID is authoritative because a duplicate can carry the old ID inside its JSON.
+ * @typedef {{revision?: string, rubric_id?: string, rubricId?: string, rubric_data?: RubricData|string, rubricData?: RubricData|string, success?: boolean}} RubricRow
+ * @param {RubricRow} row
+ * @param {string} expectedId
+ * @returns {RubricData | null}
+ */
+export function editorRubric(row, expectedId) {
+    if (!expectedId || !row || row.success === false || (row.rubric_id ?? row.rubricId) !== expectedId) return null;
+    let document = row.rubric_data ?? row.rubricData;
+    if (typeof document === 'string') {
+        try { document = JSON.parse(document); }
+        catch { return null; }
+    }
+    if (!document || typeof document !== 'object' || typeof document.title !== 'string'
+        || !Array.isArray(document.criteria)
+        || document.criteria.some(criterion => !criterion || !Array.isArray(criterion.levels)
+            || criterion.levels.some(level => !level || typeof level !== 'object'))) return null;
+    return { ...document, rubricId: expectedId, metadata: document.metadata ?? {} };
+}
+
+/**
  * Fetch a single rubric by ID
  * @param {string} rubricId - The rubric ID
- * @returns {Promise<Rubric>} The rubric details
+ * @param {AbortSignal} [signal] - Cancels work for an editor that has closed
+ * @returns {Promise<RubricRow>} The stored rubric
  * @throws {Error} If not authenticated, not found, or fetch fails
  */
-export async function fetchRubric(rubricId) {
+export async function fetchRubric(rubricId, signal) {
     if (!browser) {
         throw new Error('fetchRubric called outside browser context');
     }
-    const token = localStorage.getItem('userToken');
+    const token = activeToken();
     if (!token) {
         throw new Error('Not authenticated');
     }
@@ -221,6 +198,7 @@ export async function fetchRubric(rubricId) {
     console.log('Fetching rubric from:', apiUrl);
 
     const response = await apiFetch(apiUrl, {
+        signal,
         headers: {
             'Authorization': `Bearer ${token}`,
             'Content-Type': 'application/json'
@@ -243,16 +221,35 @@ export async function fetchRubric(rubricId) {
 }
 
 /**
+ * The API wraps the saved row. Older responses used a top-level ID.
+ * @typedef {{rubric_id?: string, rubricId?: string, id?: string|number}} RubricIdentity
+ * @typedef {RubricIdentity & {success?: boolean, rubric?: RubricIdentity, error?: string}} RubricReceipt
+ * @param {RubricReceipt} result
+ */
+export function savedRubricId(result) {
+    if (result?.success === false) return undefined;
+    const row = result?.rubric ?? result;
+    return row?.rubric_id || row?.rubricId || result?.rubricId || (typeof row?.id === 'string' ? row.id : undefined);
+}
+
+/** @param {RubricReceipt} result */
+function validReceipt(result) {
+    const id = savedRubricId(result);
+    return typeof id === 'string' && id.trim().length > 0;
+}
+
+/**
  * Create a new rubric
  * @param {RubricData} rubricData - The rubric data to create
- * @returns {Promise<Rubric>} The created rubric
+ * @param {AbortSignal} [signal] - Cancels work for an editor that has closed
+ * @returns {Promise<RubricReceipt>} The created rubric receipt
  * @throws {Error} If not authenticated or creation fails
  */
-export async function createRubric(rubricData) {
+export async function createRubric(rubricData, signal) {
     if (!browser) {
         throw new Error('createRubric called outside browser context');
     }
-    const token = localStorage.getItem('userToken');
+    const token = activeToken();
     if (!token) {
         throw new Error('Not authenticated');
     }
@@ -264,48 +261,35 @@ export async function createRubric(rubricData) {
     formData.append('subject', rubricData.metadata?.subject || '');
     formData.append('gradeLevel', rubricData.metadata?.gradeLevel || '');
     formData.append('scoringType', rubricData.scoringType || 'points');
-    formData.append('maxScore', (rubricData.maxScore || 100).toString());
+    formData.append('maxScore', (rubricData.maxScore ?? 100).toString());
     formData.append('criteria', JSON.stringify(rubricData.criteria || []));
 
     const apiUrl = '/rubrics';
     console.log('Creating rubric at:', apiUrl);
 
-    const response = await apiFetch(apiUrl, {
-        method: 'POST',
+    return postCreation(apiUrl, {
+        signal,
         headers: {
             'Authorization': `Bearer ${token}`
             // Don't set Content-Type for FormData, let browser set it
         },
         body: formData
-    });
-
-    if (!response.ok) {
-        let errorDetail = 'Failed to create rubric';
-        try {
-            const error = await response.json();
-            errorDetail = error?.detail || errorDetail;
-        } catch (e) {
-            // Ignore
-        }
-        console.error('API error response status:', response.status, 'Detail:', errorDetail);
-        throw new Error(errorDetail);
-    }
-
-    return await response.json();
+    }, result => validReceipt(result));
 }
 
 /**
  * Update an existing rubric
  * @param {string} rubricId - The rubric ID to update
- * @param {RubricData} rubricData - The updated rubric data
- * @returns {Promise<Rubric>} The updated rubric
+ * @param {RubricData & {revision?: string}} rubricData - The updated rubric data
+ * @param {AbortSignal} [signal] - Cancels work for an editor that has closed
+ * @returns {Promise<RubricRow>} The stored rubric
  * @throws {Error} If not authenticated, not owner, or update fails
  */
-export async function updateRubric(rubricId, rubricData) {
+export async function updateRubric(rubricId, rubricData, signal) {
     if (!browser) {
         throw new Error('updateRubric called outside browser context');
     }
-    const token = localStorage.getItem('userToken');
+    const token = activeToken();
     if (!token) {
         throw new Error('Not authenticated');
     }
@@ -317,15 +301,17 @@ export async function updateRubric(rubricId, rubricData) {
     formData.append('subject', rubricData.metadata?.subject || '');
     formData.append('gradeLevel', rubricData.metadata?.gradeLevel || '');
     formData.append('scoringType', rubricData.scoringType || 'points');
-    formData.append('maxScore', (rubricData.maxScore || 100).toString());
+    formData.append('maxScore', (rubricData.maxScore ?? 100).toString());
 
     // Keep IDs in criteria (backend validator requires them)
     formData.append('criteria', JSON.stringify(rubricData.criteria || []));
 
+    if (rubricData.revision) formData.append('revision', rubricData.revision);
     const apiUrl = `/rubrics/${rubricId}`;
     console.log('Updating rubric at:', apiUrl);
 
     const response = await apiFetch(apiUrl, {
+        signal,
         method: 'PUT',
         headers: {
             'Authorization': `Bearer ${token}`
@@ -334,6 +320,7 @@ export async function updateRubric(rubricId, rubricData) {
     });
 
     if (!response.ok) {
+        if (response.status === 409) throw Object.assign(new Error('Rubric changed'), {status: 409});
         let errorDetail = `Failed to update rubric with ID ${rubricId}`;
         try {
             const error = await response.json();
@@ -358,7 +345,7 @@ export async function deleteRubric(rubricId) {
     if (!browser) {
         throw new Error('deleteRubric called outside browser context');
     }
-    const token = localStorage.getItem('userToken');
+    const token = activeToken();
     if (!token) {
         throw new Error('Not authenticated');
     }
@@ -391,14 +378,14 @@ export async function deleteRubric(rubricId) {
 /**
  * Duplicate a rubric
  * @param {string} rubricId - The rubric ID to duplicate
- * @returns {Promise<Rubric>} The new duplicated rubric
+ * @returns {Promise<RubricReceipt>} The saved copy and its row ID
  * @throws {Error} If not authenticated or duplication fails
  */
 export async function duplicateRubric(rubricId) {
     if (!browser) {
         throw new Error('duplicateRubric called outside browser context');
     }
-    const token = localStorage.getItem('userToken');
+    const token = activeToken();
     if (!token) {
         throw new Error('Not authenticated');
     }
@@ -406,26 +393,11 @@ export async function duplicateRubric(rubricId) {
     const apiUrl = `/rubrics/${rubricId}/duplicate`;
     console.log('Duplicating rubric at:', apiUrl);
 
-    const response = await apiFetch(apiUrl, {
-        method: 'POST',
+    return postCreation(apiUrl, {
         headers: {
             'Authorization': `Bearer ${token}`
         }
-    });
-
-    if (!response.ok) {
-        let errorDetail = `Failed to duplicate rubric with ID ${rubricId}`;
-        try {
-            const error = await response.json();
-            errorDetail = error?.detail || errorDetail;
-        } catch (e) {
-            // Ignore
-        }
-        console.error('API error response status:', response.status, 'Detail:', errorDetail);
-        throw new Error(errorDetail);
-    }
-
-    return await response.json();
+    }, result => validReceipt(result) && savedRubricId(result) !== rubricId);
 }
 
 /**
@@ -439,7 +411,7 @@ export async function toggleRubricVisibility(rubricId, isPublic) {
     if (!browser) {
         throw new Error('toggleRubricVisibility called outside browser context');
     }
-    const token = localStorage.getItem('userToken');
+    const token = activeToken();
     if (!token) {
         throw new Error('Not authenticated');
     }
@@ -486,7 +458,7 @@ export async function setShowcaseStatus(rubricId, isShowcase) {
     if (!browser) {
         throw new Error('setShowcaseStatus called outside browser context');
     }
-    const token = localStorage.getItem('userToken');
+    const token = activeToken();
     if (!token) {
         throw new Error('Not authenticated');
     }
@@ -528,7 +500,7 @@ export async function exportRubricJSON(rubricId) {
     if (!browser) {
         throw new Error('exportRubricJSON called outside browser context');
     }
-    const token = localStorage.getItem('userToken');
+    const token = activeToken();
     if (!token) {
         throw new Error('Not authenticated');
     }
@@ -585,7 +557,7 @@ export async function fetchRubricMarkdown(rubricId) {
     if (!browser) {
         throw new Error('fetchRubricMarkdown called outside browser context');
     }
-    const token = localStorage.getItem('userToken');
+    const token = activeToken();
     if (!token) {
         throw new Error('Not authenticated');
     }
@@ -625,7 +597,7 @@ export async function exportRubricMarkdown(rubricId) {
     if (!browser) {
         throw new Error('exportRubricMarkdown called outside browser context');
     }
-    const token = localStorage.getItem('userToken');
+    const token = activeToken();
     if (!token) {
         throw new Error('Not authenticated');
     }
@@ -682,7 +654,7 @@ export async function importRubric(file) {
     if (!browser) {
         throw new Error('importRubric called outside browser context');
     }
-    const token = localStorage.getItem('userToken');
+    const token = activeToken();
     if (!token) {
         throw new Error('Not authenticated');
     }
@@ -694,27 +666,12 @@ export async function importRubric(file) {
     const apiUrl = '/rubrics/import';
     console.log('Importing rubric at:', apiUrl);
 
-    const response = await apiFetch(apiUrl, {
-        method: 'POST',
+    return postCreation(apiUrl, {
         headers: {
             'Authorization': `Bearer ${token}`
         },
         body: formData
-    });
-
-    if (!response.ok) {
-        let errorDetail = 'Failed to import rubric';
-        try {
-            const error = await response.json();
-            errorDetail = error?.detail || errorDetail;
-        } catch (e) {
-            // Ignore
-        }
-        console.error('API error response status:', response.status, 'Detail:', errorDetail);
-        throw new Error(errorDetail);
-    }
-
-    return await response.json();
+    }, result => validReceipt(result));
 }
 
 /**
@@ -727,7 +684,7 @@ export async function importRubric(file) {
  * Generate a new rubric using AI (returns preview, does not save)
  * @param {string} prompt - Natural language description of desired rubric
  * @param {string} language - Language code (en, es, eu, ca) - defaults to 'en'
- * @param {string} model - Optional specific model override
+ * @param {string|null} [model] - Optional specific model override
  * @returns {Promise<{success: boolean, rubric: Object, markdown: string, explanation: string, prompt_used: string}>}
  * @throws {Error} If not authenticated or generation fails
  */
@@ -735,7 +692,7 @@ export async function aiGenerateRubric(prompt, language = 'en', model = null) {
     if (!browser) {
         throw new Error('aiGenerateRubric called outside browser context');
     }
-    const token = localStorage.getItem('userToken');
+    const token = activeToken();
     if (!token) {
         throw new Error('Not authenticated');
     }
@@ -743,91 +700,60 @@ export async function aiGenerateRubric(prompt, language = 'en', model = null) {
     const apiUrl = '/rubrics/ai-generate';
     console.log('Generating rubric with AI at:', apiUrl, 'language:', language);
 
-    const requestBody = { prompt, language };
-    if (model) {
-        requestBody.model = model;
-    }
+    const requestBody = { prompt, language, ...(model ? { model } : {}) };
 
-    const response = await apiFetch(apiUrl, {
-        method: 'POST',
+    return postCreation(apiUrl, {
         headers: {
             'Authorization': `Bearer ${token}`,
             'Content-Type': 'application/json'
         },
         body: JSON.stringify(requestBody)
-    });
-
-    if (!response.ok) {
-        let errorDetail = 'Failed to generate rubric with AI';
-        try {
-            const error = await response.json();
-            errorDetail = error?.detail || error?.error || errorDetail;
-        } catch (e) {
-            // Ignore JSON parse error
-        }
-        console.error('API error response status:', response.status, 'Detail:', errorDetail);
-        throw new Error(errorDetail);
-    }
-
-    const result = await response.json();
-    
-    // Handle both success and failure responses
-    if (!result.success && result.error) {
-        console.warn('AI generation failed:', result.error);
-    }
-    
-    return result;
+    }, result => typeof result?.success === "boolean");
 }
 
 /**
- * Modify existing rubric using AI
- * @param {string} rubricId - The rubric ID to modify
- * @param {string} prompt - Natural language modification instructions
- * @returns {Promise<{rubric: RubricData, explanation: string, changes_summary: Object}>}
- * @throws {Error} If not authenticated or modification fails
+ * Preview changes to a saved rubric. The usual update request commits edits.
+ * @param {string} rubricId
+ * @param {string} prompt
+ * @returns {Promise<{success: true, rubric: RubricData, rubric_data: RubricData, explanation: string, changes_summary: {changed_fields: string[]}}>}
  */
 export async function aiModifyRubric(rubricId, prompt) {
     if (!browser) {
         throw new Error('aiModifyRubric called outside browser context');
     }
-    const token = localStorage.getItem('userToken');
+    const token = activeToken();
     if (!token) {
         throw new Error('Not authenticated');
     }
-
-    const apiUrl = `/rubrics/${rubricId}/ai-modify`;
-    console.log('Modifying rubric with AI at:', apiUrl);
-
-    const response = await apiFetch(apiUrl, {
-        method: 'POST',
-        headers: {
-            'Authorization': `Bearer ${token}`,
-            'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({ prompt })
-    });
-
-    if (!response.ok) {
-        let errorDetail = `Failed to modify rubric ${rubricId} with AI`;
-        try {
-            const error = await response.json();
-            errorDetail = error?.detail || errorDetail;
-        } catch (e) {
-            // Ignore
-        }
-        console.error('API error response status:', response.status, 'Detail:', errorDetail);
-        throw new Error(errorDetail);
+    const form = new FormData();
+    form.set('prompt', prompt.trim());
+    const data = /** @type {any} */ (await postCreation(`/rubrics/${encodeURIComponent(rubricId)}/ai-modify`, {
+        headers: { 'Authorization': `Bearer ${token}` },
+        body: form
+    }, result => typeof result?.success === 'boolean'));
+    if (data.success !== true || data.rubric?.rubricId !== rubricId ||
+            !Array.isArray(data.rubric.criteria) || !data.rubric.criteria.length) {
+        throw new Error(typeof data.error === 'string' ? data.error : 'Could not preview rubric changes');
     }
-
-    return await response.json();
+    // Older editors read rubric_data. Share the draft without duplicating it on the wire.
+    return { ...data, rubric_data: data.rubric };
 }
 
 /**
- * Fetch accessible rubrics for assistant attachment
- * @returns {Promise<{rubrics: Array, total: number}>}
+ * Fetch full legacy rows, or one compact combined page and the current choice.
+ * @param {{offset:number, search:string, selectedId?:string, signal?:AbortSignal}} [page]
  */
-export async function fetchAccessibleRubrics() {
-    const response = await authenticatedFetch('/rubrics/accessible');
+export async function fetchAccessibleRubrics(page) {
+    const query = new URLSearchParams();
+    if (page) {
+        query.set('page_info', 'true');
+        query.set('limit', '20');
+        query.set('offset', String(page.offset));
+        if (page.search.trim()) query.set('search', page.search.trim());
+        if (page.selectedId) query.set('selected_id', page.selectedId);
+    }
+    const response = await authenticatedFetch('/rubrics/accessible' + (page ? '?' + query.toString() : ''),
+        { signal: page?.signal });
 
     if (!response.ok) {
         let errorDetail = "Failed to fetch accessible rubrics";

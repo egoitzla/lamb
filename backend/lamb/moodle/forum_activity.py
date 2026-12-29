@@ -1,12 +1,11 @@
 """Deterministic, bounded forum traversal. No model, workstation profile or writes."""
-from datetime import date, datetime, timezone
+from datetime import date, datetime
 from html.parser import HTMLParser
 import json
 import re
 import time
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from .scope import MoodleScope
 
 MAX_CALLS = 160
 MAX_SECONDS = 90
@@ -57,9 +56,12 @@ class GuardedClient:
         self.before_request = None
         self.started, self.max_seconds = time.monotonic(), max_seconds
 
-    def checkpoint(self):
+    def check_cancelled(self):
         if self.cancel is not None and self.cancel.is_set():
             raise TaskCancelled('Moodle read stopped. Saved progress may be available in moodle runs.')
+
+    def checkpoint(self):
+        self.check_cancelled()
         self.revalidate()
 
     def call(self, function, **params):
@@ -68,6 +70,8 @@ class GuardedClient:
             raise TaskLimit('request_or_time_limit')
         if self.before_request is not None:
             self.before_request()
+            # Stop can arrive while a checkpoint is waiting for durable storage.
+            self.check_cancelled()
         self.calls += 1
         result = self.client.call(function, **params)
         self.checkpoint()

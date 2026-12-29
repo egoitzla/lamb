@@ -3,6 +3,7 @@
 Used for bounded side work (approval sentences, reading a Moodle document) so the main
 conversation never carries the source. Credentials stay here; callers get provider/model only.
 """
+import re
 
 
 def small_fast_target(owner):
@@ -21,7 +22,15 @@ def small_fast_target(owner):
         if not base.endswith('/v1'): base += '/v1'
         key = key or 'ollama'
     if not key: raise ValueError('Small/fast model credentials unavailable')
-    return {'provider': provider, 'model': model, 'base_url': base, 'api_key': key}
+    target = {'provider': provider, 'model': model, 'base_url': base, 'api_key': key}
+    from lamb.aac.context_budget import utility_budget
+    from lamb.aac.preferences import agent_settings
+    organization = getattr(resolver, 'organization', None)
+    if isinstance(organization, dict):
+        bound = utility_budget(agent_settings(organization.get('config')), provider, model, base)
+        if bound is not None:
+            target['context_budget'] = bound
+    return target
 
 
 def helper_target(owner):
@@ -37,10 +46,17 @@ def helper_target(owner):
         target = resolve_driver(OrganizationConfigResolver(owner))
     except HTTPException as exc:
         raise ValueError(f'No helper model is configured: {exc.detail}') from None
-    return {'provider': target['provider'], 'model': target['model'],
-            'base_url': target['base_url'], 'api_key': target['api_key']}
+    return {k: target[k] for k in ('provider', 'model', 'base_url', 'api_key', 'context_budget') if k in target}
 
 
 def request_options(model):
-    # Same reasoning setting the approval sentence uses for this model family.
-    return {'reasoning_effort': 'none'} if model.lower().startswith('gpt-5.6') else {}
+    """Side work without tools. Reasoning is off where the family allows it, so that it cannot use up a short answer."""
+    return {'reasoning_effort': 'none'} if re.match(r'gpt-(5\.6|6(\.\d+)?-(terra|luna))(-|$)', model.lower()) else {}
+
+
+def tool_options(model):
+    """OpenAI models from GPT-5.6 refuse function tools on Chat Completions unless reasoning is off.
+
+    A few of them (gpt-6-astra, gpt-6.1-sol and later Astra and Sol) cannot turn it off. They refuse tools either way.
+    """
+    return {'reasoning_effort': 'none'} if re.match(r'gpt-(5\.[6-9]|6)([.-]|$)', model.lower()) else {}

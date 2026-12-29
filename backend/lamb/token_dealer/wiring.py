@@ -21,7 +21,10 @@ def db():
 
 def settings_for(org_id):
     org = db().get_organization_by_id(org_id) or {}
-    return from_org_config(org.get('config') or {})
+    from lamb.system_time import zone_name
+    settings = from_org_config(org.get('config') or {})
+    settings.timezone = zone_name(db())
+    return settings
 
 
 def client_for(org_id):
@@ -30,7 +33,7 @@ def client_for(org_id):
 
 
 def store():
-    return TokenDealerStore(db())
+    return TokenDealerStore(db(), require_lti=True)
 
 
 def service():
@@ -43,4 +46,6 @@ def ledger_path():
 
 
 def ledger():
-    return UsageLedger(ledger_path())
+    # The same ledger serves schools with different slot lengths. Every
+    # supported slot is an integer number of minutes dividing an hour.
+    return UsageLedger(ledger_path(), slot_seconds=60)

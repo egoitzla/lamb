@@ -4,14 +4,33 @@ vi.mock('$app/paths', () => ({ base: '' }));
 vi.mock('$lib/services/apiClient', () => ({ apiJson: vi.fn() }));
 import { apiJson } from '$lib/services/apiClient';
 import { goto } from '$app/navigation';
-import { destinationUrl, applyFrontendAction, serveFrontendAction, markWorkspaceDirty, clearWorkspaceDirty } from './frontendManage';
+import { destinationUrl, applyFrontendAction, serveFrontendAction, markWorkspaceDirty, clearWorkspaceDirty, openTaskResult, openSavedResult } from './frontendManage';
 
 describe('frontend navigation contract', () => {
     beforeEach(() => { document.body.innerHTML = ''; clearWorkspaceDirty(); vi.clearAllMocks(); });
+    it('opens persisted results without a model, after checking access and unsaved edits', async () => {
+        const target = {resource: 'assistant', id: '7', tab: 'properties'};
+        markWorkspaceDirty();
+        expect((await openTaskResult(target)).status).toBe('blocked');
+        expect(apiJson).not.toHaveBeenCalled();
+        clearWorkspaceDirty();
+        apiJson.mockRejectedValueOnce(new Error('403 revoked'));
+        expect((await openTaskResult(target)).status).toBe('failed');
+        expect(goto).not.toHaveBeenCalled();
+        apiJson.mockResolvedValueOnce({id: 7});
+        expect((await openTaskResult(target)).status).toBe('opened');
+        expect(apiJson).toHaveBeenLastCalledWith('/assistant/get_assistant/7');
+        expect(goto).toHaveBeenLastCalledWith('/assistants?view=detail&id=7&aacTab=properties', {keepFocus: true});
+        const id = '11111111-1111-4111-8111-111111111111';
+        apiJson.mockResolvedValueOnce({id});
+        expect((await openSavedResult(id, id)).status).toBe('opened');
+        expect(goto).toHaveBeenLastCalledWith(`/agent/reports/${id}/${id}`, {keepFocus: true});
+    });
     it('maps only valid resource IDs and tabs, never arbitrary URLs', () => {
         expect(destinationUrl({ resource: 'assistant', id: '80', tab: 'tests' })).toBe('/assistants?view=detail&id=80&aacTab=tests');
-        expect(destinationUrl({ resource: 'kb', id: '15', tab: 'ingest' })).toBe('/knowledgebases?view=detail&id=15&aacTab=ingest');
-        for (const target of [{ resource: 'url', id: '1', tab: 'tests' }, { resource: 'assistant', id: '../1', tab: 'tests' }, { resource: 'assistant', id: '1', tab: 'delete' }]) expect(() => destinationUrl(target)).toThrow();
+        for (const id of ['15', '11111111-1111-4111-8111-111111111111'])
+            expect(destinationUrl({ resource: 'kb', id, tab: 'query' })).toBe(`/knowledgebases?view=detail&id=${id}&aacTab=query`);
+        for (const target of [{ resource: 'url', id: '1', tab: 'tests' }, { resource: 'assistant', id: '../1', tab: 'tests' }, { resource: 'assistant', id: '1', tab: 'delete' }, { resource: 'kb', id: '15', tab: 'ingest' }]) expect(() => destinationUrl(target)).toThrow();
     });
     it('opens named pages, activity, edit and rubrics only after their ready marker appears', async () => {
         const cases = [
@@ -20,6 +39,8 @@ describe('frontend navigation contract', () => {
             [{resource:'assistant-create',id:'',tab:''}, '/assistants?view=create'],
             [{resource:'assistant',id:'80',tab:'activity'}, '/assistants?view=detail&id=80&aacTab=activity'],
             [{resource:'assistant',id:'80',tab:'edit'}, '/assistants?view=detail&id=80&aacTab=edit'],
+            [{resource:'libraries',id:'',tab:''}, '/libraries?view=list'],
+            [{resource:'library',id:'12345678-1234-4234-8234-123456789012',tab:'files'}, '/libraries?view=detail&id=12345678-1234-4234-8234-123456789012&aacTab=files'],
             [{resource:'rubric',id:'12345678-1234-4234-8234-123456789012',tab:'view'}, '/evaluaitor/12345678-1234-4234-8234-123456789012?aacTab=view']
         ];
         for (const [target, url] of cases) {
@@ -30,7 +51,7 @@ describe('frontend navigation contract', () => {
             });
             expect(await applyFrontendAction({operation:'open', ...target})).toMatchObject({status:'opened', ...target});
         }
-        for (const target of [{resource:'assistant-create',id:'1',tab:''}, {resource:'rubric',id:'../../x',tab:'view'}]) expect(() => destinationUrl(target)).toThrow();
+        for (const target of [{resource:'assistant-create',id:'1',tab:''}, {resource:'library',id:'7',tab:'files'}, {resource:'rubric',id:'../../x',tab:'view'}]) expect(() => destinationUrl(target)).toThrow();
     });
     it('requires a server claim before navigation, regardless of browser clock', async () => {
         const action={operation:'open',resource:'assistant',id:'80',tab:'tests',action_id:'a',expires:1};
@@ -75,4 +96,12 @@ describe('frontend navigation contract', () => {
         goto.mockRejectedValueOnce(new Error('navigation cancelled'));
         expect((await applyFrontendAction({ operation: 'open', resource: 'kb', id: '15', tab: 'files' })).status).toBe('failed');
     });
+});
+
+it('opens an activity report in its assistant tab after current access verification', async () => {
+    clearWorkspaceDirty(); vi.clearAllMocks();
+    const id = '11111111-1111-4111-8111-111111111111';
+    vi.mocked(apiJson).mockResolvedValue({id, destination: {resource:'assistant',id:'7',tab:'analysis'}});
+    expect((await openSavedResult(id,id)).status).toBe('opened');
+    expect(goto).toHaveBeenCalledWith('/assistants?view=detail&id=7&aacTab=analysis&analysisReport='+id, {keepFocus:true});
 });

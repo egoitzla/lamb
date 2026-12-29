@@ -1,4 +1,5 @@
 <script>
+  import { workspace } from '$lib/session/team';
   import { onMount, onDestroy } from 'svelte';
   import { goto } from '$app/navigation';
   import { base } from '$app/paths';
@@ -10,7 +11,8 @@
   import RubricAIGenerationModal from '$lib/components/evaluaitor/RubricAIGenerationModal.svelte';
 
   // Default text for when i18n isn't loaded yet
-  let localeLoaded = $state(!!$locale);
+  let localeLoaded = $derived(!!$locale);
+  let title = $derived(localeLoaded ? $_('rubrics.title') : 'Rubrics');
 
   // State Management
   /** @type {'list' | 'create'} */
@@ -68,7 +70,7 @@
       const viewParam = currentPage.url.searchParams.get('view');
       console.log(`[+page.svelte] URL Params: view=${viewParam}`);
 
-      if (viewParam === 'create') {
+      if (!workspace?.support && viewParam === 'create') {
         if (currentView !== 'create') {
           console.log("URL indicates 'create' view.");
           currentView = 'create';
@@ -88,10 +90,10 @@
 </script>
 
 <svelte:head>
-  <title>Evaluaitor - Educational Rubrics</title>
+  <title>{title} - LAMB</title>
 </svelte:head>
 
-<h1 class="text-3xl font-bold mb-4 text-brand">{localeLoaded ? $_('evaluaitor.title', { default: 'Evaluaitor' }) : 'Evaluaitor'}</h1>
+<h1 class="text-3xl font-bold mb-4 text-brand">{title}</h1>
 
 <!-- Tabs/View Navigation -->
 <div class="mb-6 border-b border-gray-200">
@@ -105,10 +107,10 @@
         goto(`${base}/evaluaitor`, { replaceState: true });
       }}
     >
-      {localeLoaded ? $_('evaluaitor.myRubricsTab', { default: 'My Rubrics' }) : 'My Rubrics'}
+      {localeLoaded ? $_('rubrics.myRubrics') : 'My Rubrics'}
     </button>
     <!-- Create View Button -->
-    <button
+    {#if !workspace?.support}<button
       class="whitespace-nowrap py-4 px-1 border-b-2 font-medium text-sm rounded-t-md {currentView === 'create' ? 'bg-brand text-white border-brand' : 'border-transparent text-gray-800 hover:text-gray-900 hover:border-gray-400'}"
       style={currentView === 'create' ? 'background-color: #2271b3; color: white; border-color: #2271b3;' : ''}
       onclick={() => {
@@ -116,8 +118,8 @@
         goto(`${base}/evaluaitor?view=create`, { replaceState: true });
       }}
     >
-      {localeLoaded ? $_('evaluaitor.createRubricTab', { default: 'Create Rubric' }) : 'Create Rubric'}
-    </button>
+      {localeLoaded ? $_('rubrics.createRubric') : 'Create Rubric'}
+    </button>{/if}
     
   </nav>
 </div>

@@ -5,6 +5,8 @@ import sqlite3
 from datetime import datetime, timezone
 
 import httpx
+from dataclasses import replace
+
 import pytest
 
 from lamb.migrations import MigrationRunner
@@ -12,7 +14,7 @@ from lamb.token_dealer import schedule as sched
 from lamb.token_dealer.ledger import UsageLedger
 from lamb.token_dealer.proxy_client import ProxyClient, ProxyError, ProxyUnavailable
 from lamb.token_dealer.service import AllocationError, KeyExists, TokenDealerService, user_ref
-from lamb.token_dealer.settings import Settings, SettingsError, check_limits, from_org_config, pool_sizing_warning
+from lamb.token_dealer.settings import Settings, SettingsError, limits, from_org_config, pool_sizing_warning
 from lamb.token_dealer.store import TokenDealerStore
 from lamb.token_dealer.units import tokens_to_units, units_to_tokens
 from lamb.token_dealer.worker import Worker, next_boundary
@@ -21,6 +23,7 @@ UTC = timezone.utc
 WEEKLY = {'timezone': 'Europe/Madrid', 'mode': 'weekly', 'weekly': [{'days': [0], 'start': '15:00', 'end': '17:00'}]}
 MONDAY_1600_MADRID = datetime(2026, 10, 12, 14, 0, tzinfo=UTC)   # 16:00 CEST
 MONDAY_1700_MADRID = datetime(2026, 10, 12, 15, 0, tzinfo=UTC)
+MONDAY_1715_MADRID = datetime(2026, 10, 12, 15, 15, tzinfo=UTC)  # exclusive end with the default margin
 
 
 # ── units, schedule, settings ──────────────────────────────────────────
@@ -61,20 +64,15 @@ def test_settings_from_org_config_with_env_fallback():
     assert (s.proxy_url, s.public_url, s.proxy_admin_key) == ('http://proxy:4000', 'http://proxy:4000', 'sk-admin')
     assert s.allowance_for('t@x.edu') == 5 and s.allowance_for('other@x.edu') == 1000
     assert 'sk-admin' not in repr(s)
-    with pytest.raises(SettingsError):
-        from_org_config({'token_dealer': {'policy': 'anarchy'}})
+    assert s.default_model == 'm'
 
 
-@pytest.mark.parametrize('policy,pool,slot,total,ok', [
-    ('pool', 100, None, None, True), ('pool', None, 10, None, False),
-    ('per_student', None, 10, None, True), ('per_student', 100, 10, None, False), ('per_student', None, None, None, False),
-    ('both', 100, 10, None, True), ('both', 100, None, None, False), ('both', None, 10, 20, False)])
-def test_policy_decides_which_limits_an_activity_may_have(policy, pool, slot, total, ok):
-    if ok:
-        check_limits(policy, pool, slot, total)
-    else:
+def test_student_limits_are_mandatory_even_with_a_shared_ceiling():
+    assert limits(0, None, None) == (None, 100000, 5000000)
+    assert limits(100, 10, 200) == (100, 10, 200)
+    for invalid in [(0, 0, 100), (None, 200, 0), (-1, 200, 100)]:
         with pytest.raises(SettingsError):
-            check_limits(policy, pool, slot, total)
+            limits(*invalid)
 
 
 def test_pool_sizing_warning_follows_the_rehearsal_rule():
@@ -93,6 +91,9 @@ class Db:
         c = sqlite3.connect(self.path)
         c.execute('PRAGMA foreign_keys = ON')
         return c
+
+    def get_organization_by_slug(self, slug):
+        return {}  # no system time zone saved: Europe/Madrid
 
 
 @pytest.fixture
@@ -130,7 +131,8 @@ def log(rid, token, start='2026-10-11T12:41:07.5+00:00', status='success', p=10,
 
 
 def test_ledger_aggregates_per_slot_and_deduplicates(tmp_path):
-    ledger = UsageLedger(tmp_path / 'usage.db')
+    # Existing deployments may still contain ten-minute historical buckets.
+    ledger = UsageLedger(tmp_path / 'usage.db', slot_seconds=600)
     index = {'h1': (1, 10, 1)}
     rows = [log('a', 'h1'), log('b', 'h1', start='2026-10-11T12:49:59+00:00'), log('c', 'h1', start='2026-10-11T12:50:00+00:00'),
             log('d', 'h1', status='failure', p=0, c=0), log('e', 'not-ours')]
@@ -142,6 +144,12 @@ def test_ledger_aggregates_per_slot_and_deduplicates(tmp_path):
     ledger.set_cursor('p', 50.0)                                 # never moves back
     assert ledger.cursor('p') == 100.0
 
+
+
+def test_ledger_counts_a_request_once_even_twice_in_one_batch(tmp_path):
+    ledger = UsageLedger(tmp_path / 'usage.db')
+    assert ledger.record([log('f', 'h1'), log('f', 'h1')], {'h1': (1, 10, 1)}) == (1, 1)
+    assert ledger.totals()[1]['tokens'] == 15
 
 # ── proxy client ───────────────────────────────────────────────────────
 def mock_client(handler):
@@ -185,7 +193,7 @@ def test_client_fails_closed():
 # ── service and worker, against a fake proxy ───────────────────────────
 class FakeProxy:
     def __init__(self):
-        self.calls, self.n, self.logs, self.fail = [], 0, [], set()
+        self.calls, self.n, self.logs, self.fail, self.spend_by_key = [], 0, [], set(), {}
 
     def __getattr__(self, name):
         def call(*a, **kw):
@@ -193,10 +201,12 @@ class FakeProxy:
                 raise ProxyUnavailable('down')
             self.calls.append((name, a, kw))
             if name == 'create_team':
-                return 'team-1'
+                return f"team-{self.names().count('create_team')}"
             if name == 'generate_key':
                 self.n += 1
                 return {'key': f'sk-secret-{self.n}', 'token': f'hash-{self.n}'}
+            if name == 'key_info':
+                return {'spend': self.spend_by_key.get(a[0], 0)}
             if name == 'iter_spend_logs':
                 return iter(self.logs)
         return call
@@ -206,13 +216,13 @@ class FakeProxy:
 
 
 SETTINGS = Settings(enabled=True, proxy_url='http://proxy', proxy_admin_key='k', public_url='https://llm.x/v1',
-                    policy='per_student', teacher_allowance_tokens=20000, models=['m'])
+                    teacher_allowance_tokens=20000, models=['m'])
 
 
 @pytest.fixture
-def svc(store):
+def svc(store, tmp_path):
     proxy = FakeProxy()
-    return TokenDealerService(store, lambda org: SETTINGS, lambda org: proxy), proxy
+    return TokenDealerService(store, lambda org: SETTINGS, lambda org: proxy, UsageLedger(tmp_path / 'usage.db')), proxy
 
 
 def test_configure_issue_rotate_revoke(svc):
@@ -234,7 +244,7 @@ def test_configure_issue_rotate_revoke(svc):
 def test_a_key_issued_while_closed_is_blocked_at_once(svc):
     service, proxy = svc
     aid, _ = service.configure_activity(1, 'rl-1', 't@x.edu', ['m'], WEEKLY, slot_tokens=4000)
-    service.issue_key(aid, 'u1', now=MONDAY_1700_MADRID)
+    service.issue_key(aid, 'u1', now=MONDAY_1715_MADRID)
     assert proxy.names()[-2:] == ['generate_key', 'block_key']
 
 
@@ -247,40 +257,132 @@ def test_issuance_rolls_back_the_proxy_key_if_recording_fails(svc, monkeypatch):
     assert proxy.names()[-1] == 'delete_keys'
 
 
-def test_teacher_allowance_bounds_totals_and_policy_is_enforced(svc):
+def test_teacher_usage_covers_two_activities_and_a_duplicate_receipt(svc):
     service, proxy = svc
-    aid, _ = service.configure_activity(1, 'rl-1', 't@x.edu', ['m'], WEEKLY, total_tokens=7000)
-    service.issue_key(aid, 'u1', now=MONDAY_1600_MADRID)
-    service.issue_key(aid, 'u2', now=MONDAY_1600_MADRID)            # 14,000 of 20,000
+    ids = [service.configure_activity(1, name, 't@x.edu', ['m'], WEEKLY, total_tokens=15000)[0]
+           for name in ('rl-1', 'rl-2')]
+    for aid in ids:
+        service.issue_key(aid, 'u1', now=MONDAY_1600_MADRID)
+    first = log('first', 'hash-1', p=10000, c=0)
+    service.ledger.record([first, first], service.store.key_index())
+    assert service.can_create_activity(1, 't@x.edu')
+    service.ledger.record([log('second', 'hash-2', p=10000, c=0)], service.store.key_index())
+    assert not service.can_create_activity(1, 'T@x.edu')
+    assert service.can_create_activity(1, 'other@x.edu')
     with pytest.raises(AllocationError):
-        service.issue_key(aid, 'u3', now=MONDAY_1600_MADRID)
-    with pytest.raises(SettingsError):                                # this organization has no pools
-        service.configure_activity(1, 'rl-2', 't@x.edu', ['m'], WEEKLY, pool_tokens=1000, slot_tokens=10)
+        service.issue_key(ids[0], 'u2', now=MONDAY_1600_MADRID)
+    worker = Worker(service.store, service.ledger, service.settings_for, service.client_for)
+    assert worker.reconcile(MONDAY_1600_MADRID)['closed'] == 2
     with pytest.raises(SettingsError):
         service.configure_activity(1, 'rl-2', 't@x.edu', ['other'], WEEKLY, slot_tokens=10)
+
+
+def same_teacher(store, *links):
+    """The first two activities were set up by one LMS instructor, the third by another."""
+    with store._conn() as c:
+        c.execute("CREATE TABLE T_lti_activities(id, resource_link_id, organization_id, activity_type)")
+        c.execute("CREATE TABLE T_lms_activities(activity_id, organization_id, owner_id, configured_by)")
+        c.execute("CREATE TABLE T_lti_creators(creator_user_id, organization_id, identity_id)")
+        for n, link in enumerate(links):
+            c.execute("INSERT INTO T_lti_activities VALUES (?,?,1,'llm_access')", (n, link))
+            c.execute("INSERT INTO T_lms_activities VALUES (?,1,NULL,?)", (n, 91 if n < 2 else 92))
+    store.require_lti = True
+
+
+@pytest.mark.parametrize("own", ["ana@example.org", "account-7@lamb.invalid"])
+def test_one_allowance_when_the_lms_leaves_the_address_out(svc, own):
+    """The LMS sent Ana's address in one activity only. Both follow her own allowance."""
+    service, _ = svc
+    links, addresses = ("rl-one", "rl-two", "rl-other"), ("ana@example.org", "account-7@lamb.invalid", "joan@example.org")
+    ids = [service.configure_activity(1, link, owner, ["m"], WEEKLY)[0] for link, owner in zip(links, addresses)]
+    for aid in ids:
+        service.issue_key(aid, "u1", now=MONDAY_1600_MADRID)
+    service.ledger.record([log("first", "hash-1", p=1200, c=0)], service.store.key_index())
+    same_teacher(service.store, *links)
+    settings = replace(service.settings_for(1), teacher_allowance_tokens=5000, teacher_allowances={own: 1000})
+    service.settings_for = lambda org: settings
+    stops = [service.teacher_stop(1, owner, MONDAY_1600_MADRID, aid) for owner, aid in zip(addresses, ids)]
+    assert stops[0] and stops[0] == stops[1] and not stops[2]
+    from lamb.token_dealer.reporting import usage_report
+    rows = usage_report(service, service.ledger, 1, settings)["teachers"]
+    assert sorted(row["allowance"] for row in rows) == [1000, 5000]
+
+
+def test_class_balance_follows_the_setup_identity_across_addresses(svc):
+    service, _ = svc
+    store = service.store
+    ids = []
+    for link, owner in (("rl-one", "first@example.org"), ("rl-two", "second@example.org"),
+                        ("rl-other", "first@example.org")):
+        aid, _ = service.configure_activity(1, link, owner, ["m"], WEEKLY)
+        service.issue_key(aid, "u1", now=MONDAY_1600_MADRID)
+        ids.append(aid)
+    service.ledger.record([log("first", "hash-1", p=20000, c=0)], store.key_index())
+    same_teacher(store, "rl-one", "rl-two", "rl-other")
+    assert service.teacher_stop(1, "second@example.org", MONDAY_1600_MADRID, ids[1])
+    assert not service.teacher_stop(1, "first@example.org", MONDAY_1600_MADRID, ids[2])
+    # The menu of a new activity counts the same spending, with any address of the same teacher or a new one.
+    for address in ("first@example.org", "second@example.org", "account-7@lamb.invalid"):
+        assert not service.can_create_activity(1, address, 91), address
+        assert service.can_create_activity(1, address, 92), address
 
 
 def test_worker_reconciles_per_key_and_only_on_change(svc, tmp_path):
     service, proxy = svc
     aid, _ = service.configure_activity(1, 'rl-1', 't@x.edu', ['m'], WEEKLY, slot_tokens=4000)
-    k1 = service.issue_key(aid, 'u1', now=MONDAY_1600_MADRID)['key_id']
+    service.issue_key(aid, 'u1', now=MONDAY_1600_MADRID)
     service.issue_key(aid, 'u2', now=MONDAY_1600_MADRID)
     worker = Worker(service.store, UsageLedger(tmp_path / 'u.db'), lambda o: SETTINGS, lambda o: proxy)
     proxy.calls.clear()
     assert worker.reconcile(MONDAY_1600_MADRID) == {'opened': 0, 'closed': 0, 'errors': 0}
-    assert worker.reconcile(MONDAY_1700_MADRID) == {'opened': 0, 'closed': 2, 'errors': 0}
+    assert worker.reconcile(MONDAY_1700_MADRID) == {'opened': 0, 'closed': 0, 'errors': 0}
+    assert worker.reconcile(MONDAY_1715_MADRID) == {'opened': 0, 'closed': 2, 'errors': 0}
     assert proxy.names() == ['block_key', 'block_key']
-    service.set_override(aid, 'open')
-    service.block_student(k1)
-    assert worker.reconcile(MONDAY_1700_MADRID) == {'opened': 1, 'closed': 0, 'errors': 0}
+    assert worker.reconcile(MONDAY_1715_MADRID) == {'opened': 0, 'closed': 0, 'errors': 0}
+
+
+def test_teacher_actions_reach_the_proxy_at_once_and_the_worker_retries_failures(svc, tmp_path):
+    service, proxy = svc
+    aid, _ = service.configure_activity(1, 'rl-1', 't@x.edu', ['m'], WEEKLY, slot_tokens=4000)
+    k1 = service.issue_key(aid, 'u1', now=MONDAY_1600_MADRID)['key_id']
+    service.issue_key(aid, 'u2', now=MONDAY_1600_MADRID)
+    proxy.calls.clear()
+    assert service.block_student(k1, now=MONDAY_1600_MADRID) == {'opened': 0, 'closed': 1, 'errors': 0}
+    assert proxy.names() == ['block_key']
+    assert service.set_override(aid, 'closed', now=MONDAY_1600_MADRID) == {'opened': 0, 'closed': 1, 'errors': 0}
+    assert service.set_override(aid, 'open', now=MONDAY_1715_MADRID) == {'opened': 1, 'closed': 0, 'errors': 0}
     proxy.fail.add('unblock_key')
-    service.set_override(aid, 'auto')
-    service.set_override(aid, 'open')
-    service.unblock_student(k1)
-    assert worker.reconcile(MONDAY_1700_MADRID)['errors'] == 1
+    assert service.unblock_student(k1, now=MONDAY_1715_MADRID)['errors'] == 1
+    assert service.store.get_key(k1)['status'] == 'active'
     assert service.store.get_sync_state(f'key:{k1}')['last_error']
     proxy.fail.clear()
-    assert worker.reconcile(MONDAY_1700_MADRID)['opened'] == 1      # retried on the next cycle
+    worker = Worker(service.store, UsageLedger(tmp_path / 'u.db'), lambda o: SETTINGS, lambda o: proxy)
+    assert worker.reconcile(MONDAY_1715_MADRID) == {'opened': 1, 'closed': 0, 'errors': 0}   # retried
+
+
+def test_archived_activities_cost_nothing_once_their_keys_are_closed(svc, tmp_path):
+    service, proxy = svc
+    aid, _ = service.configure_activity(1, 'rl-1', 't@x.edu', ['m'], WEEKLY, slot_tokens=4000)
+    service.issue_key(aid, 'u1', now=MONDAY_1600_MADRID)
+    worker = Worker(service.store, UsageLedger(tmp_path / 'u.db'), lambda o: SETTINGS, lambda o: proxy)
+    service.store.update_activity(aid, status='archived')
+    proxy.calls.clear()
+    assert worker.reconcile(MONDAY_1600_MADRID) == {'opened': 0, 'closed': 1, 'errors': 0}
+    assert service.store.reconcile_candidates() == []
+    assert worker.reconcile(MONDAY_1600_MADRID) == {'opened': 0, 'closed': 0, 'errors': 0}
+    assert proxy.names() == ['block_key']
+
+
+def test_timings_come_from_the_environment_with_production_defaults(monkeypatch):
+    from lamb.token_dealer import timing
+    for name in ('TOKEN_DEALER_RECONCILE_SECONDS', 'TOKEN_DEALER_INGEST_SECONDS', 'TOKEN_DEALER_INGEST_OVERLAP_SECONDS'):
+        monkeypatch.delenv(name, raising=False)
+    assert (timing.reconcile_seconds(), timing.ingest_seconds(), timing.ingest_overlap_seconds()) == (30, 60, 600)
+    assert timing.usage_delay_seconds() == 90
+    monkeypatch.setenv('TOKEN_DEALER_RECONCILE_SECONDS', '10')
+    monkeypatch.setenv('TOKEN_DEALER_INGEST_SECONDS', 'soon')
+    monkeypatch.setenv('TOKEN_DEALER_INGEST_OVERLAP_SECONDS', '5')
+    assert (timing.reconcile_seconds(), timing.ingest_seconds(), timing.ingest_overlap_seconds()) == (10, 60, 60)
 
 
 def test_worker_ingests_into_the_ledger(svc, tmp_path):
@@ -294,5 +396,186 @@ def test_worker_ingests_into_the_ledger(svc, tmp_path):
     assert worker.ledger.totals(activity_id=aid)[1]['tokens'] == 30
 
 
+def test_ingest_window_reaches_back_by_the_overlap(svc, tmp_path):
+    service, proxy = svc
+    worker = Worker(service.store, UsageLedger(tmp_path / 'u.db'), lambda o: SETTINGS, lambda o: proxy, overlap=600)
+    service.configure_activity(1, 'rl-1', 't@x.edu', ['m'], WEEKLY, slot_tokens=4000)
+    worker.ledger.set_cursor('http://proxy', 1000.0)
+    worker.ingest(now=2000.0)
+    assert [c[1][0] for c in proxy.calls if c[0] == 'iter_spend_logs'] == [400.0]
+
+
 def test_worker_wakes_on_every_minute_mark():
     assert next_boundary(1791720000.0) == 1791720060 and next_boundary(1791720059.9) == 1791720060
+
+
+def test_schedule_extends_and_removes_expiry_even_for_blocked_keys(svc):
+    service, proxy = svc
+
+    def configure(until):
+        return service.configure_activity(1, 'expires', 't@x.edu', ['m'],
+            {'mode': 'always', 'until': until, 'timezone': 'Europe/Madrid'}, total_tokens=5000)[0]
+
+    aid = configure('2098-01-03')
+    first = service.issue_key(aid, 'u1')['key_id']
+    second = service.issue_key(aid, 'u2')['key_id']
+    service.block_student(second)
+    proxy.calls.clear()
+    configure('2098-03-30')
+    end = int(sched.end_of_validity(service.store.get_activity(aid)['schedule']).timestamp())
+    assert all(service.store.get_key(k)['expires_at'] == end for k in (first, second))
+    assert proxy.names() == ['update_team', 'update_key', 'update_key']
+    assert all(p['duration'].endswith('s') for name, _, p in proxy.calls if name == 'update_key')
+    configure(None)
+    assert proxy.calls[-2:] == [('update_key', ('hash-1',), {'duration': '-1'}),
+                                ('update_key', ('hash-2',), {'duration': '-1'})]
+    assert all(service.store.get_key(k)['expires_at'] is None for k in (first, second))
+    assert service.store.get_key(second)['status'] == 'blocked'
+
+
+def test_open_now_clears_expired_deadline_and_worker_retries_before_unblocking(svc, tmp_path):
+    service, proxy = svc
+    aid, _ = service.configure_activity(1, 'expires', 't@x.edu', ['m'],
+                                       {'mode': 'always', 'until': '2020-03-31'}, total_tokens=5000)
+    kid = service.issue_key(aid, 'u1')['key_id']
+    proxy.fail.add('update_key')
+    assert service.set_override(aid, 'open') == {'opened': 0, 'closed': 0, 'errors': 1}
+    assert service.store.get_key(kid)['expires_at'] and 'unblock_key' not in proxy.names()
+    proxy.fail.clear()
+    worker = Worker(service.store, UsageLedger(tmp_path / 'usage.db'), service.settings_for, service.client_for)
+    assert worker.reconcile()['opened'] == 1
+    assert proxy.calls[-2:] == [('update_key', ('hash-1',), {'duration': '-1'}), ('unblock_key', ('hash-1',), {})]
+    assert service.store.get_key(kid)['expires_at'] is None
+    other = service.issue_key(aid, 'u2')['key_id']
+    assert proxy.calls[-1][1][-1] is None and service.store.get_key(other)['expires_at'] is None
+    assert service.set_override(aid, 'auto')['closed'] == 2
+    assert proxy.names()[-4:] == ['block_key', 'update_key'] * 2
+    assert service.store.get_key(kid)['expires_at']
+    proxy.calls.clear()
+    worker.reconcile()
+    assert not proxy.calls
+
+
+def test_rotation_does_not_change_commitment_or_forgive_spend(svc):
+    service, proxy = svc
+    aid, _ = service.configure_activity(1, 'lab', 'teacher', ['m'], {}, total_tokens=20000)
+    first = service.issue_key(aid, 'u1')['key_id']
+    service.block_student(first)
+    with pytest.raises(SettingsError, match='blocked'):
+        service.rotate_key(aid, 'u1')
+    assert proxy.n == 1 and service.store.get_current_key(aid, 'u1')['status'] == 'blocked'
+    service.unblock_student(first)
+    proxy.spend_by_key['hash-1'] = 0.008
+    new = service.rotate_key(aid, 'u1')['key_id']
+    assert service.store.get_key(first)['status'] == 'revoked'
+    assert service.store.get_key(new)['status'] == 'active'
+    assert ('update_key', ('hash-2',), {'max_budget': 0.012}) in proxy.calls
+    assert service.can_create_activity(1, 'teacher')
+    # A late log changes the available budget once. A duplicate changes nothing.
+    ledger = service.ledger
+    worker = Worker(service.store, ledger, service.settings_for, service.client_for)
+    late = [log('late', 'hash-1', p=8000, c=500)]
+    for _ in range(2):
+        ledger.record(late, service.store.key_index())
+        worker.reconcile()
+    assert proxy.calls.count(('update_key', ('hash-2',), {'max_budget': 0.0115})) == 1
+    # The next rotation includes usage recorded locally even if the proxy is behind.
+    ledger.record([log('recent', 'hash-2', p=400, c=100)], service.store.key_index())
+    service.rotate_key(aid, 'u1')
+    assert ('update_key', ('hash-3',), {'max_budget': 0.011}) in proxy.calls
+    service.configure_activity(1, 'lab', 'teacher', ['m'], {}, total_tokens=16000)
+    assert ('update_key', ('hash-3',), {'models': ['m'], 'max_budget': 0.007, 'budget_limits': [{'budget_duration': '10m', 'max_budget': 0.1}]}) in proxy.calls
+    proxy.spend_by_key['hash-3'] = 0.007
+    with pytest.raises(AllocationError, match='used the total'):
+        service.rotate_key(aid, 'u1')
+    assert service.store.get_current_key(aid, 'u1')['proxy_token'] == 'hash-3'
+    other, _ = service.configure_activity(1, 'other', 'teacher', ['m'], {}, total_tokens=4000)
+    service.issue_key(other, 'u1')
+    assert proxy.calls[-1][1][5] == 0.004
+
+
+@pytest.mark.parametrize('fault', ['generate_key', 'key_info', 'block_key', 'update_key', 'store', 'inactive'])
+def test_failed_replacement_preserves_current_key(svc, fault, monkeypatch):
+    service, proxy = svc
+    aid, _ = service.configure_activity(1, 'lab', 'teacher', ['m'], {}, total_tokens=5000)
+    first = service.issue_key(aid, 'u1')['key_id']
+    proxy.spend_by_key['hash-1'] = 0.002
+    proxy.calls.clear()
+    if fault == 'store':
+        def fail(*args, **kwargs):
+            raise sqlite3.OperationalError('unavailable')
+        monkeypatch.setattr(service.store, 'create_key', fail)
+    elif fault == 'inactive':
+        service.store.update_activity(aid, status='archived')
+    else:
+        proxy.fail.add(fault)
+    with pytest.raises((ProxyError, sqlite3.OperationalError, SettingsError)):
+        service.rotate_key(aid, 'u1')
+    assert service.store.get_current_key(aid, 'u1')['id'] == first
+    assert ('delete_keys', (['hash-1'],), {}) not in proxy.calls
+    if fault in ('inactive', 'generate_key'):
+        assert not proxy.calls
+    else:
+        assert ('delete_keys', (['hash-2'],), {}) in proxy.calls
+        if fault != 'block_key':
+            assert proxy.calls[-1] == ('unblock_key', ('hash-1',), {})
+
+
+def test_failure_cleaning_up_a_frozen_key_is_retried(svc):
+    service, proxy = svc
+    aid, _ = service.configure_activity(1, 'lab', 'teacher', ['m'], {}, total_tokens=5000)
+    service.issue_key(aid, 'u1')
+    proxy.fail.add('delete_keys')
+    assert service.rotate_key(aid, 'u1')['secret'] == 'sk-secret-2'
+    assert ('block_key', ('hash-1',), {}) in proxy.calls
+    assert [k['proxy_token'] for k in service.store.pending_deletions()] == ['hash-1']
+    proxy.fail.clear()
+    Worker(service.store, service.ledger, service.settings_for, service.client_for).reconcile()
+    assert service.store.pending_deletions() == []
+    assert ('delete_keys', (['hash-1'],), {}) in proxy.calls
+
+
+def test_teacher_block_during_replacement_wins(svc, monkeypatch):
+    from lamb.token_dealer.store import KeyChanged
+    service, proxy = svc
+    aid, _ = service.configure_activity(1, 'lab', 'teacher', ['m'], {}, total_tokens=5000)
+    first = service.issue_key(aid, 'u1')['key_id']
+    save = service.store.create_key
+
+    def block_then_save(*args, **kwargs):
+        service.block_student(first)
+        return save(*args, **kwargs)
+
+    monkeypatch.setattr(service.store, 'create_key', block_then_save)
+    with pytest.raises(KeyChanged):
+        service.rotate_key(aid, 'u1')
+    assert 'unblock_key' not in proxy.names()
+    assert service.store.get_current_key(aid, 'u1')['status'] == 'blocked'
+    assert ('delete_keys', (['hash-2'],), {}) in proxy.calls
+
+
+def test_late_charge_exhausts_replacement_until_limit_is_raised(svc):
+    service, proxy = svc
+    aid, _ = service.configure_activity(1, 'lab', 'teacher', ['m'], {}, total_tokens=5000)
+    service.issue_key(aid, 'u1')
+    second = service.rotate_key(aid, 'u1')['key_id']
+    service.ledger.record([log('last', 'hash-1', p=4900, c=100)], service.store.key_index())
+    worker = Worker(service.store, service.ledger, service.settings_for, service.client_for)
+    assert worker.reconcile()['closed'] == 1
+    assert service.set_override(aid, 'open')['opened'] == 0
+    assert service.store.get_key(second)['status'] == 'active'
+    service.configure_activity(1, 'lab', 'teacher', ['m'], {}, total_tokens=6000)
+    assert proxy.calls[-2][2]['max_budget'] == 0.001
+    assert proxy.calls[-1] == ('unblock_key', ('hash-2',), {})
+
+
+@pytest.mark.parametrize('bad', [None, -1, 'invalid'])
+def test_unavailable_spend_keeps_original_key(svc, bad):
+    service, proxy = svc
+    aid, _ = service.configure_activity(1, 'lab', 'teacher', ['m'], {}, total_tokens=5000)
+    first = service.issue_key(aid, 'u1')['key_id']
+    proxy.spend_by_key['hash-1'] = bad
+    with pytest.raises(ProxyError):
+        service.rotate_key(aid, 'u1')
+    assert service.store.get_current_key(aid, 'u1')['id'] == first
+    assert proxy.calls[-1] == ('unblock_key', ('hash-1',), {})

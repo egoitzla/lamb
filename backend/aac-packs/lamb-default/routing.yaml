@@ -4,6 +4,9 @@
     "assistant.list",
     "assistant.list-published",
     "assistant.list-shared",
+    "change.get",
+    "change.list",
+    "change.restore",
     "docs.index",
     "docs.read",
     "document.list",
@@ -15,14 +18,23 @@
     "help",
     "kb.list",
     "kb.list-shared",
-    "kb.plugins",
-    "kb.query-plugins",
     "learning-scenario.get",
     "learning-scenario.list",
     "learning-scenario.selected",
+    "library.list",
     "notebook.list",
     "notebook.read",
     "notebook.write",
+    "plan.allow-calls",
+    "plan.cancel",
+    "plan.execute",
+    "plan.extend",
+    "plan.finish",
+    "plan.prepare",
+    "plan.reconcile",
+    "plan.status",
+    "report.get",
+    "report.save",
     "result.read",
     "rubric.list",
     "rubric.list-public",
@@ -39,7 +51,10 @@
     "create-assistant": [
       "assistant.create",
       "assistant.debug",
-      "assistant.get"
+      "assistant.get",
+      "assistant.preview-filters",
+      "kb.documents",
+      "library.items"
     ],
     "publish-assistant": [
       "assistant.debug",
@@ -51,19 +66,24 @@
       "assistant.debug",
       "assistant.delete",
       "assistant.get",
-      "assistant.update"
+      "assistant.update",
+      "assistant.preview-filters"
     ],
     "explain-assistant": [
       "assistant.debug",
       "assistant.export",
-      "assistant.get"
+      "assistant.get",
+      "assistant.preview-filters"
     ],
     "chat-with-assistant": [
       "assistant.chat",
       "assistant.debug",
-      "assistant.get"
+      "assistant.get",
+      "assistant.preview-filters"
     ],
     "test-and-evaluate": [
+      "analytics.reports",
+      "analytics.report",
       "assistant.chat",
       "assistant.debug",
       "assistant.get",
@@ -79,22 +99,52 @@
       "test.update",
       "test.cases",
       "test.case-detail",
-      "test.delete-case"
+      "test.delete-case",
+      "rubric.get",
+      "assistant.preview-filters"
     ],
     "manage-knowledge-base": [
-      "job.cancel",
-      "job.get",
-      "job.retry",
+      "kb.add",
       "kb.create",
       "kb.delete",
       "kb.delete-file",
+      "kb.documents",
       "kb.get",
-      "kb.ingest",
-      "kb.jobs",
+      "kb.passages",
       "kb.query",
+      "kb.rebuild",
+      "kb.remove",
       "kb.share",
-      "kb.status",
-      "kb.update"
+      "kb.update",
+      "library.create",
+      "library.delete",
+      "library.delete-item",
+      "library.figures",
+      "library.get",
+      "library.import-url",
+      "library.import-youtube",
+      "library.item",
+      "library.items",
+      "library.share",
+      "library.summarize",
+      "library.describe-figure",
+      "library.update-item",
+      "library.upload"
+    ],
+    "design-evaluator": [
+      "assistant.create",
+      "assistant.get",
+      "assistant.update",
+      "assistant.debug",
+      "rubric.create",
+      "rubric.get",
+      "rubric.generate",
+      "rubric.update",
+      "moodle.course.search",
+      "moodle.course.list",
+      "moodle.course.get",
+      "moodle.assign.list",
+      "moodle.assign.statement"
     ],
     "manage-rubric": [
       "rubric.create",
@@ -112,7 +162,12 @@
       "analytics.stats",
       "analytics.timeline",
       "assistant.debug",
-      "assistant.get"
+      "assistant.get",
+      "analytics.analysis-context",
+      "analytics.reports",
+      "analytics.report",
+      "learning-scenario.list",
+      "learning-scenario.get"
     ],
     "manage-templates": [
       "template.create",
@@ -132,7 +187,10 @@
       "learning-scenario.duplicate",
       "learning-scenario.default",
       "learning-scenario.selected",
-      "learning-scenario.select"
+      "learning-scenario.select",
+      "moodle.course.list",
+      "moodle.course.search",
+      "moodle.enrol.my-courses"
     ],
     "moodle-triage": [
       "moodle.assign.grades",
@@ -140,7 +198,6 @@
       "moodle.assign.status",
       "moodle.assign.submissions",
       "moodle.badge.user",
-      "moodle.cache.show",
       "moodle.calendar.course",
       "moodle.calendar.events",
       "moodle.calendar.upcoming",
@@ -189,7 +246,6 @@
       "moodle.quiz.review",
       "moodle.site.functions",
       "moodle.site.info",
-      "moodle.sync",
       "moodle.user.get",
       "moodle.user.list",
       "moodle.user.me",
@@ -214,7 +270,6 @@
       "moodle.assign.status",
       "moodle.assign.submissions",
       "moodle.badge.user",
-      "moodle.cache.show",
       "moodle.calendar.course",
       "moodle.calendar.events",
       "moodle.calendar.upcoming",
@@ -265,7 +320,6 @@
       "moodle.quiz.review",
       "moodle.site.functions",
       "moodle.site.info",
-      "moodle.sync",
       "moodle.user.get",
       "moodle.user.list",
       "moodle.user.me",
@@ -291,7 +345,6 @@
       "moodle.assign.status",
       "moodle.assign.submissions",
       "moodle.badge.user",
-      "moodle.cache.show",
       "moodle.calendar.course",
       "moodle.calendar.events",
       "moodle.calendar.upcoming",
@@ -341,7 +394,6 @@
       "moodle.quiz.review",
       "moodle.site.functions",
       "moodle.site.info",
-      "moodle.sync",
       "moodle.user.get",
       "moodle.user.list",
       "moodle.user.me",
@@ -369,7 +421,10 @@
       "moodle.book.read",
       "moodle.read.summary",
       "moodle.read.ask",
-      "moodle.read.verbatim"
+      "moodle.read.verbatim",
+      "kb.add",
+      "kb.documents",
+      "library.items"
     ],
     "moodle-assessment-draft": [
       "moodle.assign.grade",
@@ -378,7 +433,6 @@
       "moodle.assign.status",
       "moodle.assign.submissions",
       "moodle.badge.user",
-      "moodle.cache.show",
       "moodle.calendar.course",
       "moodle.calendar.events",
       "moodle.calendar.upcoming",
@@ -427,7 +481,6 @@
       "moodle.quiz.review",
       "moodle.site.functions",
       "moodle.site.info",
-      "moodle.sync",
       "moodle.user.get",
       "moodle.user.list",
       "moodle.user.me",
@@ -436,6 +489,25 @@
       "moodle.wiki.pages",
       "moodle.workshop.grades",
       "moodle.workshop.submissions"
+    ],
+    "move-assistant": [
+      "assistant.get",
+      "assistant.move",
+      "assistant.move-back",
+      "assistant.move-prepare",
+      "assistant.move-switch",
+      "kb.documents",
+      "kb.get",
+      "kb.move",
+      "kb.move-prepare",
+      "kb.query",
+      "library.items"
+    ],
+    "manage-notepads": [
+      "notepad.add-page",
+      "notepad.create",
+      "notepad.get",
+      "notepad.list"
     ]
   },
   "DEFAULT_SKILL": {
@@ -457,19 +529,13 @@
     "test.run": "test-and-evaluate",
     "test.delete-scenario": "test-and-evaluate",
     "test.update": "test-and-evaluate",
-    "job.retry": "manage-knowledge-base",
     "kb.query": "manage-knowledge-base",
-    "kb.ingest": "manage-knowledge-base",
     "kb.create": "manage-knowledge-base",
-    "kb.jobs": "manage-knowledge-base",
-    "job.get": "manage-knowledge-base",
-    "job.cancel": "manage-knowledge-base",
     "kb.share": "manage-knowledge-base",
     "kb.get": "manage-knowledge-base",
     "kb.delete": "manage-knowledge-base",
     "kb.update": "manage-knowledge-base",
     "kb.delete-file": "manage-knowledge-base",
-    "kb.status": "manage-knowledge-base",
     "rubric.export": "manage-rubric",
     "rubric.get": "manage-rubric",
     "rubric.update": "manage-rubric",
@@ -498,6 +564,7 @@
     "test.cases": "test-and-evaluate",
     "test.case-detail": "test-and-evaluate",
     "test.delete-case": "test-and-evaluate",
+    "moodle.assign.statement": "design-evaluator",
     "moodle.assign.list": "moodle-assessment-draft",
     "moodle.cohort.list": "moodle-triage",
     "moodle.course.search": "moodle-triage",
@@ -513,7 +580,6 @@
     "moodle.choice.list": "moodle-triage",
     "moodle.grade.report": "moodle-assessment-draft",
     "moodle.choice.results": "moodle-triage",
-    "moodle.sync": "moodle-triage",
     "moodle.completion.course": "moodle-triage",
     "moodle.quiz.best-grade": "moodle-triage",
     "moodle.workshop.submissions": "moodle-triage",
@@ -523,7 +589,6 @@
     "moodle.calendar.upcoming": "moodle-triage",
     "moodle.site.info": "moodle-triage",
     "moodle.feedback.list": "moodle-triage",
-    "moodle.cache.show": "moodle-triage",
     "moodle.user.list": "moodle-triage",
     "moodle.user.profiles": "moodle-triage",
     "moodle.assign.grade": "moodle-assessment-draft",
@@ -591,21 +656,66 @@
     "moodle.read.verbatim": "moodle-course-documents",
     "moodle.chart.submissions": "moodle-triage",
     "moodle.chart.list": "moodle-triage",
-    "moodle.chart.read": "moodle-triage"
+    "moodle.chart.read": "moodle-triage",
+    "assistant.preview-filters": "explain-assistant",
+    "analytics.analysis-context": "inspect-activity",
+    "analytics.reports": "inspect-activity",
+    "analytics.report": "inspect-activity",
+    "kb.add": "manage-knowledge-base",
+    "kb.documents": "manage-knowledge-base",
+    "kb.passages": "manage-knowledge-base",
+    "kb.rebuild": "manage-knowledge-base",
+    "kb.remove": "manage-knowledge-base",
+    "library.create": "manage-knowledge-base",
+    "library.delete": "manage-knowledge-base",
+    "library.delete-item": "manage-knowledge-base",
+    "library.figures": "manage-knowledge-base",
+    "library.get": "manage-knowledge-base",
+    "library.import-url": "manage-knowledge-base",
+    "library.import-youtube": "manage-knowledge-base",
+    "library.item": "manage-knowledge-base",
+    "library.items": "manage-knowledge-base",
+    "library.share": "manage-knowledge-base",
+    "library.summarize": "manage-knowledge-base",
+    "library.describe-figure": "manage-knowledge-base",
+    "library.update-item": "manage-knowledge-base",
+    "library.upload": "manage-knowledge-base",
+    "assistant.move": "move-assistant",
+    "assistant.move-back": "move-assistant",
+    "assistant.move-prepare": "move-assistant",
+    "assistant.move-switch": "move-assistant",
+    "kb.move": "move-assistant",
+    "kb.move-prepare": "move-assistant",
+    "notepad.add-page": "manage-notepads",
+    "notepad.create": "manage-notepads",
+    "notepad.get": "manage-notepads",
+    "notepad.list": "manage-notepads"
   },
   "USER_ROUTING": {
-    "negative": "\\b(don't|do not|no|not|never|another|different|otro|otra|altre|altra)\\b",
+    "negative": "\\b(don't|do not|no|not|never|another|different|otro|otra|altre|altra|ez)\\b",
     "read_only_constraints": [
       "\\b(do not|never) (create|edit|upload|delete|change|modify)[^.]*[.]?",
       "\\b(no writes|no changes|sin cambios|sense canvis)\\b"
     ],
     "assistant_id": "\\b(?:assistant|asistente|assistent)\\s+(\\d+)\\b",
     "facts": {
+      "report_conflict": "\\b(?:gradebook|calificaciones|qualificacions|kalifikazioak)\\b|\\b(?:report|informe|txostena)\\.\\w+\\b|\\breport (?:about|on|from|for|of) (?:the )?(?:grades?|tests?|moodle)\\b|\\binforme de (?:notas|pruebas|proves|moodle)\\b",
       "assistant": "\\b(assistant|asistente|assistent)\\b",
       "scenario": "\\b(scenarios?|escenarios?|escenaris?|test cases?|casos? de prueba|casos? de prova)\\b",
+      "without_scenario": "\\b(?:without\\s+(?:(?:a|the|any|this|my)\\s+)?(?:learning\\s+)?scenarios?|sin\\s+(?:(?:un|el|ningun)\\s+)?escenarios?|sense\\s+(?:(?:un|cap)\\s+|l['’])?escenaris?|eszenatokirik\\s+gabe)\\b",
       "testing": "\\b(tests?|test-and-evaluate|casos? de prueba|casos? de prova|pruebas?|proves|prova|evaluate|evaluar)\\b"
     },
     "rules": [
+      {
+        "skill": "design-evaluator",
+        "pattern": "\\b(?:(?:need|want|build|design|make|check|review|improve|create|prepare|help|set up|configure|revise|test|quiero|necesito|prepara|configura|crea|crear|mejora|disena|comprueba|revisa|vull|necessito|creeu|crea'm|crear|millora|dissenya|comprova)\\b[^.?!\\n]{0,90}\\b(?:evaluator(?: assistant)?|grading assistant|assistant (?:that |to )(?:grades?|assess(?:es)?|evaluates?)|evaluador(?:a)?|avaluador(?:a)?|(?:asistente|assistent) (?:que |para |per )(?:califi(?:car|que)|avalu(?:i|ar)|evalu(?:e|ar)))|(?:evaluator|grading|evaluador(?:a)?|avaluador(?:a)?) (?:assistant|for|para|per)|(?:supervised assessment|evaluacion supervisada|avaluacio supervisada)\\b[^.?!\\n]{0,60}\\b(?:evaluator|evaluador(?:a)?|avaluador(?:a)?)|(?:laguntzaile ebaluatzaile\\w*|ebaluatzaile(?:a| bat| laguntzaile\\w*)?)\\b[^.?!\\n]{0,75}\\b(?:sortu|behar|prestatu|hobetu|berrikusi|diseinatu))\\b",
+        "priority": 2
+      },
+      {
+        "skill": "manage-notepads",
+        "pattern": "\\b(?:notepads?(?!\\+)|blocs? de not(?:as|es)|ohar[ -]?blok\\w*)\\b",
+        "priority": 2
+      },
       {
         "skill": "moodle-triage",
         "pattern": "\\b(chart|grafico|grafic|grafica|submission|submissions|entregas|lliuraments)\\b"
@@ -615,17 +725,33 @@
         "pattern": "\\b(learning scenarios?|(?<!test )scenarios?(?! de prueba)|escenarios?(?! de prueba)|escenaris?(?! de prova)|ikaskuntza.eszenatoki\\w*)\\b",
         "priority": 2,
         "exclude_facts": [
-          "testing"
+          "testing",
+          "without_scenario"
         ]
       },
       {
         "skill": "manage-knowledge-base",
-        "pattern": "\\b(knowledge bases?|kb|base de conocimiento|base de coneixement)\\b"
+        "pattern": "\\b(?:(?:create|make|build|set up|need|want|delete|remove|rename|update|edit|share|unshare|query|search|inspect|check|verify|list|show|crea|crear|creame|haz|hazme|hacer|genera|generar|quiero|necesito|borra|borrar|elimina|eliminar|actualiza|actualizar|edita|editar|comparte|compartir|consulta|consultar|busca|buscar|revisa|revisar|comprueba|comprobar|lista|listar|muestra|mostrar|fes|fes-me|fer|vull|necessito|esborra|esborrar|actualitza|actualitzar|comparteix|cerca|cercar|comprova|comprovar|llista|llistar|mostra)\\s+(?:(?:me|us)\\s+)?(?:(?:a|an|the|my|this|that|our|your|all|new|un|una|el|la|las|les|los|mi|mis|tu|tus|meva|meves|meu|meus|nostra|nostre|nuestra|nuestro|nuestras|nuestros|nueva|nuevo|nova|nou|aquesta|aquest|esta|este|todas|todos|totes|tots)\\s+){0,3}|(?:add|ingest|upload|import|anade|anadir|afegeix|afegir|sube|subir|puja|pujar|importa|importar)\\b[^.?!]{0,60}?\\b(?:to|into|in|a|al|en|dins)\\s+(?:(?:a|an|the|my|this|that|our|your|all|new|un|una|el|la|las|les|los|mi|mis|tu|tus|meva|meves|meu|meus|nostra|nostre|nuestra|nuestro|nuestras|nuestros|nueva|nuevo|nova|nou|aquesta|aquest|esta|este|todas|todos|totes|tots)\\s+){0,3}|(?:status|jobs?|ingestion|files?|documents?|estado|estat|ingesta|archivos|fitxers|documentos)\\s+(?:of|in|for|de|del|en)\\s+(?:(?:a|an|the|my|this|that|our|your|all|new|un|una|el|la|las|les|los|mi|mis|tu|tus|meva|meves|meu|meus|nostra|nostre|nuestra|nuestro|nuestras|nuestros|nueva|nuevo|nova|nou|aquesta|aquest|esta|este|todas|todos|totes|tots)\\s+){0,3}|(?:what(?:'s|’s|\\s+is)\\s+in|que\\s+hay\\s+en|que\\s+hi\\s+ha\\s+(?:a|en|dins))\\s+(?:(?:a|an|the|my|this|that|our|your|all|new|un|una|el|la|las|les|los|mi|mis|tu|tus|meva|meves|meu|meus|nostra|nostre|nuestra|nuestro|nuestras|nuestros|nueva|nuevo|nova|nou|aquesta|aquest|esta|este|todas|todos|totes|tots)\\s+){0,3}|(?:ready|lista|llesta|preparada|a punt)\\s+(?:(?:a|an|the|my|this|that|our|your|all|new|un|una|el|la|las|les|los|mi|mis|tu|tus|meva|meves|meu|meus|nostra|nostre|nuestra|nuestro|nuestras|nuestros|nueva|nuevo|nova|nou|aquesta|aquest|esta|este|todas|todos|totes|tots)\\s+){0,3})(?:knowledge bases?|kbs?|bases? de conocimiento|bases? de coneixement|librar(?:y|ies)|bibliotecas?|biblioteques)\\b|\\b(?:knowledge bases?|kbs?|bases? de conocimiento|bases? de coneixement|librar(?:y|ies)|bibliotecas?|biblioteques)(?:\\s+\\d+)?\\s+(?:(?:is|esta)\\s+)?(?:status|jobs?|ingestion|files?|documents?|estado|estat|ingesta|archivos|fitxers|documentos|ready|lista|llesta|preparada|a punt)\\b|\\b(?:ezagutza[- ]?base|liburutegi)\\w*\\b[^.?!\\n]{0,60}\\b(?:sortu|igo|gehitu|ezabatu|partekatu|bilatu|erakutsi|prest)\\w*"
+      },
+      {
+        "skill": "move-assistant",
+        "pattern": "\\b(?:migrat(?:e|ing|ion)|migra(?:r|cion|cio)?)\\b[^.?!\\n]{0,80}\\b(?:assistants?|asistentes?|assistents?|knowledge bases?|kbs?|bases? de conocimiento|bases? de coneixement)\\b|\\b(?:move|moving|transfer|mueve|mover|pasa|pasar|traslada|trasladar|mou|moure|passa|passar|trasllada|traslladar)\\b[^.?!\\n]{0,80}\\b(?:(?:new|old) (?:knowledge bases?|kbs?|bases? de conocimiento|bases? de coneixement)|(?:knowledge bases?|kbs?|bases? de conocimiento|bases? de coneixement) (?:nuevas?|antiguas?|noves|nova|antigues|antiga|velles|vella)|(?:nuevas?|antiguas?|noves|nova|antigues|antiga) (?:knowledge bases?|kbs?|bases? de conocimiento|bases? de coneixement))\\b|\\b(?:old|legacy) kb server\\b|\\bkb server (?:antiguo|viejo|antic|vell|zahar\\w*)\\b|\\b(?:laguntzaile|ezagutza[- ]?base)\\w*\\b[^.?!\\n]{0,80}\\b(?:mugitu|migratu|eraman|pasatu)\\w*",
+        "priority": 1
       },
       {
         "skill": "inspect-activity",
-        "pattern": "\\b(activity|analytics|statistics|timeline|actividad|activitat|estadisticas|estadistiques)\\b",
-        "requires_context": true
+        "pattern": "\\b(?:(?:(?:last|latest|most recent|previous)(?: saved)?|saved) (?:(?:activity|activity analysis|analysis) )?report|(?:ultimo|ultim|anterior) informe|informe (?:guardado|desat) (?:de actividad|d['’]activitat)|(?:azken|aurreko|gordetako) (?:jarduera[- ])?txosten(?:a|aren|ean|etik|eko)?)\\b|\\b(?:(?:apply|use|follow|implement) (?:the (?:changes|recommendations|advice) (?:from|in) )?your (?:activity )?report|(?:aplica|utilitza|usa|sigue|segueix) (?:(?:las recomendaciones|los cambios) de tu (?:informe)|(?:les recomanacions|els canvis) del teu informe|tu informe|el teu informe)|(?:(?:aplikatu|erabili) zure txostena|zure txostena (?:aplikatu|erabili)))\\b",
+        "all_facts": [
+          "linked_assistant"
+        ],
+        "priority": 1,
+        "exclude_facts": [
+          "report_conflict"
+        ]
+      },
+      {
+        "skill": "inspect-activity",
+        "pattern": "\\b(activity|analytics|statistics|timeline|actividad|activitat|estadisticas|estadistiques|audit|auditoria|misconceptions?|sentiment|jarduera|analisi)\\b|\\b(analy[sz]e|analyse|analiza|analitza)\\b.*\\b(conversations?|chats?|students?|learners?|conversaciones|converses|alumn[oa]s?|estudiants?)\\b"
       },
       {
         "skill": "manage-rubric",
@@ -681,7 +807,7 @@
       },
       {
         "skill": "about-lamb",
-        "pattern": "\\b(how should i design|when should i use|single file or|should i use a rubric|como disenar|cuando usar|fitxer o|com dissenyar|quan conv[e\u00e9]|quin tipus de)\\b",
+        "pattern": "\\b(how should i design|when should i use|single file or|should i use a rubric|como disenar|cuando usar|fitxer o|com dissenyar|quan conv[eé]|quin tipus de)\\b",
         "priority": 1
       },
       {
@@ -690,5 +816,11 @@
         "priority": 1
       }
     ]
-  }
+  },
+  "ACTIVITY_SCOPE_NOTE": "Focus starts OPEN. Which focus did the teacher actually request? General analysis only settles context. A period, examples, codes, brevity or advice choose no dimensions. A precise question selects its dimension. Use several requested dimensions together. Only an explicit Full audit selects all six. If OPEN, ask which dimensions to examine and offer Full audit.",
+  "ACTIVITY_FULL_NOTE": "Full audit was selected by the teacher in the interface. Use all six dimensions. The context still needs checking.",
+  "ACTIVITY_NO_SCENARIO_NOTE": "No usable scenario is selected. Context is OPEN unless the teacher already chose general analysis without a scenario. If OPEN, ask whether to choose or describe a scenario OR proceed with general analysis, even for a Full audit. Never choose --scenario none on the teacher's behalf.",
+  "ACTIVITY_SELECTED_NOTE": "Compare the selected scenario with the actual tutor and task. A different subject or lesson leaves context OPEN. Ask whether to choose or describe a different scenario OR proceed with general analysis. Only a relevant selection or the teacher's own context choice settles this. Use --scenario none only when the teacher explicitly chose general analysis.",
+  "ACTIVITY_DECISION_NOTE": "Check the teacher's words across all turns. If either choice is OPEN, ask for every missing choice together in ONE question, then wait. No analytics tools yet. If both are settled, proceed directly with those exact choices.",
+  "UNGUIDED_NOTE": "No guide is loaded and this request is answered from reads across several parts of LAMB. Begin your answer with one sentence, in the session language, telling the user that no guide covers this task and that you worked directly from LAMB's commands, so that they can weigh the result. Say nothing else about guides. End the answer with one sentence on what these reads could not establish and why (compass rule 4): something no command you ran returns, such as how well an assistant answers, which only tests show."
 }

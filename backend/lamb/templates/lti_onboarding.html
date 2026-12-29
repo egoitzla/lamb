@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LAMB | Open a Team or create a Creator account</title>
+    <style>
+        * { box-sizing: border-box }
+        body { font: 1rem/1.5 system-ui, sans-serif; background: #f4f6f9; color: #233346; margin: 0 }
+        body > div { max-width: 34rem; margin: 2rem auto; padding: 1.65rem; background: white; border-radius: .75rem; box-shadow: 0 4px 20px #173f6410 }
+        h1, h2 { font-size: 1.25rem; line-height: 1.3; color: #173f64; margin-top: 0 }
+        h2 { margin-top: 1.5rem; border-top: 1px solid #d5dee6; padding-top: 1.25rem }
+        label { display: block; font-weight: 600 }
+        input, button { margin: .4rem 0; width: 100%; padding: .65rem; font-size: 1rem; border: 1px solid #97a8be; border-radius: .3rem }
+        button { cursor: pointer; color: white; background: #19639f; border-color: #19639f; font-weight: 600 }
+        .text-xs { font-size: .85rem; margin-top: .2rem }
+        .text-sm { font-size: .925rem }
+        #institution-text { background: #edf5fd; padding: .75rem; margin-bottom: 1rem }
+        [role=alert] { color: #982619; background: #fff5f3; padding: .5rem .85rem; margin: 1rem 0 }
+        .institution-text { white-space: pre-line; }
+    </style>
+</head>
+<body class="bg-gray-50 min-h-screen flex items-center justify-center p-4">
+    <div class="bg-white rounded-xl shadow-lg max-w-lg w-full p-8">
+        {% if adding %}
+        <h1 class="text-xl font-bold text-gray-900 mb-3 text-center">Add an organization</h1>
+
+        <p class="text-gray-600 mb-4">
+            You already work in LAMB. With a <strong>creator code</strong> from another organization you get an account
+            there too, and can then choose that organization for this activity or open it in LAMB Creator.
+        </p>
+        {% else %}
+        <h1 class="text-xl font-bold text-gray-900 mb-3 text-center">Set up this activity with LAMB</h1>
+
+        <p class="text-gray-600 mb-4">
+            Your LMS identified you as an <strong>instructor</strong>{% if context_title %} in <strong>{{ context_title }}</strong>{% endif %},
+            but you do not have a LAMB Creator account yet. With a <strong>creator code</strong> from your institution
+            you can create one now and go on to LAMB Creator, where you build the assistants for your activities.
+        </p>
+        {% endif %}
+
+        <div id="institution-text" class="institution-text bg-blue-50 border border-blue-200 rounded-lg px-5 py-4 text-sm text-blue-900 mb-6">{{ page_text }}</div>
+
+        {% if error %}
+        <div id="onboarding-error" role="alert" class="bg-red-50 border border-red-200 rounded-lg px-5 py-4 text-sm text-red-800 mb-4">
+            <p class="font-semibold">{{ error }}</p>
+            {% if organization_text %}
+            <p id="organization-text" class="institution-text mt-2 font-normal">{{ organization_text }}</p>
+            {% endif %}
+        </div>
+        {% endif %}
+
+        {% if can_retry %}
+        <form method="POST" action="/lamb/v1/lti/onboarding" autocomplete="off">
+            <input type="hidden" name="ticket" value="{{ ticket }}">
+            <label for="creator-code" class="block text-sm font-medium text-gray-700 mb-1">Creator code</label>
+            <input id="creator-code" type="text" name="code" required maxlength="40" autocapitalize="characters" spellcheck="false"
+                   placeholder="XXXX-XXXX-XXXX"
+                   class="w-full border border-gray-300 rounded-lg px-3 py-2 font-mono tracking-wider uppercase focus:outline-none focus:ring-2 focus:ring-blue-500">
+            <p class="text-xs text-gray-500 mt-2">
+                The code gives you a Creator account in your institution's organization. It does not make you an administrator.
+            </p>
+            <button id="redeem-code" type="submit"
+                    class="mt-4 w-full bg-blue-600 hover:bg-blue-700 text-white font-medium rounded-lg px-4 py-2">
+                {% if adding %}Add this organization{% else %}Create my account and continue{% endif %}
+            </button>
+        </form>
+        {% endif %}
+
+        {% if guest_teams is not none %}
+        <section>
+            <h2>Work in a Team</h2>
+            <p class="text-sm">Use a Team code from a colleague to work on their Team's resources.
+                You keep your own LMS identity. You can edit and delete Team work, including changes to live assistants.</p>
+            {% if team_error %}
+            <p role="alert">This Team is unavailable. Check your code or ask the Team owner.</p>
+            {% endif %}
+            {% if guest_teams %}
+            <form method="post" action="/lamb/v1/lti/teams/guest" target="_blank" rel="noopener noreferrer">
+                <input type="hidden" name="ticket" value="{{ ticket }}">
+                {% for team in guest_teams %}
+                <button type="submit" name="team_id" value="{{ team.team_id }}">{{ team.organization_name }} › {{ team.name }}</button>
+                {% endfor %}
+            </form>
+            {% endif %}
+            {% if can_retry %}
+            <form method="post" action="/lamb/v1/lti/teams/guest" autocomplete="off" target="_blank" rel="noopener noreferrer">
+                <input type="hidden" name="ticket" value="{{ ticket }}">
+                <label for="team-code">Team code</label>
+                <input id="team-code" type="text" name="team_code" required maxlength="96" spellcheck="false"
+                       placeholder="TEAM-XXXX-XXXX-XXXX-XXXX">
+                <button type="submit">Join Team</button>
+            </form>
+            {% endif %}
+            <p class="text-xs">The Team opens in a new tab. Return to this link in your LMS to open it again.</p>
+        </section>
+        {% endif %}
+
+        {% if back_url %}
+        <p class="text-sm text-gray-600 mt-6 text-center">
+            <a id="back-to-organizations" class="text-blue-600 hover:text-blue-700 font-medium" href="{{ back_url }}">&larr; {% if adding %}Back to your organizations{% else %}Back to the activity setup{% endif %}</a>
+        </p>
+        {% endif %}
+
+    </div>
+</body>
+</html>

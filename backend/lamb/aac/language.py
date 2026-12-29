@@ -104,6 +104,20 @@ def budget_model_note(limit):
 
 
 _ANNOUNCED_WORK = None
+# Catalan first person singular future of the verbs that redo or finish a step ("Refaré el desament", ANA-09).
+# Only the accented -é form: third persons (desarà), plurals (desarem) and past tenses (vaig desar) differ.
+# The Spanish futures of the same verbs (guardaré, corregiré, enviaré) match too, on purpose: they announce work as well.
+_CATALAN_FUTURE = (r"\b(?:(?:refar|desar|guardar|corregir|reintentar|repetir|reenviar|enviar|reprendr|executar|analitzar|"
+                   r"auditar|arreglar|provar)é|tornaré\s+a)\b")
+# A negation earlier in the same clause ("No us ho enviaré", "No desaré ni enviaré res", "Mai desaré") is a restraint,
+# not a promise. A clause ends at punctuation only: when unsure, a missed nudge is safer than pushing held work.
+_CLAUSE_END = r"[,;:.!?]"
+_NEGATION = r"\b(?:no|ni|mai|tampoc|nunca|jamás|tampoco)\b"
+
+
+def _announces_catalan_future(text):
+    return any(not re.search(_NEGATION, re.split(_CLAUSE_END, text[:match.start()])[-1], re.I)
+               for match in re.finditer(_CATALAN_FUTURE, text, re.I))
 
 
 def announces_unfinished_work(text):
@@ -117,21 +131,36 @@ def announces_unfinished_work(text):
         _ANNOUNCED_WORK = re.compile('|'.join([
             rf'\bvoy a (?:{verbs_es})\b', r'\b(?:continuar|seguir|comprobar|revisar|obtendr|preparar|buscar|consultar|verificar)[éeá]\b',
             r'\ba continuaci[oó]n (?:voy|har[ée]|obtendr[ée]|comprobar[ée]|revisar[ée])\b',
-            r"\bi(?:'ll| will) (?:now |next |then )?(?:continue|check|look|fetch|retrieve|get|prepare|read|search|proceed|verify|import|create|list)\b",
+            r"\bi(?:['’]ll| will) (?:now |next |then )?(?:continue|check|look|fetch|retrieve|get|prepare|read|search|proceed|verify|import|create|list|correct|retry|fix|resume|review|audit|analy[sz]e|save|conduct|perform|execute|run)\b",
+            r"\bi(?:['’]ll| will) use [^\n.!?]{0,120} and (?:review|audit|analy[sz]e|save|conduct|perform|execute|run)\b",
             r'\blet me (?:now )?(?:continue|check|look|fetch|retrieve|get|read|verify)\b',
             r'\b(?:continuar|comprovar|revisar|obtindr|preparar|cercar|consultar|verificar)[ée]\b',
             r'\b(?:jarraitu|egiaztatu|begiratu|prestatu|lortu|bilatu)ko dut\b']), re.I)
-    tail = (text or '').strip()[-400:]
+    tail = (text or '').strip()[-4000:]
     if not tail or '?' in tail[-200:] or re.search(r'(?m)^\s*1\.\s.+\n\s*2\.\s', tail):
         return False
-    last = re.split(r'(?<=[.!])\s+', tail)[-2:]
-    return bool(_ANNOUNCED_WORK.search(' '.join(last)))
+    sentences = re.split(r'(?<=[.!])\s+', tail)
+    # A plan promise often precedes explanatory bullets. Looking only at the
+    # last two sentences missed those turns and left no actual approval card.
+    boundary_sentences = sentences[:2] + sentences[-2:]
+    boundary = ' '.join(boundary_sentences)
+    return bool(_ANNOUNCED_WORK.search(boundary)) or _announces_catalan_future(boundary)
 
 
 ANNOUNCED_WORK_NOTE = ('Your last reply announced a next step but called no tool, so the turn would end here and '
                        'nothing would happen. If you can take that step, call the tool now. If something blocks you '
                        '(a missing identifier, a permission, a user decision), tell the user exactly what is missing '
                        'and what you need. Do not announce work without doing it.')
+
+
+def unread_listing_note(gaps):
+    """Turn-end follow-up when a chat listing was read to its end with pages skipped (JAP PAG-04, round 5)."""
+    listed = '; '.join(f'`{command}`, pages {pages}' for command, pages in gaps)
+    return ('Before this answer: this turn read the last page of a chat listing but not every page before it '
+            f'({listed}). The conversations on those pages have not been seen, so nothing about them is established '
+            '(not their IDs, sources, dates or content), only the total from the paging fields. If the request asks '
+            'for every conversation (a list, an inventory, reading until the end, or anything said about all of '
+            'them), read those pages now, then answer. Otherwise answer and say which pages were not read.')
 
 
 _TEST_CHANGING = {'add', 'update', 'delete-case', 'delete-scenario', 'run', 'evaluate'}

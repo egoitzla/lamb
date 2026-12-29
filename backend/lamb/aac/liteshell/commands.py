@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 from typing import Any, Callable, TYPE_CHECKING
 
+from lamb.aac.liteshell import libraries
 from lamb.logging_config import get_logger
 
 if TYPE_CHECKING:
@@ -49,6 +50,24 @@ def _unwrap(response: Any) -> Any:
     return response
 
 
+@register('plan.prepare')
+@register('plan.extend')
+@register('plan.execute')
+@register('plan.status')
+@register('plan.finish')
+@register('plan.cancel')
+@register('plan.reconcile')
+@register('plan.allow-calls')
+@register('report.save')
+@register('report.get')
+@register('change.list')
+@register('change.get')
+@register('change.restore')
+async def execution_command(ctx, args, kwargs):
+    """Manage a bounded task, concrete approved plan, saved report or change history."""
+    raise ValueError('Task commands require the LEGATUS execution controller')
+
+
 async def _resolve_kb_ids(ctx: "CommandContext", collections: str) -> str:
     """Resolve KB names to numeric IDs. Numeric IDs pass through unchanged."""
     if not collections or not collections.strip():
@@ -58,16 +77,8 @@ async def _resolve_kb_ids(ctx: "CommandContext", collections: str) -> str:
     if all(item.isdigit() for item in items):
         return collections
 
-    # Fetch KB list and build name→id map, falling back to pass-through on error
-    try:
-        kbs = _unwrap(await ctx.http.get("/creator/knowledgebases/user"))
-        kbs = kbs if isinstance(kbs, list) else kbs.get("knowledge_bases", [])
-    except Exception:
-        return collections
-
-    kb_map = {kb["name"].lower(): str(kb["id"]) for kb in kbs if kb.get("id") is not None and kb.get("name")}
-    resolved = [kb_map.get(item.lower(), item) for item in items]
-    return ",".join(resolved)
+    from lamb.aac.resource_names import resolve
+    return ",".join([await resolve(ctx.http, 'kb', item) for item in items])
 
 
 # ---------------------------------------------------------------------------
@@ -103,36 +114,9 @@ async def assistant_get(ctx: "CommandContext", args: list[str], kwargs: dict) ->
         raise ValueError("Usage: lamb assistant get <id_or_name>")
     identifier = args[0]
 
-    # If it's a number, get by ID
-    if identifier.isdigit():
-        return _unwrap(await ctx.http.get(f"/creator/assistant/get_assistant/{identifier}"))
-
-    # Otherwise, search by name in owned + shared assistants
-    owned = _unwrap(await ctx.http.get("/creator/assistant/get_assistants", params={"limit": 100}))
-    assistants = owned.get("assistants", owned) if isinstance(owned, dict) else owned
-    if isinstance(assistants, list):
-        for a in assistants:
-            name = a.get("name", "")
-            # Match exact or without user prefix (e.g., "1_rock_the_60s" matches "rock_the_60s")
-            bare_name = name.split("_", 1)[1] if "_" in name and name.split("_")[0].isdigit() else name
-            if name == identifier or bare_name == identifier:
-                aid = a.get("id") or a.get("assistant_id")
-                return _unwrap(await ctx.http.get(f"/creator/assistant/get_assistant/{aid}"))
-
-    # Try shared assistants too
-    try:
-        shared = _unwrap(await ctx.http.get("/creator/lamb/assistant-sharing/shared-with-me"))
-        shared_list = shared if isinstance(shared, list) else shared.get("assistants", [])
-        for a in shared_list:
-            name = a.get("name", "")
-            bare_name = name.split("_", 1)[1] if "_" in name and name.split("_")[0].isdigit() else name
-            if name == identifier or bare_name == identifier:
-                aid = a.get("id") or a.get("assistant_id")
-                return _unwrap(await ctx.http.get(f"/creator/assistant/get_assistant/{aid}"))
-    except Exception:
-        pass
-
-    raise ValueError(f"Assistant '{identifier}' not found by name. Use numeric ID or exact name.")
+    from lamb.aac.resource_names import resolve
+    identifier = await resolve(ctx.http, 'assistant', identifier)
+    return _unwrap(await ctx.http.get(f"/creator/assistant/get_assistant/{identifier}"))
 
 
 @register("assistant.config")
@@ -150,7 +134,7 @@ async def assistant_config(ctx: "CommandContext", args: list[str], kwargs: dict)
 
 @register("assistant.debug")
 async def assistant_debug(ctx: "CommandContext", args: list[str], kwargs: dict) -> Any:
-    """Inspect this input through prompt assembly without saving a test or chat."""
+    """Inspect ONE question that is not a saved test; nothing is saved. For saved test cases use lamb test run ID --case CASE --debug."""
     if not args:
         raise ValueError("Usage: lamb assistant debug <id> --message \"text\"")
     assistant_id = args[0]
@@ -184,26 +168,24 @@ async def assistant_debug(ctx: "CommandContext", args: list[str], kwargs: dict) 
                            "Does not evaluate answer quality or expose ranks/scores of omitted chunks."}
 
 
-
 @register("assistant.create")
 async def assistant_create(ctx: "CommandContext", args: list[str], kwargs: dict) -> Any:
-    """Create a new assistant."""
+    """Create an assistant. Use --model-role default or fast, or select a specific --connector and --llm. --fixed-document ITEM_ID adds a library document that every answer receives whole."""
     if not args:
-        raise ValueError("Usage: lamb assistant create <name> [--system-prompt ...] [--llm ...]")
+        raise ValueError("Usage: lamb assistant create <name> [--system-prompt ...] [--model-role default|fast | --connector ... --llm ...] [--temperature lowest|standard|high]")
     name = args[0]
     if kwargs.get("rubric_id"):
         await ctx.http.get(f"/creator/rubrics/{kwargs['rubric_id']}")
 
     metadata: dict[str, Any] = {}
-    for key in ("llm", "connector", "prompt_processor", "rag_processor",
+    for key in ("model_role", "llm", "connector", "prompt_processor", "rag_processor", "temperature",
                 "rubric_id", "rubric_format"):
         if key in kwargs:
             metadata[key] = kwargs[key]
 
-    if "file_reference" in kwargs:
-        await ctx.http.get('/creator/aac/files/validate', params={'reference': kwargs['file_reference']})
-        metadata['file_path'] = kwargs['file_reference']
     _capabilities(metadata, kwargs)
+    _fixed_document(metadata, kwargs)
+    _prompt_filters(metadata, kwargs)
     body: dict[str, Any] = {"name": name}
     if kwargs.get("system_prompt"):
         body["system_prompt"] = kwargs["system_prompt"]
@@ -223,7 +205,7 @@ async def assistant_create(ctx: "CommandContext", args: list[str], kwargs: dict)
 
 @register("assistant.update")
 async def assistant_update(ctx: "CommandContext", args: list[str], kwargs: dict) -> Any:
-    """Update an assistant. Fetches current state and merges your changes."""
+    """Edit an assistant. Set --model-role default or fast, or switch to a specific --connector and --llm. --fixed-document ITEM_ID sets the library document that every answer receives whole, and --no-fixed-document takes it out."""
     if not args:
         raise ValueError("Usage: lamb assistant update <id> [--name ...] [--system-prompt ...]")
     assistant_id = args[0]
@@ -259,25 +241,30 @@ async def assistant_update(ctx: "CommandContext", args: list[str], kwargs: dict)
     if "rag_collections" in kwargs:
         body["RAG_collections"] = await _resolve_kb_ids(ctx, kwargs["rag_collections"])
 
-    # Merge metadata: start from current, overlay changes
-    existing_meta = {}
+    # Keep the saved provider selection through unrelated edits, including empty discovery.
     raw_meta = current.get("metadata") or current.get("api_callback") or "{}"
-    if isinstance(raw_meta, str):
-        try:
-            existing_meta = json.loads(raw_meta)
-        except (json.JSONDecodeError, TypeError):
-            pass
-    elif isinstance(raw_meta, dict):
-        existing_meta = raw_meta
+    try:
+        existing_meta = json.loads(raw_meta) if isinstance(raw_meta, str) else raw_meta
+    except json.JSONDecodeError as exc:
+        raise ValueError("Cannot safely edit malformed saved assistant metadata.") from exc
+    if not isinstance(existing_meta, dict):
+        raise ValueError("Expected an object for saved assistant metadata.")
+    existing_meta = dict(existing_meta)
+    if "model_role" in kwargs:
+        existing_meta.pop("connector", None)
+        existing_meta.pop("llm", None)
+    elif "llm" in kwargs or "connector" in kwargs:
+        if "model_role" in existing_meta and not (kwargs.get("connector") and kwargs.get("llm")):
+            raise ValueError("Switching to a specific model requires both --connector and --llm.")
+        existing_meta.pop("model_role", None)
 
-    for key in ("llm", "connector", "prompt_processor", "rag_processor",
+    for key in ("model_role", "llm", "connector", "prompt_processor", "rag_processor", "temperature",
                 "rubric_id", "rubric_format"):
         if key in kwargs:
             existing_meta[key] = kwargs[key]
-    if "file_reference" in kwargs:
-        await ctx.http.get('/creator/aac/files/validate', params={'reference': kwargs['file_reference']})
-        existing_meta['file_path'] = kwargs['file_reference']
     _capabilities(existing_meta, kwargs)
+    _fixed_document(existing_meta, kwargs)
+    _prompt_filters(existing_meta, kwargs)
     body["metadata"] = json.dumps(existing_meta)
 
     return _unwrap(await ctx.http.put(f"/creator/assistant/update_assistant/{assistant_id}", json=body))
@@ -337,7 +324,21 @@ async def rubric_get(ctx: "CommandContext", args: list[str], kwargs: dict) -> An
     """Get rubric details by UUID."""
     if not args:
         raise ValueError("Usage: lamb rubric get <rubric_id>")
-    return _unwrap(await ctx.http.get(f"/creator/rubrics/{args[0]}"))
+    from uuid import UUID
+    from .http_client import APIResponseError
+
+    try:
+        return _unwrap(await ctx.http.get(f"/creator/rubrics/{args[0]}"))
+    except APIResponseError as error:
+        if error.status_code != 404:
+            raise
+        try:
+            UUID(args[0])
+        except ValueError:
+            raise APIResponseError(404, f"{error.detail}. If given a title, try lamb rubric list --search "
+                                    '"TITLE". Check the exact title and use the returned rubric_id. '
+                                    'If several match, ask which one.') from error
+        raise
 
 
 @register("rubric.export")
@@ -417,6 +418,8 @@ async def test_add(ctx: "CommandContext", args: list[str], kwargs: dict) -> Any:
         raise ValueError("Usage: lamb test add <assistant_id> <title> --message \"text\"")
     assistant_id = args[0]
     title = args[1] if len(args) > 1 else kwargs.get("title", "Test case")
+    if not isinstance(title, str) or not title.strip():
+        raise ValueError("Give this test case a title.")
     message = kwargs.get("message", kwargs.get("m", ""))
     if not message and "messages" not in kwargs:
         raise ValueError("Provide --message or --messages with the test input")
@@ -442,8 +445,10 @@ async def test_update(ctx: "CommandContext", args: list[str], kwargs: dict) -> A
             if name in kwargs:
                 body[field] = kwargs[name]
                 break
+    if "title" in body and (not isinstance(body["title"], str) or not body["title"].strip()):
+        raise ValueError("Give this test case a title.")
     if "message" in kwargs or "m" in kwargs:
-        body["messages"] = [{"role":"user","content":kwargs.get("message",kwargs.get("m"))}]
+        body["messages"] = _messages(kwargs)
     if not body:
         raise ValueError("Provide at least one field to update")
     return _unwrap(await ctx.http.put(
@@ -452,17 +457,21 @@ async def test_update(ctx: "CommandContext", args: list[str], kwargs: dict) -> A
 
 @register("test.run")
 async def test_run(ctx: "CommandContext", args: list[str], kwargs: dict) -> Any:
-    """Run test cases through the real completion pipeline."""
+    """Run saved test cases and save each run. --debug: no model call; each run keeps the assembled prompt and the retrieved passages (lamb test run-detail RUN_ID)."""
     if not args:
-        raise ValueError("Usage: lamb test run <assistant_id> [--case <id>] [--bypass]")
+        raise ValueError("Usage: lamb test run <assistant_id> [--case <id>] [--debug]")
     assistant_id = args[0]
-    bypass = kwargs.get("bypass", kwargs.get("b", False))
+    bypass = kwargs.get("debug", kwargs.get("bypass", kwargs.get("b", False)))  # --bypass is the earlier name of --debug
     body: dict[str, Any] = {
         "debug_bypass": bypass is True or bypass == "true",
     }
     scenario_id = kwargs.get("case", kwargs.get("scenario", kwargs.get("s")))
-    if scenario_id:
+    if any(key in kwargs for key in ("case", "scenario", "s")):
+        if not isinstance(scenario_id, str) or not scenario_id.strip():
+            raise ValueError("Choose a saved test case or omit --case to run all cases.")
         body["scenario_id"] = scenario_id
+        if ctx.knowledge.get('test_request_id'):
+            body['request_id'] = ctx.knowledge['test_request_id']
     import asyncio
     try:
         return _unwrap(await asyncio.wait_for(ctx.http.post(f"/creator/assistant/{assistant_id}/tests/run", json=body), float(kwargs.get('timeout', 900))))
@@ -489,24 +498,35 @@ async def test_run_detail(ctx: "CommandContext", args: list[str], kwargs: dict) 
     return _unwrap(await ctx.http.get(f"/creator/assistant/{assistant_id}/tests/runs/{args[0]}"))
 
 
+def evaluation_fields(args, kwargs):
+    """Use the same target and verdict before presenting an approval and at execution."""
+    from lamb.aac.approvals import assistant_argument
+
+    usage = "Use lamb test evaluate RUN_ID ASSISTANT_ID VERDICT (good, bad or mixed)."
+    if len(args) not in (2, 3) or not args[0].strip():
+        raise ValueError(usage)
+    selectors = len(args) == 3, "assistant" in kwargs, "a" in kwargs
+    if sum(selectors) != 1:
+        raise ValueError("Provide exactly one assistant. " + usage)
+    if "n" in kwargs and "notes" in kwargs:
+        raise ValueError("Duplicate option --notes")
+    # Keep RUN ASSISTANT VERDICT, legacy RUN VERDICT ASSISTANT and --assistant.
+    verdicts = ("good", "bad", "mixed")
+    verdict = args[2] if len(args) == 3 and args[2] in verdicts else args[1]
+    assistant_id = assistant_argument("test.evaluate", args, kwargs)
+    if verdict not in verdicts or not isinstance(assistant_id, str) or not assistant_id.strip():
+        raise ValueError(usage)
+    return args[0], assistant_id, verdict
+
+
 @register("test.evaluate")
 async def test_evaluate(ctx: "CommandContext", args: list[str], kwargs: dict) -> Any:
     """Record an evaluation for a test run."""
-    if len(args) < 2:
-        raise ValueError("Usage: lamb test evaluate <run_id> <assistant_id> <verdict: good|bad|mixed>")
-    run_id = args[0]
-    # Canonical CLI order is RUN_ID ASSISTANT_ID VERDICT. Retain the old
-    # AAC order for already-saved recipes and conversations.
-    canonical = len(args) == 3 and args[2] in ("good", "bad", "mixed")
-    verdict = args[2] if canonical else args[1]
-    if verdict not in ("good", "bad", "mixed"):
-        raise ValueError("Verdict must be 'good', 'bad', or 'mixed'")
-    assistant_id = args[1] if canonical else (args[2] if len(args) > 2 else kwargs.get("assistant", kwargs.get("a", "")))
-    if not assistant_id:
-        raise ValueError("Usage: lamb test evaluate <run_id> <assistant_id> <verdict>")
+    run_id, assistant_id, verdict = evaluation_fields(args, kwargs)
     return _unwrap(await ctx.http.post(
         f"/creator/assistant/{assistant_id}/tests/runs/{run_id}/evaluate",
         json={
+            "evaluator": "legatus",
             "verdict": verdict,
             "notes": kwargs.get("notes", kwargs.get("n", "")),
         },
@@ -681,12 +701,89 @@ def _analytics_params(kwargs, defaults=None):
     return params
 
 
+@register('analytics.analysis-context')
+async def analytics_analysis_context(ctx, args, kwargs):
+    """Read bounded activity evidence and retain its scope/scenario receipt. --dimensions full or comma-separated dimensions."""
+    params = {key: value for key, value in kwargs.items() if key in ('start_date', 'end_date', 'dimensions', 'limit')}
+    scenario = kwargs.get('scenario')
+    if scenario is None and ctx.session_id:
+        selection = await ctx.http.get(f'/creator/aac/sessions/{ctx.session_id}/learning-scenario')
+        scenario = (selection.get('scenario') or {}).get('id')
+    if scenario and scenario != 'none':
+        params['scenario_id'] = scenario
+    return await ctx.http.get(f'/creator/analytics/assistant/{args[0]}/analysis-context', params=params)
+
+
+@register('analytics.reports')
+async def analytics_reports(ctx, args, kwargs):
+    """List saved activity reports, newest first, across LEGATUS sessions."""
+    return await ctx.http.get(f'/creator/analytics/assistant/{args[0]}/analysis-reports')
+
+
+@register('analytics.report')
+async def analytics_report(ctx, args, kwargs):
+    """Read an assistant's saved activity report."""
+    from uuid import UUID
+    return await ctx.http.get(f'/creator/analytics/assistant/{args[0]}/analysis-reports/{UUID(args[1])}')
+
+
 @register("analytics.chats")
 async def analytics_chats(ctx, args, kwargs):
-    """List assistant chats with CLI-compatible filters."""
-    data = await ctx.http.get(f"/creator/analytics/assistant/{args[0]}/chats",
-                             params=_analytics_params(kwargs, {"page": 1, "per_page": 20}))
-    return data.get("chats", [])
+    """List one page of assistant chats with CLI-compatible filters. Returns page, per_page, total, total_pages and has_more with the chats; has_more false means there is no later page. sources counts this page's chats by source. On the last page, unread_pages names the pages of the same listing not read in this turn."""
+    params = _analytics_params(kwargs, {"page": 1, "per_page": 20})
+    data = await ctx.http.get(f"/creator/analytics/assistant/{args[0]}/chats", params=params)
+    # Keep the server's paging fields so the end of the listing is stated, not inferred from an empty page.
+    page, total_pages = data.get("page", params["page"]), data.get("total_pages")
+    result = {"page": page, "per_page": data.get("per_page", params["per_page"]), "total": data.get("total"),
+              "total_pages": total_pages, "has_more": None if total_pages is None else page < total_pages,
+              # Counted here so a split by source is read, not tallied by the model (JAP PAG-03, 2 December).
+              "sources": _source_counts(data.get("chats", [])), "chats": data.get("chats", [])}
+    # JAP PAG-04, round 4: after pages 1, 8 and 9 of 9 the model called the listing complete.
+    # The last page names the pages of the same listing this turn has not read.
+    listing = (str(args[0]), tuple(sorted((k, str(v)) for k, v in params.items() if k != "page")))
+    read = ctx.knowledge.setdefault("analytics_chats_pages", {}).setdefault(listing, set())
+    read.add(page)
+    if isinstance(total_pages, int) and page >= total_pages:
+        # Remembered so the turn's end can still name the gap (round 5: two of three runs answered past it).
+        ctx.knowledge.setdefault("analytics_chats_ends", {})[listing] = total_pages
+        unread = [n for n in range(1, total_pages + 1) if n not in read]
+        if unread:
+            result["unread_pages"] = _page_ranges(unread)
+            result["listing_note"] = (f"{len(unread)} of {total_pages} pages of this listing were not read in this turn: "
+                              f"{_page_ranges(unread)}. The listing is not complete until they are read.")
+    return result
+
+
+def unread_listing_pages(knowledge):
+    """Chat listings whose last page this turn read while earlier pages stay unread: (command, page ranges)."""
+    import shlex
+    read, ends = (knowledge or {}).get("analytics_chats_pages", {}), (knowledge or {}).get("analytics_chats_ends", {})
+    gaps = []
+    for (assistant, params), total_pages in ends.items():
+        unread = [n for n in range(1, total_pages + 1) if n not in read.get((assistant, params), ())]
+        if unread:
+            options = "".join(f" --{'search' if key == 'search_content' else key.replace('_', '-')} {shlex.quote(value)}"
+                              for key, value in params)
+            gaps.append((f"lamb analytics chats {assistant}{options}", _page_ranges(unread)))
+    return gaps
+
+
+def _page_ranges(pages):
+    spans, start = [], pages[0]
+    for previous, current in zip(pages, pages[1:] + [None]):
+        if current != previous + 1:
+            spans.append(str(start) if start == previous else f"{start}-{previous}")
+            start = current
+    return ", ".join(spans)
+
+
+def _source_counts(chats):
+    counts = {}
+    for chat in chats:
+        source = chat.get("source") if isinstance(chat, dict) else None
+        if source:
+            counts[source] = counts.get(source, 0) + 1
+    return counts
 
 
 @register("analytics.chat-detail")
@@ -721,8 +818,8 @@ def help_cmd(ctx: "CommandContext", args: list[str], kwargs: dict) -> dict[str, 
     pack = ctx.knowledge.get('pack')
     allowed = None
     if pack:
-        from lamb.aac.pack_loader import allowed_commands
-        allowed = allowed_commands(pack, ctx.knowledge['brief']['layers'])
+        from lamb.aac.authorization import allowed_commands
+        allowed = allowed_commands(ctx.knowledge['brief']['layers'])
     for key, func in sorted(COMMAND_REGISTRY.items()):
         if allowed is not None and key not in allowed:
             continue
@@ -733,27 +830,26 @@ def help_cmd(ctx: "CommandContext", args: list[str], kwargs: dict) -> dict[str, 
         result[f"lamb {key.replace('.', ' ')}"] = doc.split("\n")[0].strip()
     moodle=ctx.knowledge.get('moodle')
     if moodle:
-        from lamb.moodle.contract import command_specs
-        from lamb.moodle.task_contract import task_specs
-        from lamb.moodle.document_contract import document_specs
-        specs = {**command_specs(), **task_specs(), **document_specs()}
+        from lamb.moodle.contract import shell_specs
+        specs = shell_specs()
         for key in sorted(moodle.available()):
-            spec=specs.get(key.removeprefix('moodle.'))
-            result[key.replace('.', ' ')]=spec.description if spec else ('Import a listed Moodle file into owned LAMB grounding, after confirmation.' if key=='moodle.import.file' else 'Read or refresh the private Moodle course cache.')
+            spec = specs.get(key.removeprefix('moodle.'))
+            if spec:
+                result[key.replace('.', ' ')] = spec.description
 
     return result
 
 
 @register("kb.create")
 async def kb_create(ctx, args, kwargs):
-    """Create a knowledge base: kb create NAME [--description TEXT]."""
+    """Create an empty knowledge base: kb create NAME [--description TEXT]. Fill it with kb add."""
     return _unwrap(await ctx.http.post('/creator/knowledgebases', json={
-        'name': args[0], 'description': kwargs.get('description', kwargs.get('d', '')), **_fields(kwargs, ('access_control',))}))
+        'name': args[0], 'description': kwargs.get('description', kwargs.get('d', ''))}))
 
 
 @register("kb.query")
 async def kb_query(ctx, args, kwargs):
-    """Query actual KB content: kb query KB_ID TEXT [--top-k N] [--threshold N] [--plugin NAME]."""
+    """Query actual KB content: kb query KB_ID TEXT [--top-k N]."""
     body = {'query_text': args[1]}
     params = {}
     top = kwargs.get('top_k', kwargs.get('k'))
@@ -761,14 +857,7 @@ async def kb_query(ctx, args, kwargs):
         top = int(top)
         if top < 1: raise ValueError('top-k must be positive')
         params['top_k'] = top
-    threshold = kwargs.get('threshold', kwargs.get('t'))
-    if threshold is not None:
-        import math
-        threshold = float(threshold)
-        if not math.isfinite(threshold): raise ValueError('threshold must be finite')
-        params['threshold'] = threshold
     if params: body['plugin_params'] = params
-    if kwargs.get('plugin', kwargs.get('p')): body['plugin_name'] = kwargs.get('plugin', kwargs.get('p'))
     result = _unwrap(await ctx.http.post(f'/creator/knowledgebases/kb/{args[0]}/query', json=body))
     evidence = {"type": "direct_kb_query", "query": body,
                 "limitations": "Separate KB probe, not proof of an assistant's injected context. "
@@ -832,10 +921,33 @@ def _rubric_form(current, changes):
     return form
 
 
+def check_new_rubric(title, options):
+    """Validate a concrete plan step locally without creating anything or editing its inputs."""
+    from lamb.evaluaitor.rubric_service import prepare_new_rubric
+
+    form = _rubric_form({}, {**options, 'title': title})
+    metadata = {'subject': form['subject'], 'gradeLevel': form['gradeLevel']}
+    prepare_new_rubric(form['title'], form['description'], metadata, json.loads(form['criteria']),
+                       form['scoringType'], float(form['maxScore']))
+
+
+def creation_headers():
+    from uuid import uuid4
+    return {'Idempotency-Key': str(uuid4())}
+
+
 @register("rubric.create")
 async def rubric_create(ctx, args, kwargs):
-    """Create rubric: rubric create TITLE --criteria JSON [--description TEXT] [--max-score N]. Server validates criteria/levels/weights."""
-    return await ctx.http.post('/creator/rubrics', data=_rubric_form({}, {**kwargs, 'title':args[0]}))
+    """Create rubric: rubric create TITLE --criteria JSON [--description TEXT] [--max-score N]. Server validates levels and weights. Use @step.id for --rubric-id."""
+    result = await ctx.http.post('/creator/rubrics', headers=creation_headers(), data=_rubric_form({}, {**kwargs, 'title': args[0]}))
+    # Keep Creator's response intact. Plans must bind the public UUID, never the
+    # numeric database row or the title-derived rubricId inside rubric_data.
+    if isinstance(result, dict) and result.get('success') is True:
+        rubric = result.get('rubric')
+        public_id = rubric.get('rubric_id') if isinstance(rubric, dict) else None
+        if isinstance(public_id, str) and public_id:
+            return {**result, 'id': public_id, 'rubric_id': public_id}
+    return result
 
 
 @register("rubric.update")
@@ -843,19 +955,10 @@ async def rubric_update(ctx, args, kwargs):
     """Edit rubric: rubric update ID [--title TEXT] [--criteria JSON]. Unspecified fields and criteria are preserved."""
     if not set(kwargs) - {'o', 'output'}: raise ValueError('Provide at least one rubric field to update')
     current = await ctx.http.get(f'/creator/rubrics/{args[0]}')
-    return await ctx.http.put(f'/creator/rubrics/{args[0]}', data=_rubric_form(current, kwargs))
-
-
-@register("kb.jobs")
-async def kb_jobs(ctx, args, kwargs):
-    """List ingestion jobs, terminal status and errors: kb jobs KB_ID."""
-    return await ctx.http.get(f'/creator/knowledgebases/kb/{args[0]}/ingestion-jobs')
-
-
-@register("kb.status")
-async def kb_status(ctx, args, kwargs):
-    """Inspect ingestion status and failures: kb status KB_ID."""
-    return await ctx.http.get(f'/creator/knowledgebases/kb/{args[0]}/ingestion-status')
+    form = _rubric_form(current, kwargs)
+    if current.get("revision"):
+        form["revision"] = current["revision"]
+    return await ctx.http.put(f'/creator/rubrics/{args[0]}', data=form)
 
 
 @register("frontend-manage.current")
@@ -868,15 +971,13 @@ async def frontend_current(ctx, args, kwargs):
 
 @register("frontend-manage.open")
 async def frontend_open(ctx, args, kwargs):
-    """Open assistants, assistant-create, assistant ID --tab properties|tests|chat|activity|edit, kb ID --tab files|ingest|query, or rubric UUID. Waits for the browser."""
-    from lamb.aac.frontend import destination
+    """Open assistants, assistant-create, libraries, assistant ID --tab properties|tests|chat|activity|edit, kb ID --tab files|query, library ID where the user uploads files, or rubric UUID. Waits for the browser."""
+    from lamb.aac.frontend import READS, destination
     target = destination(args, kwargs)
     if ctx.frontend is None:
         raise ValueError('No connected frontend for this turn. Guide the user; do not claim navigation.')
-    paths = {'assistant': '/creator/assistant/get_assistant/', 'kb': '/creator/knowledgebases/kb/', 'rubric': '/creator/rubrics/', 'learning-scenario': '/creator/aac/learning-scenarios/'}
-    paths['moodle-result'] = '/creator/moodle/results/'
-    if target['resource'] in paths:
-        await ctx.http.get(paths[target['resource']] + target['id'])  # normal caller resource permissions, before emitting an action
+    if target['resource'] in READS:
+        await ctx.http.get(READS[target['resource']] + target['id'])  # normal caller resource permissions, before emitting an action
     return await ctx.frontend({'operation': 'open', **target})
 
 
@@ -893,25 +994,40 @@ def _switch(kwargs):
 
 def _capabilities(metadata, kwargs):
     values = dict(metadata.get('capabilities') or {})
-    for name in ('vision', 'image_generation'):
-        if name in kwargs or 'no_' + name in kwargs:
-            values[name] = name in kwargs and kwargs[name] not in (False, 'false')
+    if 'vision' in kwargs or 'no_vision' in kwargs:
+        values['vision'] = 'vision' in kwargs and kwargs['vision'] not in (False, 'false')
+    if 'retrieved_images' in kwargs or 'no_retrieved_images' in kwargs:
+        values['retrieved_images'] = 'retrieved_images' in kwargs and kwargs['retrieved_images'] not in (False, 'false')
     if values:
         metadata['capabilities'] = values
+
+
+def _fixed_document(metadata, kwargs):
+    """A null takes the saved one out. Without either option it stays."""
+    if kwargs.get('no_fixed_document') in (True, 'true'):
+        metadata['fixed_document'] = None
+    elif 'fixed_document' in kwargs:
+        value = kwargs['fixed_document']
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError('Provide the ID of a library document: --fixed-document ITEM_ID')
+        metadata['fixed_document'] = value.strip()
 
 
 def _messages(kwargs):
     if 'messages' in kwargs:
         if 'message' in kwargs or 'm' in kwargs:
             raise ValueError('Use either --messages JSON or --message TEXT')
-        messages = json.loads(kwargs['messages'])
+        try:
+            messages = json.loads(kwargs['messages'])
+        except (ValueError, TypeError):
+            raise ValueError("Use a JSON array of messages with role and content.") from None
         if not isinstance(messages, list) or not messages or not all(
-            isinstance(m, dict) and m.get('role') in {'user', 'assistant', 'system'}
+            isinstance(m, dict) and m.get('role') in ('user', 'assistant', 'system')
             and isinstance(m.get('content'), str) and m['content'].strip() for m in messages):
             raise ValueError('messages must be a nonempty JSON array of role/content messages')
         return messages
     message = kwargs.get('message', kwargs.get('m', ''))
-    if not message:
+    if not isinstance(message, str) or not message.strip():
         raise ValueError('Provide --message TEXT or --messages JSON')
     return [{'role': 'user', 'content': message}]
 
@@ -932,24 +1048,6 @@ async def assistant_export(ctx, args, kwargs):
 async def kb_list_shared(ctx, args, kwargs):
     """List shared knowledge bases."""
     return _unwrap(await ctx.http.get('/creator/knowledgebases/shared'))
-
-
-@register("kb.plugins")
-async def kb_plugins(ctx, args, kwargs):
-    """List ingestion plugins before selecting a non-file ingestion workflow."""
-    return _unwrap(await ctx.http.get('/creator/knowledgebases/ingestion-plugins'))
-
-
-@register("kb.query-plugins")
-async def kb_query_plugins(ctx, args, kwargs):
-    """List available query plugins."""
-    return _unwrap(await ctx.http.get('/creator/knowledgebases/query-plugins'))
-
-
-@register("job.get")
-async def job_get(ctx, args, kwargs):
-    """Read an ingestion job: job get KB_ID JOB_ID."""
-    return _unwrap(await ctx.http.get(f'/creator/knowledgebases/kb/{args[0]}/ingestion-jobs/{args[1]}'))
 
 
 @register("test.scenario-detail")
@@ -990,22 +1088,10 @@ async def test_delete_scenario(ctx, args, kwargs):
     return _unwrap(await ctx.http.delete(f'/creator/assistant/{args[1]}/tests/scenarios/{args[0]}'))
 
 
-@register("job.retry")
-async def job_retry(ctx, args, kwargs):
-    """Retry an ingestion job: job retry KB_ID JOB_ID."""
-    return _unwrap(await ctx.http.post(f'/creator/knowledgebases/kb/{args[0]}/ingestion-jobs/{args[1]}/retry'))
-
-
-@register("job.cancel")
-async def job_cancel(ctx, args, kwargs):
-    """Cancel an ingestion job: job cancel KB_ID JOB_ID."""
-    return _unwrap(await ctx.http.post(f'/creator/knowledgebases/kb/{args[0]}/ingestion-jobs/{args[1]}/cancel'))
-
-
 @register("kb.update")
 async def kb_update(ctx, args, kwargs):
-    """Update selected KB fields: kb update ID --name TEXT --description TEXT --access-control private|public."""
-    body = _fields(kwargs, ('name', 'description', 'access_control'))
+    """Update selected KB fields: kb update ID --name TEXT --description TEXT."""
+    body = _fields(kwargs, ('name', 'description'))
     if not body: raise ValueError('Provide at least one field to update')
     return _unwrap(await ctx.http.patch(f'/creator/knowledgebases/kb/{args[0]}', json=body))
 
@@ -1031,7 +1117,7 @@ async def rubric_share(ctx, args, kwargs):
 @register("rubric.duplicate")
 async def rubric_duplicate(ctx, args, kwargs):
     """Duplicate an accessible rubric: rubric duplicate ID."""
-    return _unwrap(await ctx.http.post(f'/creator/rubrics/{args[0]}/duplicate'))
+    return _unwrap(await ctx.http.post(f'/creator/rubrics/{args[0]}/duplicate', headers=creation_headers()))
 
 
 @register("rubric.generate")
@@ -1040,7 +1126,7 @@ async def rubric_generate(ctx, args, kwargs):
     body = {'prompt': args[0], 'language': kwargs.get('language', kwargs.get('lang', 'en'))}
     if body['language'] not in {'en', 'es', 'ca', 'eu'}: raise ValueError('Unsupported language')
     if kwargs.get('model', kwargs.get('m')): body['model'] = kwargs.get('model', kwargs.get('m'))
-    data = _unwrap(await ctx.http.post('/creator/rubrics/ai-generate', json=body))
+    data = _unwrap(await ctx.http.post('/creator/rubrics/ai-generate', headers=creation_headers(), json=body))
     if not isinstance(data, dict) or not data.get('success'): raise ValueError(data.get('error', 'Rubric generation failed') if isinstance(data, dict) else 'Invalid generation response')
     return data.get('rubric', {})
 
@@ -1080,29 +1166,6 @@ async def template_export(ctx, args, kwargs):
     return _unwrap(await ctx.http.post('/creator/prompt-templates/export', json={'template_ids': [int(x) for x in args]}))
 
 
-@register("kb.ingest")
-async def kb_ingest(ctx, args, kwargs):
-    """Run non-file ingestion: kb ingest KB_ID --plugin NAME [--url URL] [--youtube URL] [--param key=value ...]."""
-    params = {}
-    if kwargs.get('url'): params['url'] = kwargs['url']
-    if kwargs.get('youtube'): params['video_url'] = kwargs['youtube']
-    for value in kwargs.get('param', []):
-        if '=' not in value: raise ValueError('Use --param key=value')
-        key, value = value.split('=', 1)
-        params[key] = value
-    body = {'plugin_name': kwargs.get('plugin', kwargs.get('p'))}
-    if not body['plugin_name']: raise ValueError('Provide --plugin NAME')
-    catalogue = _unwrap(await ctx.http.get('/creator/knowledgebases/ingestion-plugins'))
-    plugins = catalogue if isinstance(catalogue, list) else catalogue.get('plugins', [])
-    selected = next((plugin for plugin in plugins if plugin.get('name') == body['plugin_name']), None)
-    if not selected: raise ValueError('Ingestion plugin is not available; inspect lamb kb plugins')
-    if selected.get('kind') not in {'base-ingest', 'remote-ingest'}:
-        from lamb.aac.liteshell.shell import FILESYSTEM_MESSAGE
-        raise ValueError(FILESYSTEM_MESSAGE)
-    if params: body['parameters'] = params
-    return _unwrap(await ctx.http.post(f'/creator/knowledgebases/kb/{args[0]}/plugin-ingest-base', json=body))
-
-
 @register('learning-scenario.list')
 async def learning_scenario_list(ctx, args, kwargs):
     """List personal learning scenarios and the default ID."""
@@ -1115,7 +1178,7 @@ async def learning_scenario_get(ctx, args, kwargs):
 
 @register('learning-scenario.create')
 async def learning_scenario_create(ctx, args, kwargs):
-    """Create TITLE --content TEXT. No local file; requires approval."""
+    """Create TITLE --content TEXT. No local file; requires approval. It becomes this conversation's scenario."""
     return _unwrap(await ctx.http.post('/creator/aac/learning-scenarios', json={'title':args[0], 'content':kwargs.get('content', ''), **({'links':{'moodle_course_id':int(kwargs['moodle_course_id'])}} if 'moodle_course_id' in kwargs else {})}))
 
 @register('learning-scenario.update')
@@ -1141,14 +1204,49 @@ async def learning_scenario_default(ctx, args, kwargs):
     """Set the personal default to ID, or use none to clear it."""
     return _unwrap(await ctx.http.put('/creator/aac/learning-scenarios/default', json={'scenario_id':None if args[0]=='none' else args[0]}))
 
+# Words the model uses for "this conversation" instead of its session ID (JAP, 2 December 2026).
+CURRENT_SESSION_WORDS = {'current', 'current_session', 'this'}
+CURRENT_SELECTION_LOCKED = (
+    "This conversation's learning scenario cannot be changed during the turn. A scenario created "
+    "here with learning-scenario create is already selected for this conversation; check it with "
+    "lamb learning-scenario selected current. Another saved scenario is chosen by the teacher when "
+    "starting a new conversation.")
+
+
+def _is_uuid(value):
+    from uuid import UUID
+    try: UUID(str(value)); return True
+    except ValueError: return False
+
+
+def _refers_to_this_conversation(ctx, value):
+    return bool(ctx.session_id) and (str(value).strip('<>').lower() in CURRENT_SESSION_WORDS or str(value) == ctx.session_id)
+
+
 @register('learning-scenario.selected')
 async def learning_scenario_selected(ctx, args, kwargs):
-    """Inspect the selected scenario of SESSION_ID."""
-    return _unwrap(await ctx.http.get('/creator/aac/sessions/'+args[0]+'/learning-scenario'))
+    """Inspect the selected scenario of SESSION_ID; current means this conversation."""
+    from lamb.aac.liteshell.http_client import APIResponseError
+    asked = args[0]
+    here = _refers_to_this_conversation(ctx, asked)
+    if not here and (not ctx.session_id or _is_uuid(asked)):
+        try:
+            return _unwrap(await ctx.http.get('/creator/aac/sessions/'+asked+'/learning-scenario'))
+        except APIResponseError as error:
+            if not ctx.session_id or error.status_code != 404: raise
+    # This conversation, a word that is no ID, or an ID that is no conversation of this user.
+    data = _unwrap(await ctx.http.get('/creator/aac/sessions/'+ctx.session_id+'/learning-scenario'))
+    if isinstance(data, dict):
+        data['conversation'] = 'current'
+        if not here:
+            data['note'] = f"{asked} is not a conversation ID; this is the current conversation's scenario."
+    return data
 
 @register('learning-scenario.select')
 async def learning_scenario_select(ctx, args, kwargs):
-    """Select ID|none|default for an idle SESSION_ID; busy/pending sessions refuse changes."""
+    """Select ID|none|default for another idle SESSION_ID; this conversation cannot change during its turn."""
+    if _refers_to_this_conversation(ctx, args[0]):
+        raise ValueError(CURRENT_SELECTION_LOCKED)
     return _unwrap(await ctx.http.put('/creator/aac/sessions/'+args[0]+'/learning-scenario', json={'scenario_id':None if args[1]=='none' else args[1]}))
 
 
@@ -1171,10 +1269,11 @@ def _workspace_url(ctx):
 
 @register('document.list')
 async def document_list(ctx, args, kwargs):
-    """List text sources: KIND [ID], kinds submission/moodle/kb/assistant/upload; Moodle needs --course, submissions also --user."""
+    """List text sources: KIND [ID], kinds submission/moodle/library/kb/assistant/upload; Moodle needs --course, submissions also --user."""
     body = {'kind': args[0], **{k: int(v) for k, v in kwargs.items() if k in {'course', 'user', 'offset'}}}
     if len(args) > 1:
-        body['id'] = int(args[1])
+        from lamb.aac.resource_names import resolve
+        body['id'] = await resolve(ctx.http, args[0], args[1]) if args[0] in ('kb', 'library') else int(args[1])
     return await ctx.http.post(_workspace_url(ctx) + '/documents/sources', json=body)
 
 
@@ -1203,6 +1302,21 @@ async def notebook_read(ctx, args, kwargs):
     return await ctx.http.get(_workspace_url(ctx) + '/notebook/read', params={'name': args[0], **kwargs})
 
 
+def _escaped_notebook_table(text):
+    """Recognize a Markdown divider on a single line. Never unescape a user's text."""
+    import re
+    if not isinstance(text, str) or '\n' in text or r'\n' not in text:
+        return False
+    rows = text.replace(r'\r\n', r'\n').split(r'\n')
+    for header, divider, first in zip(rows, rows[1:], rows[2:]):
+        if '|' not in header or '|' not in first:
+            continue
+        columns = divider.strip().strip('|').split('|')
+        if len(columns) >= 2 and all(re.fullmatch(r':?-+:?', col.strip()) for col in columns):
+            return True
+    return False
+
+
 @register('notebook.write')
 async def notebook_write(ctx, args, kwargs):
     """Create/update NAME --content TEXT --revision N (0 to create); optional comma-separated --references READ_IDS."""
@@ -1210,4 +1324,75 @@ async def notebook_write(ctx, args, kwargs):
         raise ValueError('Provide --content and --revision (0 for a new note)')
     body = {'name': args[0], 'content': kwargs['content'], 'revision': int(kwargs['revision']),
             'references': [v.strip() for v in kwargs.get('references', '').split(',') if v.strip()]}
-    return await ctx.http.post(_workspace_url(ctx) + '/notebook', json=body)
+    saved = await ctx.http.post(_workspace_url(ctx) + '/notebook', json=body)
+    if _escaped_notebook_table(body['content']):
+        # Only the command response carries the hint. A literal escape may be
+        # intentional, for example in a programming exercise.
+        saved['format_notice'] = (
+            'Saved verbatim. This looks like a table with literal backslash-n text between rows. '
+            'If you intended a table, write it again with real line breaks inside the quoted '
+            f'--content value and --revision {saved["revision"]}. Keep the same data and references. '
+            'Leave intentional literal escapes alone.'
+        )
+    return saved
+
+
+def _prompt_filters(metadata, kwargs):
+    from .prompt_filters import apply_prompt_filter_options
+    enabled = None
+    if "random_filter" in kwargs:
+        enabled = kwargs["random_filter"] in (True, "true")
+    elif "no_random_filter" in kwargs:
+        enabled = kwargs["no_random_filter"] not in (True, "true")
+    apply_prompt_filter_options(metadata, definition=kwargs.get("prompt_filters"), random_filter=enabled,
+                                notepad=kwargs.get("notepad"))
+
+
+@register("assistant.preview-filters")
+async def assistant_preview_filters(ctx, args, kwargs):
+    """Sample the saved system-prompt filters without a model call or stored realization."""
+    current = _unwrap(await ctx.http.get(f"/creator/assistant/get_assistant/{args[0]}"))
+    md = current.get("metadata") or current.get("api_callback") or {}
+    md = json.loads(md) if isinstance(md, str) else md
+    return _unwrap(await ctx.http.post("/creator/assistant/prompt-filters/preview", json={
+        "system_prompt": current.get("system_prompt", ""), "metadata": md}))
+
+
+@register("notepad.list")
+async def notepad_list(ctx, args, kwargs):
+    """List Notepads, optionally filtered with --search and --page."""
+    from .notepads import execute
+    return await execute(ctx, "notepad.list", args, kwargs)
+
+
+@register("notepad.get")
+async def notepad_get(ctx, args, kwargs):
+    """Show titles and revision. Add --page NUMBER to read that page."""
+    from .notepads import execute
+    return await execute(ctx, "notepad.get", args, kwargs)
+
+
+@register("notepad.create")
+async def notepad_create(ctx, args, kwargs):
+    """Create a private Notepad, optionally with --pages JSON containing title and text pairs."""
+    from .notepads import execute
+    return await execute(ctx, "notepad.create", args, kwargs)
+
+
+@register("notepad.add-page")
+async def notepad_add(ctx, args, kwargs):
+    """Append one page using --revision N --title TITLE --text TEXT."""
+    from .notepads import execute
+    return await execute(ctx, "notepad.add-page", args, kwargs)
+
+
+def _library_command(key):
+    async def handler(ctx, args, kwargs):
+        return await libraries.execute(ctx, key, args, kwargs)
+
+    handler.__doc__ = libraries.DESCRIPTIONS[key]
+    register(key)(handler)
+
+
+for _key in libraries.COMMANDS:
+    _library_command(_key)

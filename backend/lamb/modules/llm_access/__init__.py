@@ -49,6 +49,18 @@ class LlmAccessModule(ActivityModule):
             return False
         return s.enabled and bool(s.proxy_url) and bool(s.models)
 
+    def unavailable_reason(self, organization_id, assistants, teacher_email="", teacher_identity=None):
+        """Offered when this teacher could hand a key to students: the organization has LLM access
+        set up, and the smallest activity its policy accepts fits in the teacher's allowance."""
+        if not self.enabled_for_org(organization_id):
+            return "not_enabled"
+        try:
+            able = wiring.service().can_create_activity(
+                organization_id, (teacher_email or "").strip().lower(), teacher_identity)
+        except SettingsError:
+            return "not_enabled"
+        return None if able else "no_allowance"
+
     def get_migrations(self) -> List[str]:
         return []          # tables come from numbered migration 33
 
@@ -58,9 +70,9 @@ class LlmAccessModule(ActivityModule):
     def get_setup_fields(self) -> List[SetupField]:
         return [
             SetupField(name="title", label="Activity name (shown to students)", field_type="text"),
-            SetupField(name="pool_tokens", label="Activity pool: tokens shared by all students", field_type="number"),
-            SetupField(name="slot_tokens", label="Per student: tokens per time slot (10 minutes unless your organization chose otherwise)", field_type="number"),
-            SetupField(name="total_tokens", label="Per student: tokens in total", field_type="number"),
+            SetupField(name="pool_tokens", label="Whole activity limit (0 for unlimited)", field_type="number"),
+            SetupField(name="slot_tokens", label="Per student per interval (default 100,000)", field_type="number"),
+            SetupField(name="total_tokens", label="Per student in total (default 5,000,000)", field_type="number"),
         ]
 
     def on_activity_configured(self, activity_id: int, setup_data: Dict[str, Any]) -> None:
@@ -71,15 +83,22 @@ class LlmAccessModule(ActivityModule):
         existing = wiring.store().get_activity_by_resource_link(activity['resource_link_id'])
         schedule = existing['schedule'] if existing else {'mode': 'always', 'timezone': settings.timezone}
         models = existing['models'] if existing else list(settings.models)
+        if settings.default_model:
+            models = list(dict.fromkeys(m if m in settings.models else settings.default_model for m in models))
         # The allowance follows the teacher's email as the LMS sends it: accounts created through
         # LTI Creator carry a synthetic address the org admin cannot know.
         owner = ((setup_data.get('lms_email') or '').strip().lower() or setup_data.get('configured_by_email')
                  or activity['owner_email'])
+        def limit(name):
+            if existing and name not in setup_data:
+                return existing[name]
+            return _tokens(setup_data.get(name))
+
         try:
             wiring.service().configure_activity(
                 org_id, activity['resource_link_id'], owner,
-                models, schedule, pool_tokens=_tokens(setup_data.get('pool_tokens')),
-                slot_tokens=_tokens(setup_data.get('slot_tokens')), total_tokens=_tokens(setup_data.get('total_tokens')),
+                models, schedule, pool_tokens=limit('pool_tokens'),
+                slot_tokens=limit('slot_tokens'), total_tokens=limit('total_tokens'),
                 owner_name=activity.get('owner_name'), context_id=activity.get('context_id'),
                 context_title=activity.get('context_title'), activity_name=setup_data.get('activity_name'))
         except (SettingsError, AllocationError, ValueError) as e:
@@ -91,10 +110,10 @@ class LlmAccessModule(ActivityModule):
     def on_activity_reconfigured(self, activity, added_ids, removed_ids) -> None:
         return None        # no assistants; limits change on the management page
 
-    def configured_redirect(self, public_base, activity, lms_user_id, lms_email) -> Optional[str]:
+    def configured_redirect(self, public_base, activity, lms_user_id, lms_email, lms_instance="") -> Optional[str]:
         td = wiring.store().get_activity_by_resource_link(activity['resource_link_id'])
-        t = pages.make_token({'type': 'manage', 'activity_id': td['id'], 'lms_user_id': lms_user_id, 'email': lms_email})
-        return f'{public_base}{pages.PREFIX}/manage?token={t}'
+        t = pages.make_token({'type': 'manage', 'activity_id': td['id'], 'lms_user_id': lms_user_id, 'lms_email': lms_email, 'lms_instance': lms_instance})
+        return pages.page_url(public_base, 'manage', t)
 
     # ── launches ───────────────────────────────────────────────────────
     def _td_activity(self, resource_link_id):
@@ -105,11 +124,11 @@ class LlmAccessModule(ActivityModule):
 
     def on_student_launch(self, ctx: LTIContext) -> RedirectResponse:
         td = self._td_activity(ctx.resource_link_id)
-        return pages.launch_redirect('', td, False, ctx.lms_user_id, ctx.lms_email, ctx.display_name)
+        return pages.launch_redirect('', td, False, ctx.lms_user_id, ctx.lms_email, ctx.display_name, ctx.lms_instance)
 
     def on_instructor_launch(self, ctx: LTIContext) -> RedirectResponse:
         td = self._td_activity(ctx.resource_link_id)
-        return pages.launch_redirect('', td, True, ctx.lms_user_id, ctx.lms_email, ctx.display_name)
+        return pages.launch_redirect('', td, True, ctx.lms_user_id, ctx.lms_email, ctx.display_name, ctx.lms_instance)
 
     def launch_user(self, activity, username, display_name, lms_user_id, is_instructor=False,
                     lis_result_sourcedid=None) -> Optional[str]:
@@ -118,7 +137,7 @@ class LlmAccessModule(ActivityModule):
             return None
         kind = 'manage' if is_instructor else 'student'
         t = pages.make_token({'type': kind, 'activity_id': td['id'], 'lms_user_id': lms_user_id, 'name': display_name})
-        return f'{pages.PREFIX}/{kind}?token={t}'
+        return pages.page_url('', kind, t)
 
     # ── dashboard (the shared dashboard asks every module for these) ───
     def get_dashboard_stats(self, activity: Dict[str, Any]) -> Dict[str, Any]:
@@ -126,8 +145,9 @@ class LlmAccessModule(ActivityModule):
         if not td:
             return {}
         keys = wiring.store().list_keys(activity_id=td['id'])
-        totals = wiring.ledger().totals(activity_id=td['id'])
-        return {'students_with_keys': len(keys), 'tokens_used': sum(v['tokens'] for v in totals.values()),
+        ledger = wiring.ledger()
+        totals = ledger.totals(activity_id=td['id'])
+        return {'students_with_keys': len(keys), 'tokens_used': sum(ledger.billed(td['id'], totals).values()),
                 'requests_served': sum(v['requests_ok'] for v in totals.values()),
                 'requests_refused': sum(v['requests_refused'] for v in totals.values())}
 

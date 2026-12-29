@@ -26,11 +26,14 @@ def agent_settings(config):
         return {}
     if not isinstance(settings, dict):
         raise ValueError('Invalid organization agent settings; ask the administrator to correct them')
-    return settings
+    # Retired selectors in existing records cannot affect a session or a future save.
+    return {key: value for key, value in settings.items()
+            if key not in ('pack_line', 'pack_dev_mode', 'pack_channel', 'pack_version')}
 
 
 def validate_settings(settings, providers):
-    allowed = {'provider', 'model', 'language_fallbacks', 'pack_channel', 'pack_version', 'utility_provider', 'utility_model'}
+    allowed = {'provider', 'model', 'language_fallbacks',
+               'utility_provider', 'utility_model', 'context_budget'}
     if not isinstance(settings, dict) or set(settings) - allowed:
         raise ValueError('Unknown LAMB LEGATUS setting')
     result = {}
@@ -51,6 +54,16 @@ def validate_settings(settings, providers):
             if models and model not in models and model != config.get('default_model'):
                 raise ValueError('Choose a model configured for this organization')
         result[prefix+'provider'], result[prefix+'model'] = provider, model
+    if settings.get("context_budget") is not None:
+        from lamb.aac.context_budget import validate
+        budget = settings["context_budget"]
+        if not isinstance(budget, dict) or not isinstance(budget.get("model"), str):
+            raise ValueError("Invalid LEGATUS context settings")
+        provider = result["provider"] or budget.get("provider")
+        if provider not in ("openai", "ollama"):
+            raise ValueError("Select an enabled LEGATUS provider for the context window")
+        model = result["model"] or budget["model"]
+        result["context_budget"] = validate(budget, provider, model, providers.get(provider, {}).get("base_url"))
     fallbacks = settings.get('language_fallbacks', {})
     if not isinstance(fallbacks, dict):
         raise ValueError('Language fallbacks must be a mapping')
@@ -60,15 +73,6 @@ def validate_settings(settings, providers):
         if source == target or target in fallbacks:
             raise ValueError('Fallbacks must point directly to a supported language; no chains or cycles')
     result['language_fallbacks'] = dict(fallbacks)
-    channel, version = settings.get('pack_channel', 'stable'), settings.get('pack_version', '')
-    if channel not in ('stable', 'rc', 'beta') or not isinstance(version, str):
-        raise ValueError('Choose stable, rc or beta, or a released pack version')
-    result.update(pack_channel=channel, pack_version=version)
-    # The pack loader validates availability and installed-engine compatibility.
-    if version:
-        import re
-        if not re.fullmatch(r'\d+\.\d+\.\d+', version):
-            raise ValueError('Pack version must be major.minor.patch')
     return result
 
 

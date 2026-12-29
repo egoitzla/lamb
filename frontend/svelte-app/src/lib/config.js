@@ -13,9 +13,7 @@ const defaultConfig = {
 	},
 	// Feature flags
 	features: {
-		enableOpenWebUi: true,
-		enableDebugMode: true,
-		enableLibraries: true
+		enableDebugMode: true
 	}
 };
 
@@ -59,6 +57,18 @@ export function getLambApiUrl(endpoint) {
 	const cleanBase = baseUrl.replace(/\/$/, '');
 	const cleanEndpoint = endpoint.replace(/^\//, '');
 	return `${cleanBase}/${cleanEndpoint}`;
+}
+
+/**
+ * The LMS needs an absolute launch URL. Prefer the public address configured
+ * for LTI. Older backends and same-site deployments can omit it.
+ * @param {string | null} [configured]
+ * @returns {string}
+ */
+export function getActivityLaunchUrl(configured) {
+	if (configured) return configured;
+	const route = getLambApiUrl('/lamb/v1/lti/launch');
+	return browser ? new URL(route, window.location.origin).href : route;
 }
 
 // You might export other config values if needed

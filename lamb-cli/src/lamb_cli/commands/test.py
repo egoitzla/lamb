@@ -3,14 +3,12 @@
 from __future__ import annotations
 
 import json
-import sys
 from typing import Optional
 
 import typer
 import httpx
 from rich.console import Console
 from rich.markdown import Markdown
-from rich.table import Table
 
 from lamb_cli.client import get_client
 from lamb_cli.config import get_output_format
@@ -103,16 +101,24 @@ def add_scenario(
     if sum(bool(v) for v in [message, messages_file, messages_json]) != 1:
         print_error('Provide exactly one of --message, --messages, or --messages-file.')
         raise typer.Exit(1)
-    if messages_json:
-        messages = json.loads(messages_json)
-    elif messages_file:
-        import pathlib
-        raw = pathlib.Path(messages_file).read_text()
-        messages = json.loads(raw)
-    elif message:
-        messages = [{"role": "user", "content": message}]
+    if not title.strip():
+        print_error("Give this test case a title.")
+        raise typer.Exit(1)
+    if messages_json or messages_file:
+        from pathlib import Path
+        try:
+            raw = Path(messages_file).read_text(encoding="utf-8") if messages_file else messages_json
+            messages = json.loads(raw)
+        except (OSError, ValueError):
+            print_error("Could not read the test messages. Provide a readable UTF-8 JSON array.")
+            raise typer.Exit(1) from None
     else:
-        print_error("Provide --message or --messages-file.")
+        messages = [{"role": "user", "content": message}]
+    if not isinstance(messages, list) or not messages or not all(
+        isinstance(m, dict) and m.get("role") in ("user", "assistant", "system")
+        and isinstance(m.get("content"), str) and m["content"].strip() for m in messages
+    ):
+        print_error("Provide test messages with a user, assistant or system role and nonempty text.")
         raise typer.Exit(1)
 
     body: dict = {
@@ -146,7 +152,13 @@ def update_scenario(
     """Edit a saved test case, preserving fields omitted from the command."""
     body = {k:v for k,v in {"title":title,"description":description,
         "expected_behavior":expected,"scenario_type":scenario_type}.items() if v is not None}
+    if title is not None and not title.strip():
+        print_error("Give this test case a title.")
+        raise typer.Exit(1)
     if message is not None:
+        if not message.strip():
+            print_error("Provide nonempty test message text.")
+            raise typer.Exit(1)
         body["messages"] = [{"role":"user","content":message}]
     if not body:
         print_error("Provide at least one field to update.")
@@ -206,18 +218,21 @@ def delete_scenario(
 def run_tests(
     assistant_id: int = typer.Argument(..., help="Assistant ID."),
     scenario_id: Optional[str] = typer.Option(None, "--case", "--scenario", "-s", help="Run a specific test case."),
-    bypass: bool = typer.Option(False, "--bypass", "-b", help="Debug bypass: show what the LLM sees instead of calling it."),
+    bypass: bool = typer.Option(False, "--debug", "--bypass", "-b", help="Debug mode: save what the model would receive (prompt and retrieved passages) instead of calling it."),
     timeout: float = typer.Option(900.0, "--timeout", min=1.0, help="Seconds to wait for the batch. A timeout does not cancel server work."),
     output: str = typer.Option(None, "-o", "--output", help="Output format."),
 ) -> None:
     """Run test cases against an assistant.
 
-    Use --bypass to see the full context (system prompt + RAG + processed messages)
-    without calling the LLM. Zero tokens consumed.
+    Use --debug to see the full context (system prompt + RAG + processed messages)
+    without calling the LLM. Zero tokens consumed. --bypass is the earlier name of the option.
     """
     fmt = output or get_output_format()
     body: dict = {}
-    if scenario_id:
+    if scenario_id is not None:
+        if not scenario_id.strip():
+            print_error("Choose a saved test case or omit --case to run all cases.")
+            raise typer.Exit(1)
         body["scenario_id"] = scenario_id
     if bypass:
         body["debug_bypass"] = True
@@ -330,6 +345,7 @@ def evaluate_run(
     assistant_id: int = typer.Argument(..., help="Assistant ID."),
     verdict: str = typer.Argument(..., help="Verdict: good, bad, or mixed."),
     notes: Optional[str] = typer.Option(None, "--notes", "-n", help="Evaluation notes."),
+    evaluator: str = typer.Option('user', '--evaluator', help='Evaluation author: user or legatus. LEGATUS judgments are not human-confirmed.'),
     output: str = typer.Option(None, "-o", "--output", help="Output format."),
 ) -> None:
     """Submit an evaluation for a test run."""
@@ -337,8 +353,13 @@ def evaluate_run(
     if verdict not in ("good", "bad", "mixed"):
         print_error("Verdict must be 'good', 'bad', or 'mixed'.")
         raise typer.Exit(1)
+    if evaluator not in ('user', 'legatus'):
+        print_error('Evaluator must be user or legatus.')
+        raise typer.Exit(1)
 
     body: dict = {"verdict": verdict}
+    if evaluator != 'user':
+        body['evaluator'] = evaluator
     if notes:
         body["notes"] = notes
 

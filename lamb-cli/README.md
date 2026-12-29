@@ -2,6 +2,8 @@
 
 Command-line interface for the [LAMB](https://github.com/Lamb-Project/lamb) platform — manage assistants, knowledge bases, and more from the terminal.
 
+See [Notepad pages in conversation prompts](../Documentation/notepads.md) for a complete exercise, including preview and revision checks.
+
 ## Installation
 
 ```bash
@@ -54,6 +56,34 @@ The JSON summary includes a private `result_id`, a Moodle evidence-view path and
 
 Limits per task: 100 selected courses, 160 requests, 90 seconds checked before new requests, 200 retained posts and 2 MiB of retained post source. A request already in flight can finish after the time budget; requests have a 15-second I/O timeout. Model-facing summaries/pages are capped at 6,000 UTF-8 bytes. Stored results expire after 24 hours, with at most 16 per creator; reconnecting or losing access invalidates retrieval. Full source stays in private storage, not in static files or the immediate model response.
 
+## LEGATUS Auto mode (0.9)
+
+New conversations start in Auto. LEGATUS resolves unique accessible names such as
+`prova carles` and `prova_carles`, prepares one concrete plan for resource changes,
+and continues its approved steps through analysis and reporting. Exactly ten
+target-assistant calls per task need no cost approval; an eleventh needs an approved
+larger allowance. Saved tests, runs, evaluations and reports are resource changes.
+Operational logs and execution checkpoints do not require approval.
+
+```sh
+lamb aac mode SESSION auto       # or guided; does not approve pending work
+lamb aac new-task SESSION        # explicit reset for a different task
+lamb aac report SESSION REPORT   # saved report, no model call
+lamb aac changes SESSION         # retained change history
+```
+
+The conversation control preserves its mode and task allowance across reloads.
+LEGATUS evaluations carry `evaluator=legatus`; they are not human confirmations.
+Use `lamb test evaluate ... --evaluator legatus` when submitting an agent evaluation
+through the CLI. The normal CLI default remains a user evaluation.
+
+In the browser, **Show me** opens the saved result only when clicked. Reports and
+resource destinations are rechecked against current access, and unsaved edits block
+navigation. Assistant edits retain previous fields; restoration requires a new
+approval and refuses to overwrite an intervening edit. Interrupted writes remain
+uncertain until their outcome can be read back. Older sessions keep Guided mode
+until explicitly switched, while new sessions use pack 1.12.0.
+
 ## Private AAC result pages
 
 When an AAC tool response is too large, its model view contains a partial preview and a private result reference. Read it through either CLI or LiteShell:
@@ -96,6 +126,10 @@ lamb
     delete <id>            Delete an assistant (with confirmation)
     publish <id>           Publish an assistant
     unpublish <id>         Unpublish an assistant
+    move <id>              Show what still ties it to an earlier LAMB
+    move-prepare <id>      Copy that material to new knowledge bases
+    move-switch <id>       Make it use them (with confirmation)
+    move-back <id>         Return to the earlier material
     export <id>            Export assistant config as JSON
     config                 Show available connectors, models, processors
 
@@ -105,25 +139,21 @@ lamb
   kb
     list                   List your knowledge bases
     list-shared            List shared knowledge bases
-    get <id>               Get KB details (files, owner, sharing)
-    create <name>          Create a new knowledge base
-    update <id>            Update a knowledge base
-    delete <id>            Delete a knowledge base (with confirmation)
+    get <id>               Get its settings and state
+    create <name>          Create an empty knowledge base
+    update <id>            Change its name or description
+    delete <id>            Delete it (with confirmation)
     share <id>             Enable/disable sharing
-    upload <id> <files>    Upload files to a KB (with progress bar)
-    ingest <id>            Ingest content via plugin (URL, YouTube, etc.)
-    query <id> <text>      Query a knowledge base
-    delete-file <id> <fid> Delete a file from a KB
-    plugins                List available ingestion plugins
-    query-plugins          List available query plugins
-
-  job
-    list <kb-id>           List ingestion jobs for a KB
-    get <kb-id> <job-id>   Get job details and progress
-    retry <kb-id> <job-id> Retry a failed job
-    cancel <kb-id> <job-id> Cancel a running job
-    watch <kb-id> <job-id> Watch job progress live
-    status <kb-id>         Ingestion status summary
+    documents <id>         List its documents and their state
+    add <id> <lib> <items> Add documents of a library (--all, --wait)
+    wait <id>              Wait until its documents are ready
+    remove <id> <item>     Remove a document. It stays in its library
+    passages <id> <item>   Show how a document was cut
+    rebuild <id>           Prepare every document again (--cancel, --wait)
+    query <id> <text>      Show the passages closest to a question
+    delete-file <id> <fid> Delete a file from one on the old KB Server
+    move <id>              Show how one on the old KB Server would be copied
+    move-prepare <id>      Copy it to a library and a new knowledge base
 
   org
     list                   List all organizations
@@ -144,7 +174,6 @@ lamb
     enable <user-id>       Enable a user
     disable <user-id>      Disable a user
     reset-password <uid> <pw>  Reset a user's password
-    bulk-import <file>     Bulk import users from JSON
 
   rubric
     list                   List your rubrics
@@ -276,7 +305,7 @@ Permissions are enforced by the backend. The CLI stores role info locally so fut
 | Phase | Scope                                  | Status  |
 |-------|----------------------------------------|---------|
 | 1     | Core + Assistants + Models             | Done    |
-| 2     | Knowledge Bases + Ingestion Jobs       | Done    |
+| 2     | Knowledge Bases                        | Done    |
 | 3     | Organizations + Users (admin commands) | Done    |
 | 4     | Templates + Analytics + Chat           | Done    |
 | 5     | Rubrics (EvaluAItor)                   | Done    |
@@ -284,6 +313,63 @@ Permissions are enforced by the backend. The CLI stores role info locally so fut
 | 7     | Shell completions, config profiles     | Planned |
 
 See [Documentation/prd.md](Documentation/prd.md) for the full specification.
+
+### Assistant model selection
+
+```sh
+lamb assistant create "Tutor" --model-role default
+lamb assistant update 42 --model-role fast
+lamb assistant update 42 --connector openai --llm gpt-4o
+lamb assistant config
+```
+
+With a role, the assistant follows the organization's settings at every call.
+Fast uses Default when no fast model is enabled. Choose a specific model in
+the wizard or supply the two named options together. Returning to a role
+clears that name. Changing temperature or a prompt filter keeps the current
+model choice.
+
+### When upgrading the server
+
+Install the client from the same checkout as the server before editing model
+settings. The release numbers below refer to the LAMB repository tags. Check
+that `lamb assistant update --help` offers `--model-role`.
+
+- With the client from LAMB 0.6, even `--vision` can submit a specific provider
+  and model. This can replace the organization's Default or Fast choice.
+- With the clients from LAMB 0.7 and 0.8, the same edit can submit both
+  choices. If Creator rejects the conflict, check the saved settings and
+  retry with the matching client.
+
+Check the saved assistant before sending another question. Run
+`lamb assistant get 42 -o json`, replacing `42` with its ID. Check
+`model_role`, `connector` and `llm`. If the assistant should follow the
+organization's Default and the old client selected a particular model,
+restore the role with the current client.
+
+```sh
+lamb assistant update 42 --model-role default
+lamb assistant get 42 -o json
+```
+
+Use `fast` for an assistant that should follow Fast. Changing the role keeps
+the current vision setting. If a teacher deliberately chose a specific model,
+leave that choice in place.
+
+### Assistant temperature
+
+The Creator form offers the same three presets in Advanced Mode. Use `--temperature`
+on `assistant create` or `assistant update`, including in the LEGATUS shell.
+
+```sh
+lamb assistant update 42 --temperature lowest
+lamb assistant update 42 --temperature standard
+```
+
+`lowest` requests 0 and `high` requests 1.2. Either takes precedence over a chat setting.
+`standard` keeps the supplied chat value or the model default. The preset stays with
+the assistant when you switch models. Models marked `accepts_temperature: false`
+receive no temperature. Existing assistants start with `standard`.
 
 ### Assistant and chat compatibility notes (September 2026)
 
@@ -299,8 +385,7 @@ The server injects saved history for a request containing exactly one new messag
 a multi-message request supplies its own history. Chat's `--timeout` controls read
 inactivity (default 300 seconds); connection/pool waits are 10 seconds and writes 30.
 
-`kb upload` reports files **submitted** for ingestion. Submission is not completed
-ingestion; inspect jobs/status before querying. Rubric `--weights` accepts multiple
+`kb add` queues documents. Use `--wait`, or `kb wait`, before querying. Rubric `--weights` accepts multiple
 named changes atomically. Valid totals must remain 100; existing invalid totals may
 be repaired incrementally, preserving criterion and level IDs.
 
@@ -324,50 +409,62 @@ Use a document session to keep source references scoped to your account and one 
 lamb moodle documents start
 lamb moodle page list 42 --session SESSION_ID
 lamb moodle book list 42 --session SESSION_ID
-lamb moodle import page SOURCE_REF --to kb 12 --session SESSION_ID
-lamb moodle import page SOURCE_REF --to kb 12 --session SESSION_ID --confirm REVIEW_ID
-lamb moodle import book SOURCE_REF --single-file --session SESSION_ID
+lamb moodle import page SOURCE_REF --library LIBRARY_ID --session SESSION_ID
+lamb moodle import page SOURCE_REF --library LIBRARY_ID --session SESSION_ID --confirm REVIEW_ID
 lamb moodle course get 42 --session SESSION_ID
 lamb moodle file list CONTEXT_ID --component mod_resource --filearea content --session SESSION_ID
-lamb moodle import file FILE_REF --to kb 12 --session SESSION_ID
+lamb moodle import file FILE_REF --library LIBRARY_ID --session SESSION_ID
 lamb moodle import list --session SESSION_ID
-lamb moodle import check IMPORT_ID --session SESSION_ID
+lamb moodle import status IMPORT_ID --session SESSION_ID
 lamb moodle import check IMPORT_ID --verify-content --session SESSION_ID
 lamb moodle import refresh IMPORT_ID --session SESSION_ID
-lamb moodle import refresh IMPORT_ID --session SESSION_ID --confirm REVIEW_ID
 ```
 
-The initial import/refresh returns a one-hour review handle. `--confirm REVIEW_ID` approves that exact source and destination; a changed source, connection or session invalidates it. Equivalent AAC commands omit `lamb`, `--session` and `--confirm`; the conversation supplies the session and the application asks for one approval.
+Documents go to a Library that you own. Afterwards add them to a knowledge base with `lamb kb add`.
 
-KB imports accept txt, md, json, pdf, docx, pptx, xlsx, html, csv and epub. The server selects the ingestion plugin. Single-file imports accept UTF-8 txt/md/json/html and converted Pages/Books. Source and converted documents are limited to 10 MiB. Office/EPUB archives are limited to 50 MiB expanded and 5,000 entries; encrypted archives, audio, general ZIP and XML are rejected.
+The first call of an import or refresh returns a review that lasts one hour. Repeat it with `--confirm REVIEW_ID` to approve that exact source and Library. A changed source, connection or session makes the review invalid. The same LEGATUS commands omit `lamb`, `--session` and `--confirm`. The conversation supplies the session and the application asks for one approval.
 
-Pages become Markdown. Books become one Markdown document in chapter order, skipping hidden chapters. Original HTML stays in private storage. Conversion retains headings, lists, links and simple tables, but omits images, media and image-based formulae; complex tables may flatten. No OCR or remote media fetching occurs.
+Files can be txt, md, json, pdf, docx, pptx, xlsx, html, csv or epub, up to 10 MiB. Office and EPUB files can expand to 50 MiB and 5,000 entries. Encrypted archives, audio, general ZIP and XML are rejected. The Library converts them to text.
 
-Single-file reviews show characters and estimated tokens (UTF-8 bytes divided by three, rounded up). Above 24,000 estimated tokens, use a KB unless you explicitly choose the full reference after considering your assistant model's context window. Documents are never silently truncated. This is a warning threshold, independent of AAC context requirements.
+Pages become Markdown. Books become one Markdown document in chapter order, without hidden chapters. Headings, lists, links and simple tables stay. Images, media and formulae in images are left out. Complex tables may flatten.
 
-Receipts record source links, identifiers, timestamps and hashes. A normal `check` compares metadata without downloading file bodies; equal metadata is not proof of equal content. `--verify-content` downloads and hashes explicitly. Re-import is always confirmed. Single-file references stay stable. KB replacements keep the old version until the new job succeeds. If ingestion remains in progress, run `lamb moodle import finish IMPORT_ID --session SESSION_ID`, then approve with `--confirm IMPORT_ID`. This resumes the recorded job without a second upload. Interrupted uploads without a returned job remain `outcome_unknown` and require destination inspection; automatic retries do not upload again.
+A normal `check` compares dates and names without downloading the files. Equal values do not prove equal content. `--verify-content` downloads and compares. `refresh` imports the current version after another approval, and the earlier one stays in the Library. If the conversion was still running, `lamb moodle import finish IMPORT_ID --session SESSION_ID` checks it without a second upload.
 
-Private originals, receipts and revisions use at most 256 MiB per creator. An administrator must archive older imports when this quota is reached. They are not published through `/static` and do not enter AAC conversation history. The KB file view and retrieval citations link to the source Moodle activity; opening it requires your Moodle browser login.
+The private record of your imports holds at most 256 MiB per creator. An administrator must archive older ones when it is full.
 
-
-### Moodle Folders and subfolders
-
-A folder import targets an existing owned KB with `--to kb ID`, or creates one with `--new-kb NAME [--description TEXT]`. One review covers KB creation and the selected files. The server inventories the entire subtree, prepares one exact review, then imports each supported file after approval. Source paths remain distinct even when basenames match. No local filesystem is involved.
+### Moodle Folders and whole courses
 
 ```sh
 lamb moodle documents start
 lamb moodle folder list 12 --session SESSION
 lamb moodle folder inspect FOLDER_REF --exclude /archive/ --session SESSION
-lamb moodle import folder FOLDER_REF --exclude /archive/ --to kb 34 --session SESSION
-# Or create a new KB and import with one review
-lamb moodle import folder FOLDER_REF --exclude /archive/ --new-kb "Teacher readings" --chunk-size 2000 --session SESSION
-# Read the review, then repeat with its returned REVIEW_ID.
-lamb moodle import folder FOLDER_REF --exclude /archive/ --to kb 34 --session SESSION --confirm REVIEW_ID
+lamb moodle import folder FOLDER_REF --exclude /archive/ --library LIBRARY_ID --session SESSION
+# Or create a Library and import with one review
+lamb moodle import folder FOLDER_REF --exclude /archive/ --new-library "Teacher readings" --session SESSION
+# Read the review, then repeat the same command with its REVIEW_ID
+lamb moodle import folder FOLDER_REF --exclude /archive/ --library LIBRARY_ID --session SESSION --confirm REVIEW_ID
 lamb moodle folder status BATCH_ID --session SESSION
+# Documents of several activities of a course
+lamb moodle import course 42 --module 101 --module 107 --library LIBRARY_ID --session SESSION
 ```
 
-`--path /Unit/` selects a subtree; repeat `--exclude` for absolute Moodle file paths or subfolders ending in `/`. An unknown exclusion is an error. The review lists unsupported, externally linked and oversized files as skipped. Batches accept 1-20 supported files, at most 20 MiB total and 10 MiB per file. Inspection accepts at most 100 files; select smaller subfolders when necessary. Conversion failures stop preparation before any KB upload. The source is rechecked before approval is executed.
+`--path /Unit/` selects a subfolder. Repeat `--exclude` for Moodle file paths, or for subfolders ending in `/`. An unknown exclusion is an error. The review lists the files it skips and why. A folder import takes 1 to 20 files and 20 MiB in total. A course import takes up to 30 documents and 30 MiB. If a conversion fails before the approval, nothing is uploaded.
 
-A partial result lists completed, processing, failed, unknown and not-started files. `lamb moodle folder finish BATCH_ID --session SESSION --confirm BATCH_ID` explicitly continues the approved set after fresh checks. Completed files are not uploaded again; uncertain uploads require inspection. Keep the session and batch IDs for recovery. Running a new `import folder` creates a new batch, not an idempotent retry. Use individual returned import IDs with `import check`/`refresh` for later source updates; no automatic folder synchronization runs.
+A partial result lists the files that are completed, processing, failed, unknown or not started. `lamb moodle folder finish BATCH_ID` continues after fresh checks and does not upload completed files again. `folder stop` stops before the next file. `folder retry` tries again the ones that failed before their upload. After a restart, use the saved batch ID with a new session. Running `import folder` again creates a new batch. Folders do not synchronize by themselves.
 
-Individual nested-file inspection is also available through `lamb moodle file list CONTEXT_ID --component mod_folder --filepath '/Unit 1/' --itemid 0 --session SESSION`. Course/module context IDs come from `lamb moodle course contents COURSE_ID --session SESSION`.
+To see the files of a nested folder use `lamb moodle file list CONTEXT_ID --component mod_folder --filepath '/Unit 1/' --itemid 0 --session SESSION`. The context IDs come from `lamb moodle course contents COURSE_ID --session SESSION`.
+
+
+### Random system-prompt values (LAMB 0.9)
+
+Use `--random-filter` on `lamb assistant create` or `update`, with markers such as `{{RANDOM:25-70}}` in the system prompt and `--prompt-processor simple_augment`. The common completion workflow initializes the system prompt once per conversation for every processor, including assistants without filters. Follow-ups and forks keep the initialized prompt; edits affect new conversations.
+
+```sh
+lamb assistant update 42 --system-prompt 'Client age: {{RANDOM:25-70}}' --random-filter
+lamb assistant preview-filters 42
+lamb chat 42 --message 'Hello'
+lamb chat 42 --chat-id RETURNED_CHAT_ID --message 'What is your age?'
+lamb assistant update 42 --no-random-filter
+```
+
+Preview draws a sample without calling a model or saving conversation values. Normal `lamb chat` persists by default and preserves its initialized prompt. `--no-persist` and stateless `--bypass` now work as independent fresh calls; they do not retain a scenario across requests. Saved evaluations also initialize temporary context without a chat ID. Changes apply to new conversations. The full ordered definition is available as `--prompt-filters '{"version":1,"items":[...]}'`; use `null` to clear it. Each item needs `id`, `type`, `enabled`, `target`, `run_on`, `options`; the supported enabled type is `random`, target `system_prompt`, run_on `conversation_start`, options `{}`. `lamb assistant get` displays filters and `lamb assistant config` reports supported types.

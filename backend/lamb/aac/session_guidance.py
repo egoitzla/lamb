@@ -1,6 +1,6 @@
 """Explicit instruction compatibility, independent of deploy/build timestamps."""
 # Bump only for a deliberate instruction-policy change, not each deployment.
-POLICY_VERSION = 4
+POLICY_VERSION = 7  # 6: guidance is advice (#567). 7: plans are prepared with the structured prepare_plan tool (#568)
 
 
 def refresh_guidance(agent, state, session, skills_dir):
@@ -9,7 +9,7 @@ def refresh_guidance(agent, state, session, skills_dir):
     pack_changed = pack and state.get('pack_version') != pack.version
     refresh = not previous or ((state.get('policy_version') != POLICY_VERSION or pack_changed) and not session.get('pending_action'))
     if not refresh:
-        if pack and state.get('pack_hash') and state['pack_hash'] != pack.fingerprint:
+        if pack and not pack_changed and state.get('pack_hash') and state['pack_hash'] != pack.fingerprint:
             raise ValueError('Pinned pack content changed without a new version')
         return None
     if pack and state.get('brief'):
@@ -37,7 +37,7 @@ def browser_session(session):
             (m.get('role') == 'assistant' and not m.get('tool_calls')) or
             (m.get('role') == 'user' and not m['content'].startswith(('[System:', '[Application workflow instructions]', '[Application learning scenario context]'))))]
     state = session.get('skill_info') or {}
-    result['skill_info'] = {k: state[k] for k in ('learning_scenario_id', 'skill_id', 'context', 'ui_language', 'language_pinned', 'started', 'policy_version', 'brief', 'pack_version', 'response_language_policy') if k in state}
+    result['skill_info'] = {k: state[k] for k in ('learning_scenario_id', 'skill_id', 'context', 'ui_language', 'language_pinned', 'started', 'policy_version', 'brief', 'pack_version', 'response_language_policy', 'size_recovery', 'continuation') if k in state}
     result['skill_info']['snapshots_count'] = len(state.get('snapshots', {}))
     result['tool_audit_count'] = len(session.get('tool_audit') or [])
     result['charts'] = [dict(a) for event in session.get('tool_audit', []) if event.get('success')
@@ -47,6 +47,11 @@ def browser_session(session):
     result.pop('tool_audit', None)
     from lamb.aac.approval_controls import card
     result['approval'] = card(result.pop('pending_action', None), state)
+    from lamb.aac.auto_work import AutoWork
+    from types import SimpleNamespace
+    import copy
+    controller = AutoWork(SimpleNamespace(skill_state=copy.deepcopy(state)))
+    result['execution'] = controller.public()
     return result
 
 

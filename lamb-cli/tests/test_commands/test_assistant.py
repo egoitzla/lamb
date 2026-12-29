@@ -18,17 +18,17 @@ SERVER = "http://localhost:9099"
 SAMPLE_ASSISTANTS = {
     "assistants": [
         {
-            "assistant_id": "ast-1",
+            "id": 1,
             "name": "Math Tutor",
             "description": "Helps with algebra",
-            "publish_status": True,
+            "published": True,
             "owner": "user1",
         },
         {
-            "assistant_id": "ast-2",
+            "id": 2,
             "name": "History Helper",
             "description": "WWII study guide",
-            "publish_status": False,
+            "published": False,
             "owner": "user2",
         },
     ],
@@ -51,7 +51,7 @@ SAMPLE_METADATA = json.dumps({
     "llm": "gpt-4o-mini",
     "prompt_processor": "simple_augment",
     "rag_processor": "no_rag",
-    "capabilities": {"vision": False, "image_generation": False},
+    "capabilities": {"vision": False},
 })
 
 SAMPLE_ASSISTANT_WITH_METADATA = {
@@ -100,7 +100,7 @@ class TestAssistantList:
         assert result.exit_code == 0
         lines = result.output.strip().split("\n")
         assert len(lines) == 2
-        assert "ast-1" in lines[0]
+        assert lines[0] == "1\tMath Tutor\tHelps with algebra\tTrue"
 
     def test_list_with_limit_offset(self, httpx_mock, mock_token):
         httpx_mock.add_response(json={"assistants": [], "total_count": 0})
@@ -112,6 +112,13 @@ class TestAssistantList:
 
 
 class TestAssistantGet:
+    def test_get_shows_what_the_server_sends(self, httpx_mock, mock_token):
+        httpx_mock.add_response(json={"id": 7, "name": "Trip helper", "published": True, "RAG_Top_k": 4,
+                                      "RAG_collections": "e2f57fdf"})
+        shown = runner.invoke(app, ["assistant", "get", "7"]).output
+        for label, value in (("ID", "7"), ("Published", "True"), ("RAG Top-K", "4"), ("RAG Collections", "e2f57fdf")):
+            assert [line.split()[-1] for line in shown.splitlines() if line.startswith(label + "  ")] == [value]
+
     def test_get_table(self, httpx_mock, mock_token):
         httpx_mock.add_response(json=SAMPLE_ASSISTANT)
         result = runner.invoke(app, ["assistant", "get", "ast-1"])
@@ -231,7 +238,15 @@ class TestAssistantCreate:
         assert metadata["prompt_processor"] == "context_augment"
         assert metadata["rag_processor"] == "simple_rag"
         assert metadata["capabilities"]["vision"] is True
-        assert metadata["capabilities"]["image_generation"] is False
+
+    def test_temperature_and_validation(self, httpx_mock, mock_token):
+        httpx_mock.add_response(json={"assistant_id": "ast-1", "name": "Preset", "publish_status": False})
+        result = runner.invoke(app, ["assistant", "create", "Preset", "--llm", "gpt-4o",
+                                     "--connector", "openai", "--temperature", "lowest"])
+        assert result.exit_code == 0, result.output
+        assert json.loads(json.loads(httpx_mock.get_request().content)["metadata"])["temperature"] == "lowest"
+        result = runner.invoke(app, ["assistant", "update", "ast-1", "--temperature", "0.5"])
+        assert result.exit_code == 2
 
     def test_create_flags_fetch_defaults(self, httpx_mock, mock_token):
         """When only --connector is provided, missing fields come from server defaults."""
@@ -298,6 +313,15 @@ class TestAssistantUpdate:
         assert metadata["llm"] == "gpt-4o"  # changed
         assert metadata["connector"] == "openai"  # preserved from current
 
+    def test_change_only_temperature(self, httpx_mock, mock_token):
+        httpx_mock.add_response(json=SAMPLE_ASSISTANT_WITH_METADATA)
+        httpx_mock.add_response(json={"assistant_id": "ast-1", "message": "Updated"})
+        result = runner.invoke(app, ["assistant", "update", "ast-1", "--temperature", "high"])
+        assert result.exit_code == 0, result.output
+        md = json.loads(json.loads(httpx_mock.get_requests()[-1].content)["metadata"])
+        assert md["temperature"] == "high"
+        assert md["connector"] == "openai"
+
     def test_update_vision_flag(self, httpx_mock, mock_token):
         """Update --vision merges capability into existing metadata."""
         httpx_mock.add_response(json=SAMPLE_ASSISTANT_WITH_METADATA)
@@ -311,7 +335,15 @@ class TestAssistantUpdate:
         body = json.loads(update_req.content)
         metadata = json.loads(body["metadata"])
         assert metadata["capabilities"]["vision"] is True
-        assert metadata["capabilities"]["image_generation"] is False  # preserved
+
+    def test_update_retrieved_images_flag(self, httpx_mock, mock_token):
+        """--retrieved-images changes only itself."""
+        httpx_mock.add_response(json=SAMPLE_ASSISTANT_WITH_METADATA)
+        httpx_mock.add_response(json={"assistant_id": "ast-1", "message": "Updated"})
+        assert runner.invoke(app, ["assistant", "update", "ast-1", "--retrieved-images"]).exit_code == 0
+        metadata = json.loads(json.loads(httpx_mock.get_requests()[-1].content)["metadata"])
+        assert metadata["capabilities"]["retrieved_images"] is True
+        assert metadata["capabilities"].get("vision") is False
 
     def test_update_name_no_metadata_fetch(self, httpx_mock, mock_token):
         """Update --name alone does NOT fetch current metadata."""
@@ -407,7 +439,6 @@ class TestBuildMetadata:
             prompt_processor="simple_augment",
             rag_processor="no_rag",
             vision=True,
-            image_generation=False,
         )
         md = json.loads(result)
         assert md["connector"] == "openai"
@@ -415,7 +446,6 @@ class TestBuildMetadata:
         assert md["prompt_processor"] == "simple_augment"
         assert md["rag_processor"] == "no_rag"
         assert md["capabilities"]["vision"] is True
-        assert md["capabilities"]["image_generation"] is False
 
 
 class TestParseMetadata:

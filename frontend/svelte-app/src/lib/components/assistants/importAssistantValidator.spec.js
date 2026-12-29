@@ -7,7 +7,6 @@ const BASE_CAPABILITIES = {
     prompt_processors: ['default_processor', 'custom_processor'],
     connectors: {
         openai: { models: ['gpt-4', 'gpt-3.5-turbo'] },
-        banana_img: { models: ['banana-v1'] },
     },
     rag_processors: ['no_rag', 'simple_rag', 'single_file_rag', 'rubric_rag']
 };
@@ -21,7 +20,7 @@ function validAssistantJSON(overrides = {}) {
             connector: 'openai',
             llm: 'gpt-4',
             rag_processor: 'no_rag',
-            capabilities: { vision: false, image_generation: false }
+            capabilities: { vision: false }
         }),
         ...overrides
     };
@@ -140,17 +139,6 @@ describe('validateImportedAssistant', () => {
             extractModelsFromConnectorData
         );
         expect(result.validationLog.some(log => log.startsWith('⚠️') && log.includes('rag_processor'))).toBe(true);
-    });
-
-    test('reports missing file_path for single_file_rag', () => {
-        const result = validateImportedAssistant(
-            validAssistantJSON({
-                metadata: JSON.stringify({ prompt_processor: 'default_processor', connector: 'openai', llm: 'gpt-4', rag_processor: 'single_file_rag', file_path: '' })
-            }),
-            BASE_CAPABILITIES,
-            extractModelsFromConnectorData
-        );
-        expect(result.validationLog.some(log => log.startsWith('❌') && log.includes('file_path'))).toBe(true);
     });
 
     test('warns about RAG_Top_k when KB-based RAG used without it', () => {

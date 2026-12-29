@@ -29,7 +29,7 @@ vi.mock('$lib/utils/assistantData', () => ({
 	}
 }));
 
-import { fetchKnowledgeBases, fetchRubricsList, fetchUserFiles } from './logic/assistantFormFetchers.js';
+import { fetchKnowledgeBases, fetchRubricsList } from './logic/assistantFormFetchers.js';
 import { getUserKnowledgeBases, getSharedKnowledgeBases } from '$lib/services/knowledgeBaseService';
 import { fetchAccessibleRubrics } from '$lib/services/rubricService';
 import { apiJson } from '$lib/services/apiClient';
@@ -46,11 +46,6 @@ function createMockForm(overrides = {}) {
 		rubricsFetchAttempted: false,
 		rubricError: '',
 		accessibleRubrics: [],
-		loadingFiles: false,
-		filesFetchAttempted: false,
-		fileError: '',
-		userFiles: [],
-		selectedFilePath: '',
 		...overrides
 	};
 }
@@ -59,8 +54,8 @@ describe('fetchKnowledgeBases', () => {
 	beforeEach(() => { vi.clearAllMocks(); });
 
 	test('fetches and sorts owned + shared KBs', async () => {
-		getUserKnowledgeBases.mockResolvedValue([{ id: '2', name: 'Zeta' }, { id: '1', name: 'Alpha' }]);
-		getSharedKnowledgeBases.mockResolvedValue([{ id: '3', name: 'Beta' }]);
+		vi.mocked(getUserKnowledgeBases).mockResolvedValue([{ id: '2', name: 'Zeta' }, { id: '1', name: 'Alpha' }]);
+		vi.mocked(getSharedKnowledgeBases).mockResolvedValue([{ id: '3', name: 'Beta' }]);
 		const form = createMockForm();
 
 		await fetchKnowledgeBases(form);
@@ -71,6 +66,21 @@ describe('fetchKnowledgeBases', () => {
 		expect(form.kbFetchAttempted).toBe(true);
 	});
 
+	test.each(['success', 'failure'])('ignores a late KB %s after the editor closes', async status => {
+		const controller = new AbortController();
+		const owned = vi.mocked(getUserKnowledgeBases);
+		if (status === 'failure') owned.mockRejectedValueOnce(new Error('Offline'));
+		else owned.mockResolvedValueOnce([]);
+		vi.mocked(getSharedKnowledgeBases).mockResolvedValueOnce([]);
+		const form = createMockForm({ ownedKnowledgeBases: [{ name: 'Existing' }] });
+		const result = fetchKnowledgeBases(form, controller.signal);
+		expect(form.loadingKnowledgeBases).toBe(true);
+		const snapshot = structuredClone(form);
+		controller.abort();
+		await result;
+		expect(form).toEqual(snapshot);
+	});
+
 	test('guards against duplicate calls', async () => {
 		const form = createMockForm({ kbFetchAttempted: true });
 		await fetchKnowledgeBases(form);
@@ -78,8 +88,8 @@ describe('fetchKnowledgeBases', () => {
 	});
 
 	test('handles errors gracefully', async () => {
-		getUserKnowledgeBases.mockRejectedValue(new Error('Network error'));
-		getSharedKnowledgeBases.mockResolvedValue([]);
+		vi.mocked(getUserKnowledgeBases).mockRejectedValue(new Error('Network error'));
+		vi.mocked(getSharedKnowledgeBases).mockResolvedValue([]);
 		const form = createMockForm();
 
 		await fetchKnowledgeBases(form);
@@ -93,7 +103,7 @@ describe('fetchRubricsList', () => {
 	beforeEach(() => { vi.clearAllMocks(); });
 
 	test('fetches rubrics', async () => {
-		fetchAccessibleRubrics.mockResolvedValue({ rubrics: [{ rubric_id: 'r1', title: 'R1' }] });
+		vi.mocked(fetchAccessibleRubrics).mockResolvedValue({ rubrics: [{ rubric_id: 'r1', title: 'R1' }] });
 		const form = createMockForm({ selectedRagProcessor: 'rubric_rag' });
 
 		await fetchRubricsList(form);
@@ -102,27 +112,34 @@ describe('fetchRubricsList', () => {
 		expect(form.loadingRubrics).toBe(false);
 		expect(form.rubricsFetchAttempted).toBe(true);
 	});
-});
 
-describe('fetchUserFiles', () => {
-	beforeEach(() => { vi.clearAllMocks(); });
-
-	test('fetches files', async () => {
-		apiJson.mockResolvedValue([{ name: 'a.pdf', path: '/a.pdf' }]);
-		const form = createMockForm({ selectedRagProcessor: 'single_file_rag' });
-
-		await fetchUserFiles(form, {});
-
-		expect(form.userFiles).toEqual([{ name: 'a.pdf', path: '/a.pdf' }]);
-		expect(form.filesFetchAttempted).toBe(true);
+	test('discards late results for the earlier search even if the transport ignores abort', async () => {
+		const form = createMockForm({ selectedRagProcessor: 'rubric_rag' });
+		const old = new AbortController();
+		let finish = (/** @type {any} */ _value) => {};
+		vi.mocked(fetchAccessibleRubrics).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+			.mockResolvedValueOnce({ data: [{rubric_id:'new'}], pagination:{ total:1 } });
+		const pending = fetchRubricsList(form, { search:'old', offset:0, signal:old.signal });
+		old.abort();
+		await fetchRubricsList(form, { search:'new', offset:0, selectedId:'saved' });
+		finish({ data: [{rubric_id:'old'}], pagination:{ total:1 } });
+		await pending;
+		expect(form.accessibleRubrics).toEqual([{rubric_id:'new'}]);
+		expect(form.loadingRubrics).toBe(false);
+		expect(form.rubricError).toBe('');
 	});
 
-	test('force flag bypasses filesFetchAttempted guard', async () => {
-		apiJson.mockResolvedValue([]);
-		const form = createMockForm({ filesFetchAttempted: true });
-
-		await fetchUserFiles(form, { force: true });
-
-		expect(apiJson).toHaveBeenCalled();
+	test('treats a failed read as retryable and retains the choice outside this page', async () => {
+		const form = createMockForm({ selectedRagProcessor: 'rubric_rag' });
+		const query = { search:'literature', offset:20, selectedId:'saved' };
+		vi.mocked(fetchAccessibleRubrics).mockRejectedValueOnce(new Error('Interrupted'))
+			.mockResolvedValueOnce({ data:[], pagination:{ total:0 }, selected:{ rubric_id:'saved' } });
+		await fetchRubricsList(form, query);
+		expect(form.rubricError).toBe('Interrupted');
+		expect(form.loadingRubrics).toBe(false);
+		const result = await fetchRubricsList(form, query);
+		expect(result.selected.rubric_id).toBe('saved');
+		expect(form.rubricError).toBe('');
+		expect(form.accessibleRubrics).toEqual([]);
 	});
 });

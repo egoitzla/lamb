@@ -65,6 +65,40 @@ IDENTITY = PRIORITY[:12] + ('contextid','section_id','section_name','parent_sect
 LIST_BUDGET = (5000, 1800, 900)
 
 
+# Only these commands return stable UUIDs for the teaching material itself.
+# A matching key in an arbitrary result, a note, or a student's prose is unrelated.
+_HANDLE_FIELDS = {
+    "rubric.get": ("rubric_id",),
+    "rubric.export": ("rubric_id",),
+    "assistant.chat": ("chat_id",),
+    "analytics.chat-detail": ("id",),
+    "moodle.import.status": ("import_id",),
+    "moodle.import.finish": ("import_id",),
+    "moodle.import.file": ("import_id",),
+    "moodle.import.page": ("import_id",),
+    "moodle.import.book": ("import_id",),
+    "moodle.import.folder": ("batch_id",),
+    "moodle.import.course": ("batch_id",),
+    "moodle.folder.status": ("batch_id",),
+    "moodle.folder.finish": ("batch_id",),
+}
+
+
+def stable_handles(key, data):
+    if not isinstance(data, dict) or not isinstance(key, str):
+        return {}
+    handles = {}
+    for field in _HANDLE_FIELDS.get(key, ()):
+        value = data.get(field)
+        if isinstance(value, str) and len(value) == 36:
+            try:
+                if str(uuid.UUID(value)) == value:
+                    handles[field] = value
+            except ValueError:
+                pass
+    return handles
+
+
 def _compact(value):
     """One record in a compacted list: identity scalars, nested lists as counts, files by name."""
     if isinstance(value, str): return excerpt(value, 120)
@@ -84,7 +118,24 @@ def _compact(value):
     return out
 
 
-def preview(value, depth=0):
+PAGE_NOTES = frozenset({"unread_pages", "listing_note"})
+
+
+def _page_rows(value):
+    """The rows key of a page envelope: one list beside numbers, booleans, nulls and flat counts only (analytics.chats),
+    and the listing's own short notes about pages not read."""
+    def scalar(v):
+        return v is None or isinstance(v, (bool, int, float))
+    def small(k, v):
+        return scalar(v) or (isinstance(v, dict) and all(map(scalar, v.values()))) or (
+            k in PAGE_NOTES and isinstance(v, str) and len(v) <= 300)
+    lists = [k for k, v in value.items() if isinstance(v, list)]
+    rest = [(k, v) for k, v in value.items() if k not in lists]
+    if len(lists) == 1 and all(small(k, v) for k, v in rest):
+        return lists[0]
+
+
+def preview(value, depth=0, *, first=()):
     """Bounded, truthful preview: never a silently shorter list or object (#521)."""
     if isinstance(value, str): return excerpt(value)
     if isinstance(value, list):
@@ -102,8 +153,12 @@ def preview(value, depth=0):
                 'items': shown}
     if isinstance(value, dict):
         if depth >= 3: return {'keys': [excerpt(str(k), 60) for k in list(value)[:8]], 'key_count':len(value)}
-        keys = [k for k in PRIORITY if k in value] + [k for k in value if k not in PRIORITY]
-        out = {excerpt(str(k), 100):preview(value[k], depth+1) for k in keys[:12]}
+        keys = list(first)
+        keys.extend(k for k in PRIORITY if k in value and k not in first)
+        keys.extend(k for k in value if k not in PRIORITY and k not in first)
+        # Paging numbers around a top-level list must not cost its rows the top-level list budget.
+        rows = _page_rows(value) if depth == 0 else None
+        out = {excerpt(str(k), 100):preview(value[k], 0 if k == rows else depth+1) for k in keys[:12]}
         if len(keys) > 12: out['_omitted_keys'] = len(keys) - 12
         return out
     return value
@@ -137,22 +192,46 @@ class ResultStore:
         data = encode(envelope)
         if len(data) > min(MAX_FILE_BYTES, MAX_OWNER_BYTES): raise ValueError('Result exceeds the private snapshot storage limit')
         with self.lock():
-            files = sorted(self.folder.glob('*.json'), key=lambda p:p.lstat().st_mtime)
-            if any(p.is_symlink() for p in files): raise ValueError('Unsafe result storage path')
+            files = sorted(self.folder.glob('*.json'), key=lambda p: p.lstat().st_mtime_ns)
+            if any(p.is_symlink() or not p.is_file() for p in files):
+                raise ValueError('Unsafe result storage path')
+            dest = self.folder / (identity + '.json')
+            if dest in files or MAX_RESULTS < 1:
+                raise ValueError('Cannot allocate a new result snapshot')
             total = sum(p.stat().st_size for p in files)
-            remaining = len(files)
+            evict = []
             for path in files:
                 stat = path.stat()
-                if stat.st_mtime > now-TTL_SECONDS and remaining < MAX_RESULTS and total+len(data) <= MAX_OWNER_BYTES:
-                    continue
-                path.unlink()  # Derived expiring snapshots, never authored documents or transcript.
-                total -= stat.st_size; remaining -= 1
-            # Readers share the lock: they cannot see an incomplete write.
-            dest = self.folder/(identity+'.json')
-            # Use the exact compact encoding used for quota and checksum tests.
-            atomic_json(dest, json.loads(data))
+                if (stat.st_mtime > now - TTL_SECONDS and len(files) - len(evict) < MAX_RESULTS
+                        and total + len(data) <= MAX_OWNER_BYTES):
+                    break
+                evict.append(path)
+                total -= stat.st_size
+
+            # Quota is evaluated under the owner lock. Do not spend earlier
+            # evidence until the new snapshot is durable and ordered. If a
+            # crash leaves an extra file the next save counts it too.
+            newest = files[-1].lstat().st_mtime_ns if files else 0
+            try:
+                atomic_json(dest, json.loads(data))
+                stamp_ns = max(dest.lstat().st_mtime_ns, newest + 1)
+                os.utime(dest, ns=(stamp_ns, stamp_ns), follow_symlinks=False)
+            except OSError:
+                # The rename can succeed before a directory fsync fails.
+                dest.unlink(missing_ok=True)
+                raise
+            for path in evict:
+                path.unlink()
         return {'result_id':identity, 'sha256':digest, 'expires_at':now+TTL_SECONDS,
                 'read_command':command(identity), 'stored':True}
+
+    def retained_ids(self):
+        """Existence hint only. The reader still checks access, expiry and integrity."""
+        if not self.folder.exists():
+            return frozenset()
+        with self.lock(), os.scandir(self.folder) as entries:
+            return frozenset(item.name[:-5] for item in entries
+                             if item.name.endswith(".json") and item.is_file(follow_symlinks=False))
 
     def read(self, identity):
         try:
@@ -247,23 +326,30 @@ def compact(payload, *, store, origin, trusted_workflow=False, reserve=0):
         result['command_preview_complete']=len(str(payload['command']).encode())<=500
     if 'machine_translation_interpretations' in payload:
         result['machine_translation_interpretations']=preview(payload['machine_translation_interpretations'])
-    if 'data' in payload: result['data']=preview(payload['data'])
+    handles = stable_handles(origin.get("command") if isinstance(origin, dict) else None, payload.get("data"))
+    if 'data' in payload:
+        # Select the handle inside the existing twelve-field allowance.
+        result['data'] = preview(payload['data'], first=handles)
     if 'instructions' in payload: result['instructions']=excerpt(str(payload['instructions']),500)
     result['context_result']=metadata
     if len(encode(result))>RESULT_BYTES-reserve:
         result.pop('data',None)
         result.pop('machine_translation_interpretations',None)
         result['data_notice']='Data omitted from the preview; use the result reference.'
+        if handles and len(encode({**result, "data": handles})) <= RESULT_BYTES - reserve:
+            result["data"] = handles
     if len(encode(result))>RESULT_BYTES-reserve: raise ValueError('Harness result metadata exceeds limit')
     return result
 
 
-def provider_messages(messages):
+def provider_messages(messages, replacements=None):
     """Use fixed projections without changing saved content or earlier request prefixes."""
     result=[]
-    for message in messages:
+    for index, message in enumerate(messages):
         copied={k:v for k,v in message.items() if k not in {'_aac_model_content', '_aac_result_command', '_aac_result_kind'}}
-        if '_aac_model_content' in message: copied['content']=message['_aac_model_content']
+        if replacements and index in replacements:
+            copied['content'] = replacements[index]
+        elif '_aac_model_content' in message: copied['content']=message['_aac_model_content']
         elif message.get('role')=='assistant' and not message.get('tool_calls'):
             # Budget notices saved before the model note: same neutral note for the model.
             from lamb.aac.language import is_budget_notice, budget_model_note

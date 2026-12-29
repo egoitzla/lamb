@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import json
-import os
 
-import pytest
 from typer.testing import CliRunner
 
 from lamb_cli.main import app
@@ -129,20 +127,15 @@ class TestUserCreate:
         assert body["email"] == "new@uni.edu"
         assert body["name"] == "New User"
         assert body["password"] == "pass123"
-        assert body["user_type"] == "creator"
         assert body["enabled"] is True
 
-    def test_create_with_type(self, httpx_mock, mock_token):
-        httpx_mock.add_response(
-            json={"id": "u-eu", "email": "end@uni.edu", "name": "End User", "role": "member", "user_type": "end_user", "enabled": True}
-        )
+    def test_chat_only_creation_is_rejected(self, httpx_mock, mock_token):
         result = runner.invoke(
             app, ["user", "create", "end@uni.edu", "End User", "pass123", "--user-type", "end_user"]
         )
-        assert result.exit_code == 0
-        req = httpx_mock.get_request()
-        body = json.loads(req.content)
-        assert body["user_type"] == "end_user"
+
+        assert result.exit_code != 0
+        assert not httpx_mock.get_requests()
 
     def test_create_disabled(self, httpx_mock, mock_token):
         httpx_mock.add_response(
@@ -226,43 +219,3 @@ class TestUserResetPassword:
         req = httpx_mock.get_request()
         body = json.loads(req.content)
         assert body["new_password"] == "newpass456"
-
-
-class TestUserBulkImport:
-    def test_bulk_import_dry_run(self, httpx_mock, mock_token, tmp_path):
-        payload = {
-            "version": "1.0",
-            "users": [
-                {"email": "a@uni.edu", "name": "A", "user_type": "creator", "enabled": True},
-                {"email": "b@uni.edu", "name": "B", "user_type": "creator", "enabled": True},
-            ],
-        }
-        f = tmp_path / "users.json"
-        f.write_text(json.dumps(payload))
-        httpx_mock.add_response(json=SAMPLE_BULK_VALIDATE)
-        result = runner.invoke(app, ["user", "bulk-import", str(f), "--dry-run"])
-        assert result.exit_code == 0
-        assert "validation" in result.output.lower()
-        req = httpx_mock.get_request()
-        assert "validate" in str(req.url)
-
-    def test_bulk_import_execute(self, httpx_mock, mock_token, tmp_path):
-        payload = {
-            "version": "1.0",
-            "users": [
-                {"email": "a@uni.edu", "name": "A", "user_type": "creator", "enabled": True},
-            ],
-        }
-        f = tmp_path / "users.json"
-        f.write_text(json.dumps(payload))
-        httpx_mock.add_response(json=SAMPLE_BULK_EXECUTE)
-        result = runner.invoke(app, ["user", "bulk-import", str(f)])
-        assert result.exit_code == 0
-        assert "import" in result.output.lower()
-        req = httpx_mock.get_request()
-        assert "execute" in str(req.url)
-
-    def test_bulk_import_file_not_found(self, mock_token):
-        result = runner.invoke(app, ["user", "bulk-import", "/nonexistent/users.json"])
-        assert result.exit_code == 1
-        assert "not found" in result.output.lower()

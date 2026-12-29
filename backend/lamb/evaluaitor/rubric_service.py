@@ -5,12 +5,13 @@ Contains reusable functions for rubric operations, separate from HTTP endpoints.
 
 import json
 import uuid
-import time
+from fractions import Fraction
 from typing import Dict, List, Optional, Any
 from datetime import datetime
 
 from .rubric_database import RubricDatabaseManager
 from .rubric_validator import RubricValidator
+from ..creation_request import digest
 from lamb.logging_config import get_logger
 
 # Set up logger
@@ -22,7 +23,7 @@ logger = get_logger(__name__, component="EVALUATOR")
 def ensure_criterion_ids(criteria: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """
     Ensure all criteria and levels have unique IDs.
-    Generates IDs if missing.
+    A missing ID comes from the content, so repeating a request gives the same IDs.
     
     Args:
         criteria: List of criterion dictionaries
@@ -30,16 +31,28 @@ def ensure_criterion_ids(criteria: List[Dict[str, Any]]) -> List[Dict[str, Any]]
     Returns:
         List of criteria with IDs assigned
     """
+    def new_id(kind, place, content, taken):
+        attempt = 0
+        while (value := f"{kind}_{digest([place, attempt, content])[:16]}") in taken:
+            attempt += 1
+        taken.add(value)
+        return value
+
+    def used(items):
+        return {item['id'] for item in items if isinstance(item, dict) and isinstance(item.get('id'), str)}
+
+    criterion_ids = used(criteria)
     for i, criterion in enumerate(criteria):
         # Ensure criterion has an ID
         if 'id' not in criterion or not criterion['id']:
-            criterion['id'] = f"criterion_{int(time.time())}_{i}_{str(uuid.uuid4())[:8]}"
+            criterion['id'] = new_id('criterion', i, criterion, criterion_ids)
         
         # Ensure levels have IDs
         if 'levels' in criterion and isinstance(criterion['levels'], list):
+            level_ids = used(criterion['levels'])
             for j, level in enumerate(criterion['levels']):
                 if 'id' not in level or not level['id']:
-                    level['id'] = f"level_{int(time.time())}_{i}_{j}_{str(uuid.uuid4())[:8]}"
+                    level['id'] = new_id('level', [i, j], level, level_ids)
     
     return criteria
 
@@ -73,6 +86,42 @@ def get_user_organization(user: Dict[str, Any]) -> Dict[str, Any]:
 
 # Business Logic Functions
 
+def prepare_new_rubric(title: str, description: str, metadata: Dict[str, Any],
+                       criteria: List[Dict[str, Any]], scoring_type: str, max_score: float) -> Dict[str, Any]:
+    """Build and check the same new rubric for a plan preview and for the Creator write."""
+    for position, criterion in enumerate(criteria):
+        if not isinstance(criterion, dict):
+            raise ValueError(f"Criterion {position} must be a JSON object")
+        levels = criterion.get("levels")
+        if isinstance(levels, list) and not all(isinstance(level, dict) for level in levels):
+            raise ValueError(f"Criterion {position} levels must be JSON objects")
+    # Prepare full rubric data
+    now = datetime.now().isoformat()
+
+    # Ensure criteria have IDs (auto-generate if missing)
+    criteria_with_ids = ensure_criterion_ids(criteria)
+
+    full_rubric_data = {
+        "rubricId": title.lower().replace(" ", "-") + "-" + str(int(datetime.now().timestamp())),
+        "title": title,
+        "description": description,
+        "metadata": {
+            **metadata,
+            "createdAt": now,
+            "modifiedAt": now
+        },
+        "criteria": criteria_with_ids,
+        "scoringType": scoring_type,
+        "maxScore": max_score
+    }
+
+    # Validate rubric structure
+    is_valid, error_msg = RubricValidator.validate_rubric_structure(full_rubric_data)
+    if not is_valid:
+        raise ValueError(f"Invalid rubric structure: {error_msg}")
+    return full_rubric_data
+
+
 def create_rubric_logic(
     title: str,
     description: str,
@@ -81,7 +130,7 @@ def create_rubric_logic(
     scoring_type: str,
     max_score: float,
     user_email: str,
-    organization_id: int
+    organization_id: int, *, creation=None
 ) -> Dict[str, Any]:
     """
     Create a new rubric
@@ -105,33 +154,11 @@ def create_rubric_logic(
     try:
         db_manager = RubricDatabaseManager()
         
-        # Prepare full rubric data
-        now = datetime.now().isoformat()
-        
-        # Ensure criteria have IDs (auto-generate if missing)
-        criteria_with_ids = ensure_criterion_ids(criteria)
-        
-        full_rubric_data = {
-            "rubricId": title.lower().replace(" ", "-") + "-" + str(int(datetime.now().timestamp())),
-            "title": title,
-            "description": description,
-            "metadata": {
-                **metadata,
-                "createdAt": now,
-                "modifiedAt": now
-            },
-            "criteria": criteria_with_ids,
-            "scoringType": scoring_type,
-            "maxScore": max_score
-        }
-
-        # Validate rubric structure
-        is_valid, error_msg = RubricValidator.validate_rubric_structure(full_rubric_data)
-        if not is_valid:
-            raise ValueError(f"Invalid rubric structure: {error_msg}")
+        full_rubric_data = prepare_new_rubric(title, description, metadata, criteria, scoring_type, max_score)
 
         # Create rubric
         result = db_manager.create_rubric(
+            **({'creation': creation} if creation else {}),
             rubric_data=full_rubric_data,
             owner_email=user_email,
             organization_id=organization_id
@@ -155,7 +182,8 @@ def update_rubric_logic(
     criteria: List[Dict[str, Any]],
     scoring_type: str,
     max_score: float,
-    user_email: str
+    user_email: str,
+    expected_revision: str | None = None,
 ) -> Dict[str, Any]:
     """
     Update an existing rubric
@@ -205,7 +233,8 @@ def update_rubric_logic(
         result = db_manager.update_rubric(
             rubric_id=rubric_id,
             rubric_data=full_rubric_data,
-            owner_email=user_email
+            owner_email=user_email,
+            expected_revision=expected_revision,
         )
 
         return result
@@ -244,133 +273,70 @@ def get_rubric_logic(rubric_id: str, user_email: str) -> Dict[str, Any]:
         raise
 
 
-def list_rubrics_logic(
-    user_email: str,
-    limit: int = 10,
-    offset: int = 0,
-    subject: Optional[str] = None,
-    grade_level: Optional[str] = None,
-    search: Optional[str] = None
-) -> Dict[str, Any]:
-    """
-    List user's rubrics with optional filtering
-    
-    Args:
-        user_email: Owner's email
-        limit: Maximum number of results
-        offset: Pagination offset
-        subject: Filter by subject
-        grade_level: Filter by grade level
-        search: Search term
-        
-    Returns:
-        Dictionary with rubrics list, total, limit, offset
-    """
-    try:
-        db_manager = RubricDatabaseManager()
-        
-        # Build filters
-        filters = {}
-        if subject:
-            filters['subject'] = subject
-        if grade_level:
-            filters['grade_level'] = grade_level
+def _rubric_page(scope, limit, offset, subject, grade_level, search, is_shared, sort_by, sort_order, page_info):
+    from lamb.list_query import page_data
 
-        # Get rubrics
-        rubrics = db_manager.get_rubrics_by_owner(
-            owner_email=user_email,
-            limit=limit,
-            offset=offset,
-            filters=filters
+    filters = {"subject": subject, "grade_level": grade_level, "search": search}
+    rubrics, total = RubricDatabaseManager().rubric_page(
+        **scope, limit=limit, offset=offset, filters={**filters, "is_public": is_shared},
+        sort_by=sort_by, sort_order=sort_order
+    )
+    if page_info:
+        filters["is_shared"] = is_shared
+        field = sort_by or ("showcase_then_updated_at" if "organization_id" in scope else "updated_at")
+        return page_data(rubrics, total, limit, offset, filters, field, sort_order)
+    return {"rubrics": rubrics, "total": total, "limit": limit, "offset": offset}
+
+
+def accessible_rubrics(user_email: str, organization_id: int, *, limit: int, search: Optional[str],
+                       offset=0, sort_by="updated_at", sort_order="desc", page_info=False, selected_id=None,
+                       include_organization=True):
+    """Assistant picker, with a compact combined page for new clients."""
+    from lamb.list_query import page_data
+
+    db = RubricDatabaseManager()
+    if page_info:
+        rows, total, selected = db.picker_page(
+            user_email, organization_id, limit=limit, offset=offset, search=search, selected_id=selected_id,
+            sort_by=sort_by, sort_order=sort_order, include_organization=include_organization
         )
-        
-        logger.info(f"Found {len(rubrics)} rubrics for {user_email}")
+        result = page_data(rows, total, limit, offset, {"search": search}, sort_by, sort_order)
+        return {**result, "selected": selected}
 
-        # Apply search filter if provided
-        if search:
-            search_lower = search.lower()
-            rubrics = [
-                r for r in rubrics
-                if search_lower in r['title'].lower() or search_lower in r['description'].lower()
-            ]
+    # Older clients expect full records, up to limit per source and owned first.
+    owned, _ = db.rubric_page(owner_email=user_email, limit=limit, filters={"search": search})
+    shared = []
+    if include_organization:
+        shared, _ = db.rubric_page(organization_id=organization_id, include_system_org=False,
+                                   limit=limit, filters={"search": search})
+    seen, rubrics = set(), []
+    for row in owned + shared:
+        if row["rubric_id"] not in seen:
+            seen.add(row["rubric_id"])
+            rubrics.append({**row, "is_mine": row["owner_email"] == user_email})
+    return {"rubrics": rubrics, "total": len(rubrics)}
 
-        # Get total count
-        total = db_manager.count_rubrics(user_email, filters)
 
-        return {
-            "rubrics": rubrics,
-            "total": total,
-            "limit": limit,
-            "offset": offset
-        }
-
-    except Exception as e:
-        logger.error(f"Error listing rubrics: {e}")
-        raise
+def list_rubrics_logic(
+    user_email: str, limit: int = 10, offset: int = 0, subject: Optional[str] = None,
+    grade_level: Optional[str] = None, search: Optional[str] = None, *,
+    is_shared: Optional[bool] = None, sort_by: Optional[str] = None, sort_order: str = "desc",
+    page_info: bool = False
+) -> Dict[str, Any]:
+    """List my rubrics, including private ones."""
+    return _rubric_page({"owner_email": user_email}, limit, offset, subject, grade_level, search,
+                        is_shared, sort_by, sort_order, page_info)
 
 
 def list_public_rubrics_logic(
-    organization_id: int,
-    limit: int = 10,
-    offset: int = 0,
-    subject: Optional[str] = None,
-    grade_level: Optional[str] = None,
-    search: Optional[str] = None
+    organization_id: int, limit: int = 10, offset: int = 0, subject: Optional[str] = None,
+    grade_level: Optional[str] = None, search: Optional[str] = None, *,
+    is_shared: Optional[bool] = None, sort_by: Optional[str] = None, sort_order: str = "desc",
+    page_info: bool = False, include_organization: bool = True
 ) -> Dict[str, Any]:
-    """
-    List public rubrics in user's organization
-    
-    Args:
-        organization_id: User's organization ID
-        limit: Maximum number of results
-        offset: Pagination offset
-        subject: Filter by subject
-        grade_level: Filter by grade level
-        search: Search term
-        
-    Returns:
-        Dictionary with rubrics list, total, limit, offset
-    """
-    try:
-        db_manager = RubricDatabaseManager()
-        
-        # Build filters
-        filters = {}
-        if subject:
-            filters['subject'] = subject
-        if grade_level:
-            filters['grade_level'] = grade_level
-
-        # Get public rubrics (includes user's org + system org)
-        rubrics = db_manager.get_public_rubrics(
-            organization_id=organization_id,
-            limit=limit,
-            offset=offset,
-            filters=filters,
-            include_system_org=True
-        )
-
-        # Apply search filter if provided
-        if search:
-            search_lower = search.lower()
-            rubrics = [
-                r for r in rubrics
-                if search_lower in r['title'].lower() or search_lower in r['description'].lower()
-            ]
-
-        # Get total count
-        total = len(rubrics)  # Since we're filtering after, count actual results
-
-        return {
-            "rubrics": rubrics,
-            "total": total,
-            "limit": limit,
-            "offset": offset
-        }
-
-    except Exception as e:
-        logger.error(f"Error listing public rubrics: {e}")
-        raise
+    """List public templates from the organization and system gallery."""
+    scope = {"organization_id": organization_id, "include_organization": include_organization}
+    return _rubric_page(scope, limit, offset, subject, grade_level, search, is_shared, sort_by, sort_order, page_info)
 
 
 def delete_rubric_logic(rubric_id: str, user_email: str) -> bool:
@@ -405,7 +371,7 @@ def delete_rubric_logic(rubric_id: str, user_email: str) -> bool:
         raise
 
 
-def duplicate_rubric_logic(rubric_id: str, user_email: str, organization_id: int) -> Dict[str, Any]:
+def duplicate_rubric_logic(rubric_id: str, user_email: str, organization_id: int, *, creation=None) -> Dict[str, Any]:
     """
     Duplicate a rubric as template
     
@@ -423,6 +389,10 @@ def duplicate_rubric_logic(rubric_id: str, user_email: str, organization_id: int
     try:
         db_manager = RubricDatabaseManager()
         
+        repeated = db_manager.repeated_copy(creation, user_email) if creation else None
+        if repeated:
+            return {"success": True, "rubric": repeated}
+
         # Verify user can access the source rubric
         source_rubric = db_manager.get_rubric_by_id(rubric_id, user_email)
         if not source_rubric:
@@ -430,6 +400,7 @@ def duplicate_rubric_logic(rubric_id: str, user_email: str, organization_id: int
 
         # Create duplicate
         new_rubric = db_manager.duplicate_rubric(
+            **({'creation': creation} if creation else {}),
             rubric_id=rubric_id,
             new_owner_email=user_email
         )
@@ -497,7 +468,7 @@ def import_rubric_logic(
     file_content: bytes,
     filename: str,
     user_email: str,
-    organization_id: int
+    organization_id: int, *, creation=None
 ) -> Dict[str, Any]:
     """
     Import rubric from JSON file
@@ -538,6 +509,7 @@ def import_rubric_logic(
         # Create rubric (private by default)
         db_manager = RubricDatabaseManager()
         result = db_manager.create_rubric(
+            **({'creation': creation} if creation else {}),
             rubric_data=rubric_data,
             owner_email=user_email,
             organization_id=organization_id,
@@ -696,6 +668,29 @@ def generate_rubric_markdown(rubric_data: Dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+_POINTS_FORMULA = "points = (level_score / criterion_maximum) × (weight / 100) × maxScore"
+_POINTS_RULE = (
+    "Use the selected level's weighted points for each criterion. Add those points once. "
+    "Each criterion has its own highest level score. The points already include the weight. "
+    "Keep fractions exact until the total. A scale with no positive maximum contributes zero "
+    "and should be flagged for teacher review."
+)
+
+
+def _criterion_points(criterion, max_score):
+    """Provide the model exact contributions, even when criteria use different scales."""
+    scores = [level.get('score', 0) for level in criterion.get('levels', [])]
+    maximum = max(scores, default=0)
+    available = Fraction(str(max_score)) * Fraction(str(criterion.get('weight', 0))) / 100
+    levels = []
+    for score in scores:
+        points = available * Fraction(str(score)) / Fraction(str(maximum)) if maximum > 0 else Fraction(0)
+        # Prefer readable decimals. Keep an exact fraction for repeating values.
+        short = format(float(points), '.12g')
+        levels.append({'score': score, 'points': short if Fraction(short) == points else str(points)})
+    return {'name': criterion.get('name', 'Unnamed'), 'maximum': maximum, 'levels': levels}
+
+
 def generate_rubric_evaluation_markdown(rubric_data: Dict[str, Any]) -> str:
     """
     Generate Markdown representation of a rubric optimized for LLM evaluation context.
@@ -722,16 +717,6 @@ def generate_rubric_evaluation_markdown(rubric_data: Dict[str, Any]) -> str:
     scoring_type = rubric_data.get('scoringType', 'points')
     max_score = rubric_data.get('maxScore', 10)
     criteria = rubric_data.get('criteria', [])
-    
-    # Determine max level score from the rubric
-    max_level_score = 4  # default
-    if criteria and criteria[0].get('levels'):
-        level_scores = [level.get('score', 0) for level in criteria[0]['levels']]
-        if level_scores:
-            max_level_score = max(level_scores)
-    
-    # Calculate scaling factor
-    scaling_factor = max_score / max_level_score if max_level_score > 0 else 1
     
     # Header
     lines.append(f"# EVALUATION RUBRIC: {title}")
@@ -763,18 +748,9 @@ def generate_rubric_evaluation_markdown(rubric_data: Dict[str, Any]) -> str:
     # Step 1: Evaluate criteria
     lines.append("### Step 1: Evaluate Each Criterion")
     lines.append("")
-    lines.append("For each criterion below, read the student work and select the performance level")
-    lines.append("that best describes it. Each level has a **score value** (higher = better):")
+    lines.append("Select the level that best matches the work for each criterion. Use its own labels and scores.")
     lines.append("")
-    
-    # Get unique levels from first criterion to show score meanings
-    if criteria and criteria[0].get('levels'):
-        for level in sorted(criteria[0]['levels'], key=lambda x: x.get('score', 0), reverse=True):
-            score = level.get('score', 0)
-            label = level.get('label', f'Level {score}')
-            lines.append(f"- **{score}** = {label}")
-    lines.append("")
-    
+
     # Step 2: Weights
     lines.append("### Step 2: Apply Weights")
     lines.append("")
@@ -785,14 +761,11 @@ def generate_rubric_evaluation_markdown(rubric_data: Dict[str, Any]) -> str:
     # Step 3: Calculate
     lines.append("### Step 3: Calculate Final Score")
     lines.append("")
-    lines.append("Use this formula:")
+    lines.append(_POINTS_RULE)
     lines.append("")
-    lines.append("```")
-    lines.append(f"Final Score = Σ (level_score × weight% / 100) × {scaling_factor:.2f}")
-    lines.append("```")
+    lines.append(_POINTS_FORMULA)
     lines.append("")
-    lines.append(f"Where {scaling_factor:.2f} = maxScore ({max_score}) ÷ max_level_score ({max_level_score})")
-    lines.append("")
+
     lines.append(f"**Maximum possible score: {max_score}** (Scoring type: {scoring_type})")
     lines.append("")
     
@@ -825,19 +798,16 @@ def generate_rubric_evaluation_markdown(rubric_data: Dict[str, Any]) -> str:
         desc = criterion.get('description', '')
         
         lines.append(f"### {i}. {name}")
-        lines.append(f"**Weight: {weight}%** — {desc}")
+        lines.append(f"**Weight: {weight}%**. {desc}")
         lines.append("")
-        lines.append("| Score | Level | Description |")
-        lines.append("|-------|-------|-------------|")
-        
-        # Sort levels by score descending (highest first)
-        levels = sorted(criterion.get('levels', []), key=lambda x: x.get('score', 0), reverse=True)
-        for level in levels:
-            score = level.get('score', 0)
+        lines.append("| Score | Weighted points | Level | Description |")
+        lines.append("|-------|-----------------|-------|-------------|")
+        table = _criterion_points(criterion, max_score)
+        rows = zip(criterion.get('levels', []), table['levels'])
+        for level, row in sorted(rows, key=lambda pair: pair[1]['score'], reverse=True):
             label = level.get('label', '')
             level_desc = level.get('description', '')
-            lines.append(f"| {score} | {label} | {level_desc} |")
-        
+            lines.append(f"| {row['score']} | {row['points']} | {label} | {level_desc} |")
         lines.append("")
     
     lines.append("---")
@@ -850,7 +820,7 @@ def generate_rubric_evaluation_markdown(rubric_data: Dict[str, Any]) -> str:
     lines.append("")
     lines.append("### Criterion Evaluations")
     lines.append("For each criterion, provide:")
-    lines.append("- **[Criterion Name]**: [Selected Level Label] (Score: X/{})".format(max_level_score))
+    lines.append("- **[Criterion Name]**: [Selected Level Label] (Score: [level score]/[criterion maximum])")
     lines.append("- **Justification**: Brief explanation referencing specific aspects of the student work")
     lines.append("")
     lines.append("### Score Calculation")
@@ -858,8 +828,7 @@ def generate_rubric_evaluation_markdown(rubric_data: Dict[str, Any]) -> str:
     lines.append("```")
     for criterion in criteria:
         name = criterion.get('name', 'Criterion')
-        weight = criterion.get('weight', 0)
-        lines.append(f"- {name}: [score] × {weight/100:.2f} × {scaling_factor:.2f} = [points]")
+        lines.append(f"- {name}: [weighted points from the selected level]")
     lines.append(f"- TOTAL: [sum] / {max_score}")
     lines.append("```")
     lines.append("")
@@ -892,41 +861,20 @@ def generate_rubric_evaluation_json(rubric_data: Dict[str, Any]) -> str:
     scoring_type = rubric_data.get('scoringType', 'points')
     criteria = rubric_data.get('criteria', [])
     
-    # Determine max level score from the rubric
-    max_level_score = 4  # default
-    level_score_meanings = {}
-    
-    if criteria and criteria[0].get('levels'):
-        levels = criteria[0]['levels']
-        level_scores = [level.get('score', 0) for level in levels]
-        if level_scores:
-            max_level_score = max(level_scores)
-        
-        # Build level score meanings from first criterion (assuming consistent across criteria)
-        for level in sorted(levels, key=lambda x: x.get('score', 0), reverse=True):
-            score = level.get('score', 0)
-            label = level.get('label', f'Level {score}')
-            level_score_meanings[str(score)] = label
-    
-    # Calculate scaling factor
-    scaling_factor = max_score / max_level_score if max_level_score > 0 else 1
-    
     # Build the evaluation context wrapper
     evaluation_context = {
         "evaluation_instructions": {
             "purpose": "Use this rubric to evaluate student work. For each criterion, select the performance level that best matches the student's work based on the level descriptions.",
             "scoring_system": {
-                "level_scores": level_score_meanings,
-                "level_score_meaning": f"Each performance level has a score value from 1 (lowest) to {max_level_score} (highest). Assign the score of the level that best matches the student work.",
+                "criterion_points": [_criterion_points(c, max_score) for c in criteria],
+                "level_score_meaning": "Use each criterion's own labels and scores in the rubric.",
                 "weights": {
                     "meaning": "Each criterion has a weight expressed as a percentage. Weights indicate relative importance and sum to 100%.",
                     "sum_to": 100
                 },
                 "formula": {
-                    "description": "Calculate final score using weighted average scaled to maxScore",
-                    "formula": f"final_score = Σ(criterion_score × criterion_weight / 100) × {scaling_factor:.2f}",
-                    "scaling_factor": round(scaling_factor, 2),
-                    "scaling_explanation": f"maxScore ({max_score}) ÷ max_level_score ({max_level_score}) = {scaling_factor:.2f}"
+                    "description": _POINTS_RULE,
+                    "formula": _POINTS_FORMULA
                 },
                 "max_score": max_score,
                 "scoring_type": scoring_type

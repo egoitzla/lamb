@@ -1,13 +1,13 @@
 """Complete surface drift gate plus publication and repaired request regressions."""
 import json,unittest
 from pathlib import Path
-from unittest.mock import AsyncMock,patch
+from unittest.mock import patch
 from types import SimpleNamespace as N
 from fastapi import HTTPException
 from lamb.aac.liteshell.shell import COMMAND_CONTRACTS,prepare_command,FILESYSTEM_COMMANDS,FILESYSTEM_OPTIONS
 from lamb.aac.liteshell.commands import COMMAND_REGISTRY
 from lamb.aac.authorization import ActionAuthorizer
-from lamb.aac.skill_routing import DEFAULT_SKILL,BOOTSTRAP,command_context
+from lamb.aac.skill_routing import command_context
 from tests import test_aac_authoring as authoring
 from tests.test_aac_legacy import agent,message,tool,turn
 
@@ -17,8 +17,7 @@ class Surface(unittest.TestCase):
         self.assertEqual({k:list(v) for k,v in COMMAND_CONTRACTS.items()},m['shell_contracts'])
         self.assertEqual(set(COMMAND_REGISTRY),set(COMMAND_CONTRACTS))
         self.assertEqual(set(COMMAND_REGISTRY)-set(m['cli']),set(m['shell_only']))
-        for k in COMMAND_REGISTRY:
-            self.assertIn(k,BOOTSTRAP|set(DEFAULT_SKILL))
+        # A command needs no recipe to exist (#567); the recipes that exist are checked by the pack build.
         for k in m['cli']:
             if k in m.get('integrated_shell', {}):
                 from lamb.moodle.task_contract import task_specs
@@ -27,7 +26,6 @@ class Surface(unittest.TestCase):
                 specs = {**command_specs(), **task_specs(), **document_specs()}
                 canonical = m['integrated_shell'][k]
                 self.assertIn(canonical.removeprefix('moodle.'), specs)
-                self.assertIn(canonical, DEFAULT_SKILL)
                 self.assertEqual(ActionAuthorizer().check(canonical), specs[canonical.removeprefix('moodle.')].policy)
                 continue
             if k in m.get('cli_only_transport', {}):
@@ -104,7 +102,8 @@ class Operations(unittest.IsolatedAsyncioTestCase):
         for args in [('run1','42','good'),('run1','good','42')]:
             s,h=authoring.Authoring().shell()
             self.assertTrue((await s.execute('lamb test evaluate '+' '.join(args))).success)
-            h.post.assert_awaited_once_with('/creator/assistant/42/tests/runs/run1/evaluate',json={'verdict':'good','notes':''})
+            # LEGATUS evaluations are labelled as such, never as human confirmations (0e86c6c1, LEGATUS Auto 0.9).
+            h.post.assert_awaited_once_with('/creator/assistant/42/tests/runs/run1/evaluate',json={'evaluator':'legatus','verdict':'good','notes':''})
             self.assertEqual(command_context('test.evaluate',list(args),{},{} )['assistant_id'],'42')
 
     async def test_pagination_filters_and_test_description_alias(self):

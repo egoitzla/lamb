@@ -114,15 +114,11 @@ The wizard walks you through each setting with numbered menus:
 ```
 --- Assistant Configuration Wizard ---
 
-Select a connector:
-  1. openai (default)
-  2. ollama
-Choose [openai]: 1
-
-Select an LLM model:
-  1. gpt-4o
-  2. gpt-4o-mini (default)
-Choose [gpt-4o-mini]: 2
+Select a model role
+  1. default (default)
+  2. fast
+  3. specific
+Choose [default]: 1
 
 Select a prompt processor:
   1. simple_augment (default)
@@ -131,12 +127,11 @@ Choose [simple_augment]:
 
 Select a RAG processor:
   1. no_rag (default)
-  2. simple_rag
-  3. context_aware_rag
+  2. context_aware_rag
+  3. rubric_rag
 Choose [no_rag]:
 
 Enable vision? [y/N]:
-Enable image generation? [y/N]:
 ```
 
 You can also force the wizard with `--interactive` / `-i`:
@@ -145,7 +140,20 @@ You can also force the wizard with `--interactive` / `-i`:
 lamb assistant create "My Bot" -i
 ```
 
-### Create an assistant — Scripting with Flags
+### Choose the assistant model in a script
+
+An assistant follows the organization's Default or Fast model at each call. If Fast is unavailable, the assistant uses Default until Fast returns. To save a specific model, use both named options. The wizard shows the provider and model lists only after you choose `specific`.
+
+```bash
+lamb assistant create "Math Tutor" --model-role default
+lamb assistant create "Quick Bot" --model-role fast
+lamb assistant update 42 --model-role fast
+lamb assistant update 42 --connector openai --llm gpt-4o
+```
+
+A named model that the school disables falls back to the organization default at completion. The next edit in Creator proposes Default. A role survives export and import. A named assistant imported in Creator starts on the destination organization's Default.
+
+### Create an assistant with flags
 
 For CI/CD and scripts, pass configuration directly as flags:
 
@@ -171,9 +179,6 @@ Additional options:
 ```bash
 # Enable vision capability
 lamb assistant create "Vision Bot" --connector openai --llm gpt-4o --vision
-
-# Enable image generation
-lamb assistant create "Art Bot" --connector openai --llm gpt-4o --image-generation
 
 # Set RAG parameters
 lamb assistant create "RAG Bot" --rag-top-k 5 --rag-collections "collection1,collection2"
@@ -208,7 +213,7 @@ lamb assistant update <assistant-id> --system-prompt "Updated instructions..."
 You can also update the LLM configuration. The CLI fetches the current metadata and merges your changes:
 
 ```bash
-# Switch to a different model (keeps connector and processors unchanged)
+# For an assistant with a named model, keep the same connector and processors
 lamb assistant update <assistant-id> --llm gpt-4o
 
 # Enable vision on an existing assistant
@@ -269,49 +274,54 @@ lamb kb create "CS101 Readings" --description "Intro to Computer Science course 
 lamb kb list
 ```
 
-### Upload documents
+### Put the documents in a library
 
-Upload one or more files at once:
-
-```bash
-lamb kb upload <kb-id> syllabus.pdf chapter1.pdf chapter2.pdf
-```
-
-You'll see a progress bar during upload.
-
-### Ingest from the web
-
-Use ingestion plugins to pull content from URLs or YouTube:
+A knowledge base is built from documents of a library. Import each document once and use it in as many knowledge bases as you need.
 
 ```bash
-# See what plugins are available
-lamb kb plugins
-
-# Ingest a web page
-lamb kb ingest <kb-id> --plugin web_scraper --url https://example.com/article
-
-# Ingest a YouTube video (transcript)
-lamb kb ingest <kb-id> --plugin youtube --youtube https://youtube.com/watch?v=abc123
+lamb library create "CS101 documents"
+lamb library upload <library-id> syllabus.pdf chapter1.pdf
+lamb library import-url <library-id> --url https://example.com/article
+lamb library import-youtube <library-id> --url "https://youtube.com/watch?v=abc123"
+lamb library items <library-id>
 ```
 
-Plugins can accept custom parameters:
+### Add them to the knowledge base
 
 ```bash
-lamb kb ingest <kb-id> --plugin custom_scraper --param depth=2 --param format=markdown
+# Some of them
+lamb kb add <kb-id> <library-id> <item-id> <item-id>
+
+# The whole library, waiting until it is ready
+lamb kb add <kb-id> <library-id> --all --wait
 ```
+
+LAMB prepares the documents in the background. See how they are going with:
+
+```bash
+lamb kb documents <kb-id>
+```
+
+`failed` comes with the reason. Add the same document again to retry.
 
 ### Query a knowledge base
 
-Test your KB by searching it directly:
-
 ```bash
-lamb kb query <kb-id> "What is Big-O notation?"
+lamb kb query <kb-id> "What is Big-O notation?" --top-k 10
 ```
 
-Tune the search:
+If an answer is missing, look at how the document was cut:
 
 ```bash
-lamb kb query <kb-id> "sorting algorithms" --top-k 10 --threshold 0.5
+lamb kb passages <kb-id> <item-id>
+```
+
+### Rebuild a knowledge base
+
+Do this when your organization changes its embedding model, or to try another passage size. The knowledge base answers as before until the rebuild ends.
+
+```bash
+lamb kb rebuild <kb-id> --passage-bytes 800 --wait
 ```
 
 ### Share a knowledge base
@@ -334,10 +344,12 @@ Disable sharing:
 lamb kb share <kb-id> --disable
 ```
 
-### Delete a file from a KB
+### Remove a document
+
+It stays in its library.
 
 ```bash
-lamb kb delete-file <kb-id> <file-id> --confirm
+lamb kb remove <kb-id> <item-id>
 ```
 
 ### Delete a knowledge base
@@ -346,60 +358,21 @@ lamb kb delete-file <kb-id> <file-id> --confirm
 lamb kb delete <kb-id> --confirm
 ```
 
-## 6. Monitoring Ingestion Jobs
+## 6. Knowledge bases on the old KB Server
 
-When you upload files or ingest content, LAMB processes them in the background. Use job commands to monitor progress.
+Assistants made before LAMB 1.0 may use knowledge bases on the old KB Server. `lamb kb list` marks them. You can see, query, share and delete them, and delete their files with `lamb kb delete-file`. They take no new documents.
 
-### List jobs for a KB
-
-```bash
-lamb job list <kb-id>
-```
-
-Filter by status:
+Such an assistant, or one that uses a single file, keeps answering. Its settings cannot be saved with that material. Copy the material first, then change the same assistant:
 
 ```bash
-lamb job list <kb-id> --status failed
-lamb job list <kb-id> --status processing
+lamb assistant move <assistant-id>            # what it uses and what is missing
+lamb assistant move-prepare <assistant-id>    # copy to a library and a new knowledge base
+lamb kb query <new-kb-id> "What is Big-O notation?"
+lamb assistant move-switch <assistant-id>     # the assistant uses the new one
+lamb assistant move-back <assistant-id>       # return to the earlier material
 ```
 
-### Watch a job in real time
-
-```bash
-lamb job watch <kb-id> <job-id>
-```
-
-This shows a live progress bar that updates every 3 seconds. It exits automatically when the job completes, fails, or is cancelled. Change the poll interval:
-
-```bash
-lamb job watch <kb-id> <job-id> --interval 1
-```
-
-### Get job details
-
-```bash
-lamb job get <kb-id> <job-id>
-```
-
-### Ingestion status summary
-
-See an overview of all jobs for a KB:
-
-```bash
-lamb job status <kb-id>
-```
-
-### Retry a failed job
-
-```bash
-lamb job retry <kb-id> <job-id>
-```
-
-### Cancel a running job
-
-```bash
-lamb job cancel <kb-id> <job-id>
-```
+Nothing changes for students until `move-switch`. The links and chats of the assistant stay. A knowledge base that belongs to a colleague is copied by its owner with `lamb kb move-prepare <kb-id>`, and shared again.
 
 ## 7. Output Formats
 
@@ -519,8 +492,8 @@ Every command has built-in help:
 ```bash
 lamb --help
 lamb kb --help
-lamb kb upload --help
-lamb job watch --help
+lamb kb add --help
+lamb library upload --help
 ```
 
 The version is printed to stderr on every command execution, so you always know which version you're running.
@@ -547,10 +520,10 @@ lamb org get university-a
 lamb org create "University A" --slug university-a
 ```
 
-Assign an admin during creation:
+To assign an administrator, promote a member who already belongs to that organization.
 
 ```bash
-lamb org create "University A" --slug university-a --admin-user-id user-123
+lamb org set-role university-a 123 admin
 ```
 
 Enable self-signup with a key:
@@ -627,12 +600,6 @@ lamb user get <user-id>
 lamb user create alice@uni.edu "Alice Smith" password123
 ```
 
-Create an end-user (instead of the default creator):
-
-```bash
-lamb user create student@uni.edu "Student One" pass --user-type end_user
-```
-
 Create a user in disabled state:
 
 ```bash
@@ -662,32 +629,6 @@ lamb user reset-password <user-id> newpassword456
 
 ```bash
 lamb user delete <user-id> --confirm
-```
-
-### Bulk import users
-
-Prepare a JSON file:
-
-```json
-{
-  "version": "1.0",
-  "users": [
-    {"email": "a@uni.edu", "name": "User A", "user_type": "creator", "enabled": true},
-    {"email": "b@uni.edu", "name": "User B", "user_type": "creator", "enabled": true}
-  ]
-}
-```
-
-Validate first with `--dry-run`:
-
-```bash
-lamb user bulk-import users.json --dry-run
-```
-
-Then execute the import:
-
-```bash
-lamb user bulk-import users.json
 ```
 
 ## 13. Prompt Templates

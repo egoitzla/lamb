@@ -16,8 +16,9 @@
 
 import { get } from 'svelte/store';
 import { assistantConfigStore } from '$lib/stores/assistantConfigStore';
-import { isKbBasedRag, isSingleFileRag, isRubricRag, normalizeRagProcessor } from '$lib/utils/ragProcessorHelpers.js';
-import { loadRagPlaceholders, selectModel } from './assistantFormUtils.svelte.js';
+import { isKbBasedRag, isRubricRag, normalizeRagProcessor } from '$lib/utils/ragProcessorHelpers.js';
+import { loadRagPlaceholders } from './assistantFormUtils.svelte.js';
+import { roleChoice, savedChoice } from './modelChoice.js';
 import { getAssistantMetadataObject } from '$lib/utils/assistantData';
 
 /**
@@ -33,26 +34,34 @@ export function createAssistantFormState() {
 
 		// --- Form field state ---
 		name: '',
+		enabled: true,
 		description: '',
 		system_prompt: '',
 		prompt_template: '',
 		RAG_Top_k: 3,
 		isAdvancedMode: false,
+		/** @type {any} */
+		promptFilters: null,
+		temperature: 'standard',
+		attachmentLimit: /** @type {number|undefined} */ (undefined),
 
 		// --- Dynamic options (populated from config) ---
 		promptProcessors: [],
+		/** @type {string[]} */
 		connectorsList: [],
 		ragProcessors: [],
 
 		// --- Selected values ---
 		selectedPromptProcessor: '',
+		modelRole: 'default',
+		modelNotice: '',
 		selectedConnector: '',
 		selectedLlm: '',
 		selectedRagProcessor: '',
 
 		// --- Capabilities ---
 		visionEnabled: false,
-		imageGenerationEnabled: false,
+		retrievedImages: false,
 
 		// --- Knowledge Base state ---
 		/** @type {any[]} */
@@ -67,13 +76,10 @@ export function createAssistantFormState() {
 		/** @type {string[] | null} */
 		pendingKBSelections: null,
 
-		// --- File state ---
-		/** @type {Array<{name: string, path: string}>} */
-		userFiles: [],
-		selectedFilePath: '',
-		loadingFiles: false,
-		fileError: '',
-		filesFetchAttempted: false,
+		// --- The Library document it always has ---
+		fixedDocument: '',
+		/** @type {any} */
+		fixedDocumentFound: null,
 
 		// --- Rubric state ---
 		/** @type {Array<{rubric_id: string, title: string, description: string, is_mine: boolean, is_showcase: boolean, is_public: boolean}>} */
@@ -118,22 +124,25 @@ export function handleFieldChange(form) {
  * @param {() => string[]} getAvailableModels - getter function (evaluated after connector is set)
  */
 export function resetFormFieldsToDefaults(form, getAvailableModels) {
+	form.enabled = true;
+	form.promptFilters = null;
+	form.temperature = 'standard';
+	form.attachmentLimit = undefined;
 	const defaults = get(assistantConfigStore).configDefaults?.config || {};
 	form.system_prompt = defaults.system_prompt || '';
 	form.prompt_template = defaults.prompt_template || '';
 	form.RAG_Top_k = parseInt(defaults.RAG_Top_k || '3', 10) || 3;
 	form.selectedPromptProcessor = defaults.prompt_processor || (form.promptProcessors.length > 0 ? form.promptProcessors[0] : '');
-	form.selectedConnector = defaults.connector ?? '';
+	Object.assign(form, roleChoice('default', get(assistantConfigStore)));
 	let defaultRag = normalizeRagProcessor(defaults.rag_processor);
 	form.selectedRagProcessor = defaultRag || (form.ragProcessors.length > 0 ? form.ragProcessors[0] : '');
 
 	form.ragPlaceholders = loadRagPlaceholders(defaults);
-	form.selectedLlm = selectModel(defaults.llm || '', getAvailableModels());
 
 	form.selectedKnowledgeBases = [];
-	form.selectedFilePath = '';
+	form.fixedDocument = '';
 	form.visionEnabled = false;
-	form.imageGenerationEnabled = false;
+	form.retrievedImages = false;
 }
 
 /**
@@ -147,7 +156,13 @@ export function populateFormFields(form, data, getAvailableModels, preserveDescr
 	if (!data) return;
 
 	const metadata = getAssistantMetadataObject(data);
+	form.temperature = metadata.temperature ?? 'standard';
+	form.attachmentLimit = metadata.attachment_limit_bytes ? metadata.attachment_limit_bytes / 1048576 : undefined;
+	form.promptFilters = metadata.prompt_filters ? JSON.parse(JSON.stringify(metadata.prompt_filters)) : null;
 
+	form.fixedDocument = metadata.fixed_document || '';
+
+	form.enabled = data.enabled !== false;
 	form.name = data.name?.replace(/^\d+_/, '') || '';
 	if (!preserveDescription) {
 		form.description = data.description || '';
@@ -158,12 +173,12 @@ export function populateFormFields(form, data, getAvailableModels, preserveDescr
 
 	if (form.configInitialized) {
 		form.selectedPromptProcessor = data.prompt_processor || metadata.prompt_processor || (form.promptProcessors.length > 0 ? form.promptProcessors[0] : '');
-		form.selectedConnector = data.connector || metadata.connector || (form.connectorsList.length > 0 ? form.connectorsList[0] : '');
+		Object.assign(form, savedChoice({
+			...metadata,
+			connector: metadata.connector || data.connector || '',
+			llm: metadata.llm || data.llm || ''
+		}, get(assistantConfigStore)));
 		form.selectedRagProcessor = data.rag_processor || metadata.rag_processor || (form.ragProcessors.length > 0 ? form.ragProcessors[0] : '');
-
-		const targetLlm = data.llm || metadata.llm;
-		// Evaluate availableModels AFTER selectedConnector is set
-		form.selectedLlm = targetLlm || ''; // Preserve stored preference when discovery is unavailable.
 
 		const defaults = get(assistantConfigStore).configDefaults?.config || {};
 		form.ragPlaceholders = loadRagPlaceholders(defaults);
@@ -187,13 +202,14 @@ export function populateFormFields(form, data, getAvailableModels, preserveDescr
 			}
 		}
 
+		form.retrievedImages = metadata?.capabilities?.retrieved_images === true;
 		// Vision capability
 		try {
 			form.visionEnabled = metadata?.capabilities?.vision || false;
-			form.imageGenerationEnabled = metadata?.capabilities?.image_generation || false;
 		} catch (e) {
 			console.warn('Failed to parse vision capability from metadata:', e);
 			form.visionEnabled = false;
+	form.retrievedImages = false;
 		}
 	} else {
 		console.warn('[populateFormFields] Config not initialized yet, skipping dropdown population');
@@ -215,6 +231,21 @@ export function revertToInitial(form, getAvailableModels) {
 }
 
 /**
+ * Bring back the saved Knowledge Bases or rubric after trying another source.
+ * @param {ReturnType<typeof createAssistantFormState>} form
+ */
+export function restoreSavedSource(form) {
+	const saved = form.initialAssistantData;
+	const metadata = getAssistantMetadataObject(saved);
+	if (isKbBasedRag(form.selectedRagProcessor) && !form.selectedKnowledgeBases.length) {
+		form.pendingKBSelections = saved.RAG_collections?.split(',').filter(Boolean) || [];
+	} else if (isRubricRag(form.selectedRagProcessor) && !form.selectedRubricId) {
+		form.selectedRubricId = metadata.rubric_id || '';
+		form.rubricFormat = metadata.rubric_format || 'markdown';
+	}
+}
+
+/**
  * Clear RAG-dependent state when switching away from a RAG processor type.
  * @param {ReturnType<typeof createAssistantFormState>} form
  */
@@ -225,10 +256,6 @@ export function clearRagDependentState(form) {
 		form.selectedKnowledgeBases = [];
 		form.knowledgeBaseError = '';
 		form.kbFetchAttempted = false;
-	}
-
-	if (!isSingleFileRag(form.selectedRagProcessor) && (form.selectedFilePath || form.userFiles.length > 0)) {
-		form.selectedFilePath = '';
 	}
 
 	if (!isRubricRag(form.selectedRagProcessor) && (form.selectedRubricId || form.accessibleRubrics.length > 0)) {

@@ -189,16 +189,15 @@ The application runs in Docker containers. For testing and refactoring, ensure t
 |---------|------|-------------|
 | `lamb` | **9099** | LAMB backend API (FastAPI); also serves the built frontend |
 | `kb` | 9090 | Knowledge Base server |
-| `openwebui` | 8080 | Open WebUI service |
-| `library-manager` | 9091 | Document repository (optional) |
 | `ollama` | 11434 | Local LLM inference (opt-in via `--profile ollama`) |
 
 The Vite dev server (port **5173**) is provided by `docker-compose.next.dev.yaml`. The overlay also bind-mounts each Python service separately and enables Uvicorn reload without changing the production-like base stack.
 
 #### Starting the Development Environment
 
+Create the root `.env` using the [native installation guide](installation/native-09.md#development). Run these commands from the repository root.
+
 ```bash
-# From repository root (requires a .env — see Documentation/installation/deployLocal.md)
 docker compose \
   -f docker-compose.next.yaml \
   -f docker-compose.next.dev.yaml \
@@ -849,12 +848,6 @@ Extract into:
 ---
 
 ### 7.2 Feature-Specific Components
-
-#### `UserTypeSelector.svelte`
-
-**Purpose**: Consistent user type selection (creator/end_user)
-
----
 
 #### `OrganizationSelector.svelte`
 

@@ -1,10 +1,22 @@
 # LAMB Architecture Documentation v2
 
-**Version:** 2.6
-**Last Updated:** March 31, 2026
-**Reading Time:** ~40 minutes
+## Activity architecture in LAMB 0.9
 
-> This is the canonical architecture guide. A longer, more detailed architecture document lives in the private enterprise repository.
+Updated 15 December 2026. Start with [the LTI launch map](lti_landscape.md) for course configuration and [the activity module guide](activity_modules.md) for an executable example.
+
+In 0.9, LAMB serves the student chat directly. The shared LTI router verifies a launch and resolves the activity key. The stored `activity_type` selects the installed module. The module handles teacher and learner launches and can supply its own API routes, storage and setup fields. Existing deployments should follow the [native chat upgrade procedure](../native-student-chat-upgrade.md).
+
+| Layer | Responsibility |
+| --- | --- |
+| [Outer application](../../backend/main.py) | Startup, storage, Creator frontend and module browser builds |
+| [LAMB application](../../backend/lamb/main.py) | Mounted at `/lamb`, including the common LTI router and module-specific APIs |
+| [Activity registry](../../backend/lamb/modules/__init__.py) | Stable module names, one instance per module in each process |
+| [Activity setup](../../frontend/module-chat/src/routes/setup/+page.svelte) | Teacher's organization, eligible kinds, assistant selection and declared fields |
+| [Shared Markdown](../../frontend/chat-markdown/package.json) | Local package for rendering chat in the Creator and native applications |
+
+### Earlier architecture reference
+
+The sections below preserve the version 2.6 reference of 15 November 2026. Its Open WebUI topology, sign-in flow, group permissions and deployment instructions describe earlier releases. Use the linked 0.9 guides above for native deployments.
 
 ---
 
@@ -183,14 +195,15 @@ LAMB uses a **dual API architecture** where the Creator Interface acts as an enh
 | `simple_lti_router` | `/simple_lti` | Student LTI launch handling (stub) |
 | `lti_creator_router` | `/v1/lti_creator` | LTI Creator launch (educators) |
 | `completions_router` | `/v1/completions` | Completion generation |
-| `mcp_router` | `/v1/mcp` | MCP endpoints |
 
 ### 3.4 Creator Interface Routers
+
+See [Creator list queries](creator-list-queries.md) for authorization, filters, ordering and paginated responses.
 
 | Router | Prefix | Purpose |
 |--------|--------|---------|
 | `assistant_router` | `/creator/assistant` | Assistant CRUD |
-| `knowledges_router` | `/creator/knowledgebases` | KB operations |
+| `knowledge_router` | `/creator/knowledgebases` | KB operations |
 | `organization_router` | `/creator/admin` | Org management |
 | `analytics_router` | `/creator/analytics` | Chat analytics |
 | `evaluaitor_router` | `/creator/rubrics` | Rubric management |
@@ -348,7 +361,6 @@ LAMB handles authentication natively. Passwords are stored in LAMB's own databas
 **User Types:**
 - `creator` — Full access to creator interface
 - `lti_creator` — Creator user authenticated via LTI (same permissions as creator, password cannot be changed; can be promoted to org admin by a system admin)
-- `end_user` — Redirected to Open WebUI only (no creator access)
 
 **Auth Providers:**
 - `password` — Standard email/password authentication (default)
@@ -374,7 +386,7 @@ class AuthContext:
 
     # Organization (always loaded)
     organization: dict    # Full org dict (id, name, slug, config, ...)
-    features: dict        # Org feature flags (sharing_enabled, rag_enabled, ...)
+    features: dict        # Org feature flags (sharing_enabled, api_access, ...)
 
     # Resource access checkers (on-demand, query DB when called)
     def can_access_assistant(self, assistant_id) -> str    # "owner"|"org_admin"|"shared"|"none"
@@ -591,6 +603,15 @@ POST /v1/chat/completions
                                           Stream/Return Response
 ```
 
+### 6.1a The system prompt of a conversation and prompt filters (0.9)
+
+Since 0.9 (#553, #555) an assistant's system prompt is settled once per conversation, before the RAG processor and the prompt processor run, and reused on every later message. Teachers' guide: [Give each conversation its own values with prompt filters](https://lamb-project.org/en/guides/0.9/prompt-filters/).
+
+- **Definition.** Filters are stored in the assistant's metadata as `prompt_filters`: `{"version": 1, "items": [{"id", "type", "enabled", "target", "run_on", "options"}]}`, at most 20 items, each with a stable id. In 0.9 the only type is `random` (`{{RANDOM:min-max}}`, inclusive whole numbers from `secrets.randbelow`, at most 100 markers, bounds within ±10^12, system prompt up to 100,000 characters), with target `system_prompt` and run_on `conversation_start`. The definition is validated when an assistant is saved (`lamb_classes.py`, `creator_interface/assistant_router.py`); an enabled filter with a marker it cannot read refuses the save.
+- **Applying them.** `backend/lamb/completions/prompt_filters.py` holds the registry (`REGISTRY`) and runs the enabled items in order on the system prompt (`run_filters`). It knows nothing about the conversation: it receives the text and the item's options.
+- **Keeping the result.** `backend/lamb/completions/conversation_state.py` (`prepare_assistant`, `resolve`) stores the settled system prompt in `prompt_filter_states`, keyed by conversation and assistant, and checks the owner on every message. Three sources of conversations: the student chat of Open WebUI (the table lives in Open WebUI's database, with triggers for deletion, copies and shares; the conversation is identified through Open WebUI's inlet hook, `backend/main.py`, `conversation_inlet`, which seals user, chat and assistant into `lamb_conversation`, `completions/conversation_bridge.py`), LAMB's own conversations (`lamb_chats`, `conversation_id`), and API callers that hold the settled prompt themselves (`return_prompt_context`, `prompt_context`). A continuation with no stored prompt is refused (409); values are never drawn again in the middle of a conversation. Test runs and debug calls settle a fresh prompt each time.
+- **Adding a filter type.** Add a function `(text, options) -> text` to `REGISTRY`, its validation in `validate_definition`, its interface in the assistant form (`frontend/svelte-app/src/lib/components/assistants/`, locale keys `assistants.form.filters`), and its flags in the CLI (`lamb-cli/src/lamb_cli/prompt_filters.py`) and the LEGATUS shell (`backend/lamb/aac/liteshell/prompt_filters.py`). A filter that needs the conversation or the student (the Notepad of #581, the discussion in #582) needs `run_filters` to receive that context first.
+
 ### 6.2 Plugin Processing Stages
 
 | Stage | Plugin Type | Purpose |
@@ -634,10 +655,7 @@ class OrganizationConfigResolver:
 | `simple_augment` | `openai` | `simple_rag` |
 | | `ollama` | `single_file_rag` |
 | | `anthropic` | `no_rag` |
-| | `banana_img`* | |
 | | `bypass` | |
-
-> *`banana_img` uses Google Gen AI (Gemini) for image generation with intelligent routing (title requests → GPT-4o-mini, image requests → Gemini).
 
 **Creating a Custom Plugin:**
 
@@ -817,6 +835,8 @@ Frontend → Creator Interface → KB Server → ChromaDB
 
 ### 8.2 LTI Integration
 
+> For 0.9 see [LTI routing by role and version](lti_landscape.md). The following diagrams include the earlier chat backend.
+
 LAMB supports three types of LTI integration:
 1. **Unified LTI** — Multi-assistant activities configured by instructors (recommended, new in v2.2)
 2. **Legacy Student LTI** — Students access a single published assistant via LTI
@@ -838,11 +858,15 @@ User clicks LTI link in LMS
     → LAMB checks resource_link_id:
         │
         ├── Activity NOT configured:
-        │     ├── Instructor with Creator account → Setup page
-        │     │     (pick assistants, name, chat visibility option)
+        │     ├── Instructor with an LTI creator account → Setup page
+        │     │     (organization when the instructor has several, or add one
+        │     │      with a creator code; then the kinds of activity that can be
+        │     │      created there; pick assistants, name, chat visibility option)
         │     │     → First instructor becomes OWNER
         │     │     → Redirect to Instructor Dashboard
-        │     ├── Instructor without Creator account → "Contact LAMB admin" page
+        │     ├── Instructor without an LTI creator account → Creator-code page (0.9, §8.2.4)
+        │     │     → valid code: LTI creator account in the code's organization
+        │     │     → LAMB Creator, same window, with the way back to this activity
         │     └── Student → "Not set up yet" waiting page
         │
         └── Activity IS configured:
@@ -863,9 +887,15 @@ User clicks LTI link in LMS
   - `GET /dashboard/stats`, `/dashboard/students`, `/dashboard/chats`, `/dashboard/chats/{id}`
 - `GET /lamb/v1/lti/enter-chat` — Dashboard → OWI redirect for instructors
 - `GET /lamb/v1/lti/info` — LTI tool configuration info
+- `GET`/`POST /lamb/v1/lti/onboarding`, `POST /lamb/v1/lti/creator-session`, `GET /lamb/v1/lti/return` — creator codes and the way between the activity and LAMB Creator (0.9, §8.2.4)
+
+> Since 0.9 the same activity endpoint also accepts **LTI 1.3** launches (`/lamb/v1/lti/login`, `/lamb/v1/lti/launch`, `/lamb/v1/lti/jwks`; platforms are registered by the system administrator and enabled per organization). The flow below the signature check is the one drawn above. LTI 1.3 is described in the 0.9 release notes on [lamb-project.org](https://lamb-project.org/en/releases/0.9/), not yet in this document.
 
 **Key Design Decisions:**
 - Activities are bound to one organization (no cross-org mixing)
+- **Who an instructor is (0.9):** every LTI endpoint identifies the instructor in one way, `LtiActivityManager.identify_instructor(lms_user_id, lms_instance)`. Identity is the LMS user: the user id together with the LMS installation, because every LMS numbers its own users, and it is the same on LTI 1.1 and on LTI 1.3 (see the next point). The email a launch carries identifies nobody: it changes with the LMS's privacy settings and is a statement by the LMS, not a proof. Only LTI creator accounts (`auth_provider = 'lti_creator'`) take part: an account that signs in with a password is not matched, not linked and not listed, so the system organization, which has no LTI creator accounts, never appears in an LTI flow. The owner of an activity is recognised the same way (`determine_is_owner`): the launch identifies the account that set the activity up.
+- **One installation on both LTI versions (0.9, #579):** for LAMB an LMS is the same installation on LTI 1.1 and on LTI 1.3. When the administrator of the LMS changes the LAMB tool from one version to the other, in either direction, or uses both at once, every teacher, student and activity is the same one. The installation is what the LMS calls itself: `tool_consumer_instance_guid` on LTI 1.1, `tool_platform.guid` on LTI 1.3 (Moodle sends the same value in both, as it does for the user, the activity, the course and the login name). A registration records it on its first launch and keeps it (`lti13_registrations.installation`); the system administrator can declare it instead. A name already held by a platform with another issuer is not taken: that platform is known by its issuer, as is one that sends no name. The user and the course keep the identifiers the LMS gives them. An LTI 1.3 session carries, in place of the installation's name, a handle (`lti13_i_…`) that names the registration and the deployment it came through: tokens made from the launch are tied to them, and the accounts and organizations the session may reach are those of the registration. An activity keeps the key it was created with (the LMS's identifier when first set up on LTI 1.1, an opaque `lti13_r_…` key when first set up on LTI 1.3) and a launch of either version finds it (`Store.activity_key`, `Store.legacy_activity_key`). An activity from before installations were recorded (LAMB 0.8) is taken by an LTI 1.3 platform only when LAMB has seen that installation on LTI 1.1 or the administrator declared it. A learner's grade returns through the service of their most recent launch: the LTI 1.3 grade service, or Basic Outcomes. Since LTI 1.1 stays open for an installation that also uses LTI 1.3, the limit of the LTI 1.1 shared secret (§8.2.4) applies to that installation too. The organization's Creator tool and the publication of one assistant keep their LTI 1.1 addresses; on LTI 1.3 they go through the unified launch, named by custom parameters of the LMS tool: `lamb_tool=creator` with `organization=SLUG`, or `lamb_tool=assistant` with `assistant=KEY` (the publication's consumer name) (#590, `backend/lamb/lti13_entries.py`). The account and the student are those of LTI 1.1 (`lti_creator_router.creator_redirect`, `lti_users_router.open_published_assistant`); the registration must list the organization; LAMB Creator opens for instructor roles only.
+- **Kinds of activity on offer (0.9):** once the organization is chosen, the setup page shows only the kinds this instructor can create there, and hides the rest. Each module answers through `ActivityModule.unavailable_reason(organization_id, assistants, teacher_email)`: a chat needs a published assistant the instructor can offer in that organization (own or shared), Supervised Assessment needs one with a rubric, LLM access the organization's setup plus room in the instructor's token allowance for the smallest activity the organization's policy accepts (`TokenDealerService.can_create_activity`; the allowance is read for the email the LMS sends). `GET /lamb/v1/lti/setup/info` returns the list per organization as `org_modules` and describes in `modules` only kinds offered somewhere; `POST /lamb/v1/lti/configure` refuses a new activity of a kind that is not offered. Where nothing can be created yet the page says so and points to LAMB Creator.
 - **Activity ownership:** first instructor to configure = owner (can manage assistants for the activity; chat visibility is fixed at creation time)
 - **Instructor dashboard:** any instructor sees stats; only owner can reconfigure
 - **Chat visibility:** opt-in per activity at creation; when enabled, instructors see student conversations with real names from the LMS. LMS privacy settings control what identity data is passed to LAMB.
@@ -878,7 +908,7 @@ User clicks LTI link in LMS
 - `lti_activities` — Activity records (resource_link_id → org, OWI group, **owner**, **chat_visibility_enabled**)
 - `lti_activity_assistants` — Junction: assistants per activity
 - `lti_activity_users` — Student access tracking (**owi_user_id**, **last_access_at**, **access_count**, `consent_given_at` kept for backward compat, no longer written)
-- `lti_identity_links` — Maps LMS identities to Creator users
+- `lti_identity_links` — Maps LMS identities to LTI creator accounts (a link to an account with a password, made by versions before 0.9, is ignored)
 
 #### 8.2.2 Legacy Student LTI (Single Published Assistant)
 
@@ -974,6 +1004,75 @@ Educator clicks LTI link in LMS
 - `Creator_users.lti_user_id` — LMS user identifier
 - `Creator_users.auth_provider` — Set to `lti_creator`
 
+#### 8.2.4 Creator Codes (Instructor Self-Service Onboarding, new in 0.9)
+
+**Purpose:** An instructor who opens a unified LTI activity (§8.2.1) and has no LAMB Creator account can create one without an administrator doing it by hand. An organization admin creates **creator codes** and hands them out; the instructor enters one on the page the launch returns and becomes a creator, never an admin, in that one organization. Code: `backend/lamb/lti_onboarding.py`, `backend/lamb/lti_router.py`, `backend/creator_interface/lti_onboarding_router.py`; admin screen `frontend/svelte-app/src/lib/components/admin/OrgCreatorCodes.svelte` (Org Admin → Settings → LTI Creator).
+
+Step-by-step guide for administrators and teachers, with screenshots: [Give teachers their account with a creator code](https://lamb-project.org/en/guides/0.9/creator-codes/).
+
+This is separate from the LTI Creator tool (§8.2.3), which gives an account to whoever opens that tool from the LMS, and from the organization signup key, which belongs to the web sign-up form and is refused here.
+
+**Flow:**
+```
+Instructor launches an activity, no Creator account
+    → LAMB verifies the launch (LTI 1.1 signature or LTI 1.3 id_token) and the instructor role
+    → returns the creator-code page with a signed ticket
+        (15 minutes, this launch and this purpose only)
+    → instructor posts the code with the ticket: POST /lamb/v1/lti/onboarding
+        ├── refused → same page with a message (and the organization's own text
+        │             when the code matched an organization)
+        └── accepted:
+              → Creator user created (auth_provider = lti_creator, no usable password)
+                and linked to the LMS identity
+              ├── first account → LAMB Creator (/assistants), signed in, same window,
+              │                   carrying the way back to the activity
+              └── already a creator elsewhere ("add an organization")
+                                  → back to the activity setup, new organization chosen
+```
+
+**Rules:**
+- **The launch is the boundary.** A code can be redeemed only with the ticket of a verified instructor launch. Holding the code grants nothing: there is no endpoint that accepts a code on its own, and a student launch never gets a ticket.
+- **Locking an organization to its LMS is optional and off by default** (18 November 2026). With no lock and no whitelist, LAMB does not compare the installation a launch names, and launches behave as in 0.8: an upgrade refuses nothing. In Org Admin → Settings → LTI Creator, an organization administrator who opened LAMB Creator from the LMS sees the installation they came from and locks the organization to it with one button; installations already seen launching into the organization can be added the same way, and nothing is typed. The server refuses a change that would lock the administrator out. The lock is a list, so one organization can serve several installations. The installation is the identifier the LMS sends in `tool_consumer_instance_guid`, compared exactly as sent and never parsed: Moodle sends its host name by default (no scheme, port or path), or a site id or free text if its administrator chose so. An LMS that sends none cannot be locked to and keeps working while the organization is unlocked. Code: `backend/lamb/lti_access.py`.
+- **The system administrator can restrict LTI 1.1 entry** in Admin → LTI Settings → Allowed LMS installations. The whitelist is optional and off by default; the screen offers the installations already seen and accepts a typed identifier. When it is on, both the whitelist and the organization's lock (if any) must admit the launch, and an empty whitelist refuses every LTI 1.1 launch. The whitelist and the lock govern LTI 1.1 only: an LTI 1.3 platform is admitted by its registration, which already names its organizations. Installations that share an LTI 1.1 secret share trust in the identifier they sign: these checks keep honest installations apart and do not stop an operator who holds the secret. Only a suspended organization is refused on its status.
+- **One redemption per launch ticket.** A ticket is claimed atomically before account provisioning. Adding another organization requires a fresh ticket; existing multi-use codes still support multiple instructors.
+- **One organization per code.** On LTI 1.1 the code chooses the organization. On LTI 1.3 the code must belong to an organization the platform registration is enabled for. The system organization may have codes too (18 November 2026): it can be the only organization of a small installation. An account obtained with one of its codes is a plain member, never an administrator. The organization LTI Creator tool still does not create accounts there.
+- **Codes** are twelve characters in three groups (`XXXX-XXXX-XXXX`; no `0`, `O`, `1` or `I`), multi-use, with an optional expiry time and an optional use limit, and can be disabled and enabled again. The clear value is returned once, when the code is created. LAMB stores an HMAC-SHA256 of it keyed with the JWT secret (`LAMB_JWT_SECRET`, else `WEBUI_SECRET_KEY`) and its last four characters: **if that secret changes, existing codes stop matching** and new ones must be created.
+- **Attempts are limited:** five refused attempts in fifteen minutes for one LMS identity block further attempts for that window. Attempts are logged with their outcome and never with the code.
+- **Never two LTI creator accounts in one organization** for the same LMS user; a code of an organization the person already belongs to is refused with a message. An account with a password and the same email address is another matter and does not stand in the way.
+- **Another LMS, another person.** On LTI 1.1 an account obtained with a code belongs to the LMS instance it was obtained from. The same user id arriving from another instance is not identified as that account, and a code of the organization does not hand the account over (the launch is told that an account for that LMS user exists from another LMS).
+- **The account** is the same kind of account the LTI Creator tool creates (`lti_creator_{org_slug}_{lti_user_id}@lamb-lti.local`). It is entered only through the LMS.
+- **Page text:** each organization can write the text an instructor without an account reads (who hands out the codes). The system organization's text is the deployment default. The page shows an organization's own text when the launch points at exactly one organization (an LTI 1.3 registration enabled for a single organization) and under the message when one of its codes is refused; on LTI 1.1 the organization is unknown until the code is entered, so the default is shown.
+
+**Between the activity and LAMB Creator (activity session):**
+- Every token issued from a launch carries the time of the launch (`lti_launched_at`). For **four hours** from it the instructor can open LAMB Creator from the setup page or the dashboard (`POST /lamb/v1/lti/creator-session`), come back (`GET /lamb/v1/lti/return`), add an organization and switch organization. Afterwards the activity is opened from the LMS again. The setup page's own token lasts two hours (`LTI_SETUP_JWT_EXPIRY`).
+- LAMB stays in the window the LMS opened. LAMB Creator keeps the return token per browser tab (`sessionStorage`), not in the address, and shows a bar that leads back to the activity.
+- The Creator session issued from a launch carries the LMS identity (`lti_identity` claim). `GET /creator/me` returns the current `organization` and `lti_organizations` (the person's other LTI creator accounts); `POST /creator/lti/switch-organization` issues a session for another of them.
+- Offered for entry and switching: every account the launch identifies (see "Who an instructor is", §8.2.1), whatever email the launch carries: the same LMS user enters any of their organizations. An account obtained with a creator code is offered to launches from the LMS instance it was obtained from; an account created by the LTI Creator tool, which keeps no record of an instance, is recognised by the LMS user alone, as that tool recognises it. Where an administrator enabled the whitelist or locked an organization, an account of an organization the installation may not enter is not offered. Accounts that sign in with a password are not entered from a launch.
+
+**Key Endpoints:**
+
+| Endpoint | Who | What |
+|----------|-----|------|
+| `POST /lamb/v1/lti/onboarding` | Instructor (form: `ticket`, `code`) | Redeem a code |
+| `GET /lamb/v1/lti/onboarding?token=<setup token>` | Instructor who is already a creator | The same page, as "add an organization" |
+| `POST /lamb/v1/lti/creator-session` | Instructor (JSON: `token`, `creator_user_id`) | `{url}` of LAMB Creator for one of the person's LTI creator accounts |
+| `GET /lamb/v1/lti/return?token=<return token>` | Instructor | Back to the activity: dashboard when configured, setup otherwise |
+| `GET /creator/admin/org-admin/settings/creator-codes` | Org admin | Codes (label, last four characters, status, uses, expiry) and the page text |
+| `POST /creator/admin/org-admin/settings/creator-codes` | Org admin (`label`, `expires_at`, `max_uses`) | Create a code; the only response that contains it |
+| `PUT /creator/admin/org-admin/settings/creator-codes/{code_id}` | Org admin (`enabled`) | Disable or enable a code |
+| `PUT /creator/admin/org-admin/settings/creator-codes/page-text` | Org admin (`page_text`) | Set the text; empty restores the default |
+| `POST /creator/lti/switch-organization` | LTI creator (`creator_user_id`) | `{url}` with a session in another organization |
+
+A system admin can pass `?org=<slug>` to the four org-admin endpoints.
+
+**Database Tables (migration 36):**
+- `lti_creator_codes` — one row per code: organization, `code_hash`, `hint` (last four characters), label, `enabled`, `expires_at`, `max_uses`, `use_count`
+- `lti_creator_code_redemptions` — which code created which Creator user, for which LMS identity (hashed) and LMS instance, protocol and launch; the email column is a record of what the LMS sent and decides nothing
+- `lti_onboarding_attempts` — outcome and time of each attempt per LMS identity (hashed); the source of the attempt limit
+- `organizations.config.lti_onboarding.page_text` — the organization's text
+
+**Not in 0.9:** the creator-code page is English only; LTI 1.3 redemption and the change of a tool between LTI 1.1 and LTI 1.3 were exercised against a local Moodle 4.5 (28 November 2026), not against an institutional LMS.
+
 ### 8.3 Assistant Sharing
 
 **Two-Level Permission System:**
@@ -1045,7 +1144,6 @@ The admin user management panel identifies users by type with color-coded badges
 | Org Admin | Purple | organization_role IN ('admin', 'owner') |
 | LTI Creator | Blue | auth_provider = 'lti_creator' |
 | Creator | Green | Default for creator users |
-| End User | Gray | user_type = 'end_user' |
 
 **LTI Creator User Management:**
 - Displayed with blue "LTI Creator" badge
@@ -1067,11 +1165,16 @@ The admin user management panel identifies users by type with color-coded badges
 | Liteshell | `lamb/aac/liteshell/` | CLI-shaped tool interface. Parses command strings (e.g., `lamb assistant get 4`) and calls Creator Interface HTTP endpoints via `LambClient` (from `lamb-cli`). Same code path as the frontend and CLI — validation, sanitization, and auth all enforced. Local-only commands (`docs.index`, `docs.read`, `help`) read files directly. |
 | Agent Docs | `lamb/aac/docs/` | Agent-readable LAMB documentation. 10 topic files with YAML front matter (semantic tags for question routing). Accessed via `docs.index` and `docs.read` liteshell commands. |
 | Agent Loop | `lamb/aac/agent/loop.py` | Async LLM tool-calling loop with authorization. |
+| Completed tool results | [Turn projection v1](../../backend/lamb/aac/turn_projection.py) | Freeze the model view once per user turn. Preserve the audit, stored messages, call IDs, approval payloads and active workflow. |
 | Authorization | `lamb/aac/authorization.py` | JSON policy (auto/ask/never) per action. Write commands require user confirmation via Python-level classifier, not LLM prompting. |
 | Session Manager | `lamb/aac/session_manager.py` | Session CRUD. Table: `aac_sessions` (Migration 14). |
 | Session Logger | `lamb/aac/session_logger.py` | JSONL file logging per session for research. Config: `AAC_SESSION_LOGGING`, `AAC_LOG_PATH`. |
 | Skills | `lamb/aac/skills/*.md` | Declarative skill files loaded into the agent's system prompt. |
 | Router | `lamb/aac/router.py` | FastAPI endpoints at `/creator/aac/`. |
+
+**Model history.** Before the first provider call of a turn, the agent selects paired tool results followed by an answer. Version 1 replaces eligible previews and result pages of at least 2 KiB with a receipt of at most 1 KiB. Smaller views, complete results within the original shell allowance, workflow instructions and approval controls remain in place. Interrupted replies cannot authorize compaction. A prior unbounded result without a verifiable reference gets a limitation notice. The agent never recreates an expired snapshot from a transcript. The paired call still contains the original command. A historical read checks current permission every time.
+
+Run `python -m lamb.aac.context_report PATH` from `backend` on a private log directory. `completed_result_projection` measures the byte savings in changed result content once per projected turn. `message_prefix_changes` separates a change at the first observed request of a turn from one during that turn. Equality of messages alone cannot establish that the provider reused its cache. The [regression suite](../../backend/tests/test_aac_turn_projection.py) reopens a SQLite session and compares the entire serialized request with and without the replacements.
 
 **Key Endpoints:**
 
@@ -1124,7 +1227,110 @@ Tables created via Migration 15.
 
 ---
 
+### 8.9 EvaluAItor (rubric-based assessment)
+
+An assistant holds a reference to a rubric. A completion reads the current saved
+version. To grade against a stable copy while editing a new version, duplicate
+the rubric and keep the original attached to the assessment.
+
+#### Storage and access
+
+The [schema](../../backend/lamb/migrations.py) creates the prefixed `rubrics`
+table. The integer `id` is internal. Use the row's unique `rubric_id` in URLs and
+assistant metadata, even if a document contains an older `rubricId`. The row
+also records `organization_id`, `owner_email`, title, description, creation and
+update times, visibility (`is_public`), gallery status (`is_showcase`), an optional
+`parent_rubric_id` and the `rubric_data` JSON document.
+
+The [document validator](../../backend/lamb/evaluaitor/rubric_validator.py)
+expects a title, description, metadata with `createdAt` and `modifiedAt`, a
+positive `maxScore` and a `scoringType` of `points`, `percentage`, `holistic`,
+`single-point` or `checklist`. Each criterion has an ID, name, description,
+nonnegative weight and at least two levels. A level has an ID, label,
+description and numeric score.
+
+The [evaluation formatter](../../backend/lamb/evaluaitor/rubric_service.py)
+asks the model to weight each level score by `weight / 100`, sum the results and
+scale by `maxScore` divided by the highest level score of the first criterion.
+Use weights totalling 100 and a common positive maximum across criteria.
+Structural validation alone does not ensure these assumptions hold.
+
+[Lookup](../../backend/lamb/evaluaitor/rubric_database.py) allows the owner or
+a member of the same organization for a public rubric. The public gallery can
+also list system templates. Use the accessible picker for attachment. A listing
+in the gallery alone does not grant read or write access to an arbitrary ID.
+Duplicating a readable rubric creates an independent private copy.
+
+#### Creator API
+
+All [routes](../../backend/creator_interface/evaluaitor_router.py) below are
+relative to `/creator/rubrics`. Substitute the row's `rubric_id` for `{id}`.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | base | List owned rubrics. |
+| GET | `/public` | Browse public organization and system templates. |
+| GET | `/accessible` | Search the owner's and accessible organization rubrics for the assistant picker. |
+| POST | base | Create from form fields, with `criteria` encoded as JSON. |
+| GET | `/{id}` | Read a permitted rubric. |
+| PUT | `/{id}` | Save edits to an owned rubric with the form used for creation. |
+| DELETE | `/{id}` | Delete an owned rubric. |
+| PUT | `/{id}/visibility` | Set `is_public` for organization sharing. |
+| PUT | `/{id}/showcase` | Set `is_showcase` as an administrator. Enabling it makes the rubric public. |
+| POST | `/{id}/duplicate` | Create a private copy. |
+| POST | `/import` | Upload a UTF-8 `.json` file as multipart field `file`. |
+| GET | `/{id}/export/json` | Download the editable document for reimport. |
+| GET | `/{id}/export/markdown` | Download a human-readable rendering. Markdown is export-only. |
+| POST | `/ai-generate` | Propose a new rubric from a JSON request. |
+| POST | `/{id}/ai-modify` | Propose a revision from form field `prompt` (10 to 1,000 characters). |
+
+[AI generation](../../backend/lamb/evaluaitor/ai_generator.py) accepts a natural
+language `prompt`, an optional `language` (default `en`) and an optional `model`.
+It uses the requester's organization configuration and a localized prompt,
+extracts JSON from the model reply and checks the rubric structure. Check
+`success` before using the proposed `rubric`.
+
+The [revision preview](../../backend/lamb/evaluaitor/rubric_revision.py) sends
+the saved rubric content and requested change to the configured model. It
+keeps the original metadata and row identifier, checks the draft and reports
+the changed fields. Review the proposal before issuing the ordinary create or
+update request. Neither AI route saves a proposal automatically.
+
+#### Completion pipeline
+
+Select `rubric_rag` as `rag_processor` and `simple_augment` as
+`prompt_processor`. The [rubric processor](../../backend/lamb/completions/rag/rubric_rag.py)
+reads `rubric_id` and `rubric_format` from assistant metadata, with a fallback
+to `api_callback`. It checks access using the assistant owner's email. If the
+ID, owner or permitted row is missing, the processor returns no rubric content.
+A successful lookup renders the evaluation instructions as Markdown by
+default, or as JSON for `rubric_format: "json"`. The result includes a source
+entry with the rubric identifier, title, description and format.
+
+The [prompt processor](../../backend/lamb/completions/pps/simple_augment.py)
+supports two layouts.
+
+- **System instructions.** Omit `{context}` from the prompt template. The
+  processor appends `system_context` to the assistant's system prompt and
+  passes the student's message through without applying the template. The
+  rubric instructions request a final line of `FINAL SCORE: N` in English.
+  For example, 17 out of 20 becomes `FINAL SCORE: 8.5`. Supervised Assessment
+  reads this line on the 0 to 10 scale. The teacher reviews the result.
+- **Template placement.** A literal `{context}` selects the older layout.
+  For example, `Use this rubric: {context} Assess this work: {user_input}`
+  places the rubric and submission together in the user message. This path
+  does not add the system layout's final score instruction.
+
+Regression tests cover [both layouts](../../backend/tests/test_rubric_in_system_prompt.py),
+[selection and visibility](../../backend/tests/test_rubric_pages.py),
+[export](../../backend/tests/test_rubric_export.py) and
+[revision previews](../../backend/tests/test_rubric_revision.py).
+
+---
+
 ## 9. Frontend Architecture
+
+> For 0.9 see [the three application builds and shared package](activity_modules.md#5-build-only-the-frontend-you-need).
 
 The project uses Svelte 5 , with Javascript and JSDOC ( NOT Typescript !!! repeat NOT Typescript!!! )
 ### 9.1 Structure
@@ -1258,6 +1464,8 @@ window.LAMB_CONFIG = {
 ### 9.6 Frontend Resilience Patterns (Required)
 
 These patterns are mandatory for any new frontend code. They exist because we keep finding the same class of "frontend goes unresponsive, reload fixes it" bugs (issue #352 catalogues 38 instances). Each pattern below has a corresponding ESLint-style smell to scan for in code review.
+
+Run `npm run check:resilience` in `frontend/svelte-app` before submitting a change. The native chat workflow runs this check on pull requests. The same Svelte syntax tree powers the `lamb/resilience` ESLint rule and the check, which also handles scripts in TypeScript. It flags a direct loading assignment or store update to true when the following await has no matching reset in `finally`. It also flags writes to component state after an await in inline `onMount` and `$effect` callbacks, including immediately invoked functions. Use a guard such as `if (!isMounted) return` after the await and invalidate it on teardown. During review, follow calls into helpers, verify that cleanup runs, and check overlapping requests. The rule cannot prove these properties across functions.
 
 #### 9.6.1 Loading flags must use `try/finally`
 
@@ -1726,7 +1934,7 @@ DB_LOG_LEVEL=DEBUG
 | **OWI Chat Handoff** | `lamb/owi_bridge/owi_users.py` |
 | **Assistants** | `creator_interface/assistant_router.py`, `lamb/assistant_router.py` |
 | **Completions** | `lamb/completions/main.py`, `lamb/completions/connectors/` |
-| **KBs** | `creator_interface/knowledges_router.py`, `kb_server_manager.py` |
+| **KBs** | `creator_interface/knowledge_router.py`, `lamb/knowledge/`, `creator_interface/legacy_knowledge.py` (old KB Server) |
 | **Orgs** | `creator_interface/organization_router.py`, `lamb/organization_router.py` |
 | **LTI (Unified)** | `lamb/lti_router.py`, `lamb/lti_activity_manager.py` |
 | **LTI (Student legacy)** | `lamb/lti_users_router.py` |
@@ -1915,11 +2123,12 @@ API_LOG_LEVEL=DEBUG
 | Document | Purpose |
 |----------|---------|
 | [.env.next.example](../../.env.next.example) | All environment variables |
-| [deployLocal.md](../installation/deployLocal.md) | Local Docker deployment |
-| [deployNext.md](../installation/deployNext.md) | Production deployment (Hetzner) |
-| [migrating-to-lamb-next.md](../installation/migrating-to-lamb-next.md) | Migrate from the legacy Docker stack |
-| [deployment.apache.md](../installation/deployment.apache.md) | Apache deployment |
-| [deployment.nginx.md](../installation/deployment.nginx.md) | Nginx deployment |
+| [native-09.md](../installation/native-09.md) | Current installation and development with hot reload |
+| [deployLocal.md](../installation/deployLocal.md) | Earlier releases. Local Docker deployment |
+| [deployNext.md](../installation/deployNext.md) | Earlier releases. Production deployment (Hetzner) |
+| [migrating-to-lamb-next.md](../installation/migrating-to-lamb-next.md) | Earlier releases. Migrate from the legacy Docker stack |
+| [deployment.apache.md](../installation/deployment.apache.md) | Earlier releases. Apache deployment |
+| [deployment.nginx.md](../installation/deployment.nginx.md) | Earlier releases. Nginx deployment |
 | [svelte-refactoring.md](../svelte-refactoring.md) | Frontend refactoring guide |
 
 > Design docs, product requirements and detailed feature documentation
@@ -1938,4 +2147,3 @@ API_LOG_LEVEL=DEBUG
 *Maintainers: LAMB Development Team*  
 *Last Updated: March 31, 2026*
 *Version: 2.6*
-

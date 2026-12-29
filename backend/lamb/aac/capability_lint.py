@@ -5,7 +5,6 @@ Judgments remain subject to the question bank and human review. Session availabi
 continues to come from the live registries, never this build-time source catalogue.
 """
 import ast
-import json
 from pathlib import Path
 import re
 
@@ -33,23 +32,6 @@ def processor_catalog(backend=BACKEND):
             if not isinstance(description, str) or not description.strip() or '\n' in description:
                 raise ValueError(f'Missing module-owned capability description: {directory}/{path.name}')
             catalog[category].append({'id':path.stem, 'description':description})
-    return catalog
-
-
-def source_catalog(backend=BACKEND):
-    catalog = processor_catalog(backend)
-    plugin_dir = backend.parent/'lamb-kb-server-stable/backend/plugins'
-    if not plugin_dir.is_dir():
-        raise ValueError('Generating capability references requires the KB plugin source checkout')
-    catalog['ingestion_plugins'] = []
-    for path in sorted(plugin_dir.glob('*.py')):
-        for node in ast.parse(path.read_text()).body:
-            if not isinstance(node, ast.ClassDef) or 'PluginRegistry.register' not in [ast.unparse(d) for d in node.decorator_list]:
-                continue
-            fields = literal_assignments(node.body)
-            if not fields.get('name') or not fields.get('description'):
-                raise ValueError(f'Missing registered ingestion-plugin metadata: {path.name}')
-            catalog['ingestion_plugins'].append({'id':fields['name'], 'description':fields['description']})
     return catalog
 
 

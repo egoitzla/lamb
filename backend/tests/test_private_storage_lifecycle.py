@@ -192,6 +192,46 @@ def test_symlink_category_and_corrupt_references_fail_closed(storage, tmp_path):
     assert list(foreign.iterdir()) == []
 
 
+@pytest.mark.parametrize("kind,pattern,other", [
+    ("charts", ".pending-", ".write-"),
+])
+def test_interrupted_chart_and_course_writes_use_their_own_age_and_lock(storage, kind, pattern, other):
+    folder = storage.moodle / 'charts/1/7' if kind == 'charts' else storage.tasks / kind
+    folder.mkdir(parents=True)
+    old = folder / (pattern + 'abcdefgh')
+    recent = folder / (pattern + 'ijklmnop')
+    durable = folder / (str(uuid.uuid4()) + '.json')
+    deleted = folder / (str(uuid.uuid4()) + '.deleted')
+    unrelated = folder / (other + 'abcdefgh')
+    for path in (old, recent, durable, deleted, unrelated):
+        path.write_bytes(b'private')
+        os.utime(path, (100, 100))
+    os.utime(recent, (101, 101))
+    with file_lock(folder):
+        with pytest.raises(ValueError, match='busy'):
+            storage.clean(now=3700)
+        assert old.read_bytes() == b'private'
+    result = storage.clean(now=3700)
+    assert result['removed_records'] == 1 and result['reclaimed_bytes'] == len(b'private')
+    assert not old.exists()
+    assert all(p.read_bytes() == b'private' for p in (recent, durable, deleted, unrelated))
+    assert storage.clean(now=3700)['removed_records'] == 0
+
+
+def test_inactive_chart_only_owner_is_discovered_without_another_write(storage):
+    folder = storage.moodle / 'charts/1/7'
+    folder.mkdir(parents=True)
+    old = folder / '.pending-abcdefgh'
+    old.write_bytes(b'unfinished')
+    os.utime(old, (1, 1))
+    saved = folder / (str(uuid.uuid4()) + '.json')
+    saved.write_bytes(b'saved chart')
+    assert list(owners(storage.root)) == [(1, 7)]
+    assert sweep_batch(owners(storage.root), storage.root)
+    assert not old.exists()
+    assert saved.read_bytes() == b'saved chart'
+
+
 def test_orphan_pending_file_cleanup_requires_age_and_lock(storage):
     folder = storage.root / 'aac_results/1/7'
     with file_lock(folder):
@@ -290,7 +330,7 @@ def test_aac_rejection_and_edit_release_unused_review(storage, decision):
         context={'document_scope': 'session'}, result_binding=lambda: {'generation': 1})
     a, _, shell = agent([])
     shell.moodle = runtime
-    a.pending_action = {'command': 'moodle import page ref --single-file', 'moodle_review': review}
+    a.pending_action = {'command': 'moodle import page ref --library 11111111-1111-4111-8111-111111111111', 'moodle_review': review}
     a.approval_decision = decision
     asyncio.run(a._resolve_pending_action('No'))
     assert not a.pending_action

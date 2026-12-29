@@ -13,7 +13,7 @@ from moodle_cli.services.base import BaseService
 MAX_BYTES = 10 * 1024 * 1024
 TEXT_TYPES = {'.txt', '.md', '.json', '.html'}
 CONVERT_TYPES = {'.pdf', '.docx', '.pptx', '.xlsx', '.html', '.csv', '.epub'}
-KB_TYPES = TEXT_TYPES | CONVERT_TYPES
+DOCUMENT_TYPES = TEXT_TYPES | CONVERT_TYPES
 
 
 def session_scope(context):
@@ -62,7 +62,12 @@ def validate_archive(content, suffix):
         raise ValueError('Invalid Office/EPUB document') from None
 
 
-def download_file(base_url, token, item, *, single_file):
+class TemporaryDownloadError(ValueError):
+    """A read-only transfer failed before an import was prepared."""
+    status_code = 503
+
+
+def download_file(base_url, token, item, *, text_only=False):
     base=urlsplit(base_url);url=urlsplit(item['url'])
     path=unquote(url.path)
     prefix=base.path.rstrip('/')
@@ -81,9 +86,9 @@ def download_file(base_url, token, item, *, single_file):
     if not name or PurePosixPath(name).name!=name or '\\' in name:
         raise ValueError('Invalid Moodle filename')
     suffix=PurePosixPath(name).suffix.lower()
-    allowed=TEXT_TYPES if single_file else KB_TYPES
+    allowed=TEXT_TYPES if text_only else DOCUMENT_TYPES
     if suffix not in allowed:
-        raise ValueError('Single-file imports accept UTF-8 txt/md/json/html. KB imports also accept pdf/docx/pptx/xlsx/csv/epub; audio, zip and xml are unavailable.')
+        raise ValueError('Moodle imports accept txt, md, json, html, pdf, docx, pptx, xlsx, csv and epub. Audio, zip and xml are unavailable.')
     if item.get('filesize',0)>MAX_BYTES:
         raise ValueError('Moodle import limit is 10 MiB')
     endpoint=urlunsplit((base.scheme,base.netloc,quote(path, safe='/'),'',''))
@@ -92,6 +97,8 @@ def download_file(base_url, token, item, *, single_file):
             # Moodle required_param accepts form fields. Never put a credential
             # into a URL (including reverse-proxy and HTTP exception logs).
             with client.stream('POST',endpoint,data={'token':token}) as response:
+                if response.status_code in {408, 429} or 500 <= response.status_code < 600:
+                    raise TemporaryDownloadError('Moodle document is temporarily unavailable. Try again later.')
                 if response.status_code!=200:
                     raise ValueError('Moodle file download failed; no document imported')
                 content=bytearray()
@@ -101,10 +108,10 @@ def download_file(base_url, token, item, *, single_file):
                 mime=response.headers.get('content-type','application/octet-stream')
     except httpx.HTTPError:
         # HTTP exception URLs may contain the Moodle token.
-        raise ValueError('Moodle file download failed; no document imported') from None
+        raise TemporaryDownloadError('Moodle file download failed. No document imported.') from None
     if not content: raise ValueError('Moodle file is empty')
     validate_archive(content, suffix)
-    if single_file:
+    if text_only:
         try: content.decode('utf-8')
-        except UnicodeError: raise ValueError('Single-file grounding requires UTF-8 text') from None
+        except UnicodeError: raise ValueError('This Moodle document must be UTF-8 text') from None
     return Download(name,bytes(content),mime)

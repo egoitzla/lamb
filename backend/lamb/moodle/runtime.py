@@ -1,20 +1,39 @@
 """Per-command connection revalidation and scoped Moodle execution."""
 from .client import MoodleHTTPClient
 from .secrets import TokenCipher
-from .cache import CourseCache
 from .scope import MoodleScope
-from .sync import sync_course
-from .writes import FORUM_WRITES, verify_forum_target, write_forum
+from .writes import FORUM_WRITES, verify_forum_target as verify_forum_target
+from .forum_delivery import deliver as deliver_forum  # noqa: F401 (public delivery hook)
 from .reads import execute_read
 from .scoped_reads import SCOPED_READS, execute_scoped_read
 from .task_contract import task_specs
-from .document_contract import document_specs, IMPORT_KEYS
+from .document_contract import document_specs
 
 # These have no caller-supplied foreign resource target. Category/cohort
 # catalogues contain metadata only, not membership: Moodle enforces category
 # visibility and cohort view/manage permissions for the connected account.
 SELF_READS = frozenset({'site.info','site.functions','user.me','enrol.my-courses',
                        'course.list','course.search','course.categories','cohort.list','course.timeline','calendar.upcoming','grade.overview','message.list','message.conversations','message.unread','content.types'})
+
+
+def _name_words(text):
+    """Lower-case, accent-free words: 'Transformers, LLMs ...' -> ['transformers', 'llms']."""
+    import re, unicodedata
+    plain = unicodedata.normalize('NFKD', str(text or '')).encode('ascii', 'ignore').decode()
+    return re.findall(r'[a-z0-9]+', plain.casefold())
+
+
+def course_name_matches(query, course):
+    """True when every word of the query starts a word of the course's short or full name.
+
+    Teachers name courses by fragments ("Transformers ...", "LLMs RAG", "transf"), with
+    other punctuation, accents or word order than the stored name; a plain substring
+    test misses those."""
+    words = _name_words(query)
+    if not words:
+        return False
+    names = _name_words(course.get('fullname'))+_name_words(course.get('shortname'))
+    return all(any(name.startswith(word) for name in names) for word in words)
 
 
 class MoodleRuntime:
@@ -84,69 +103,11 @@ class MoodleRuntime:
             keys=keys | {'assign.grade'}
         except PermissionError:
             pass
-        return {'moodle.'+key for key in keys | task_specs().keys() | document_specs().keys()} | {'moodle.sync','moodle.cache.show','moodle.import.file'}
+        return {'moodle.'+key for key in keys | task_specs().keys() | document_specs().keys()} | {'moodle.import.file'}
 
     def task(self, key, params, *, cancel=None, progress=None, full=False):
-        if key in {'chart.list', 'chart.read'}:
-            from .charts import ChartStore
-            binding = self.result_binding()
-            charts = ChartStore(self)
-            if key == 'chart.list':
-                data = charts.listing(params.get('offset', 0))
-            else:
-                data = dict(charts.read(params['chart_id']), evidence_kind='saved_snapshot', refreshed=False)
-            if self.result_binding() != binding:
-                raise PermissionError('Moodle connection changed; snapshot withheld')
-            return data
-        from .forum_activity import GuardedClient
-        from .runs import RunStore
-        from .results import ResultStore, summary, evidence_page
-        snap = self.snapshot()
-        record = snap['record']
-        def revalidate():
-            current = self.snapshot()
-            if current['generation'] != snap['generation'] or current['policy'] != snap['policy']:
-                raise PermissionError('Moodle connection changed during this task; result withheld')
-        token = (self._cipher or TokenCipher()).decrypt(record['token_encrypted'],
-            organization_id=self.store.organization_id, owner_id=self.store.owner_id, base_url=record['base_url'])
-        results = ResultStore(self.store.organization_id, self.store.owner_id, base_url=record['base_url'],
-            moodle_user_id=record['moodle_user_id'], generation=snap['generation'], root=self.cache_root)
-        with MoodleHTTPClient(record['base_url'], token, functions=record.get('functions'), readonly=True, timeout=15) as raw:
-            client = GuardedClient(raw, revalidate=revalidate, cancel=cancel)
-            if key == 'chart.submissions':
-                from .charts import chart_task
-                return chart_task(self, client, record['moodle_user_id'], params, progress=progress)
-            if key in {'news', 'continue'}:
-                return RunStore(results).execute(client, record['moodle_user_id'],
-                    params=params if key == 'news' else None,
-                    result_id=params.get('result_id') if key == 'continue' else None,
-                    progress=progress)
-            if key == 'runs':
-                client.checkpoint()
-                return RunStore(results).listing()
-            if key == 'evidence':
-                identity = params['result_id']
-                snapshot = results.read(identity)
-                if snapshot.get('kind') == 'document_read':
-                    raise ValueError('That is a document read; use moodle read summary, ask or verbatim')
-                # Fresh instructor verification before releasing previously stored
-                # content, including after roles change without reconnecting.
-                scope = MoodleScope(client, record['moodle_user_id'])
-                for course in snapshot['courses']:
-                    if course['forums']:
-                        scope.require_teacher(course['id'])
-                client.checkpoint()
-                if full:
-                    from .forum_activity import preview
-                    # Keep original HTML only in private storage. The viewer uses
-                    # plain text and never parses source HTML (even in an inert DOM).
-                    snapshot['posts'] = [{**{k: v for k, v in p.items() if k != 'source'},
-                        'subject_text': preview(p['source'].get('subject', ''), 1000)[0],
-                        'message_text': preview(p['source'].get('message', ''), 2 * 1024 * 1024)[0]}
-                        for p in snapshot['posts']]
-                    return {'result_id': identity, 'snapshot': snapshot, 'base_url': record['base_url']}
-                return evidence_page(identity, snapshot, params.get('offset', 0))
-        raise ValueError('Unknown Moodle task')
+        from .run_task import run_task
+        return run_task(self, key, params, cancel=cancel, progress=progress, full=full)
 
     def prepare_grade(self, params):
         from .assessment import grade_review
@@ -186,63 +147,14 @@ class MoodleRuntime:
         cipher=self._cipher or TokenCipher()
         token=cipher.decrypt(record['token_encrypted'],organization_id=self.store.organization_id,
                              owner_id=self.store.owner_id,base_url=record['base_url'])
-        if key not in SELF_READS | SCOPED_READS | FORUM_WRITES | {'sync','cache.show','assign.grade'} | document_specs().keys():
+        if key not in SELF_READS | SCOPED_READS | FORUM_WRITES | {'assign.grade'} | document_specs().keys():
             raise PermissionError('This Moodle command requires a verified course/resource scope')
         if self.context.get('generation') != snap['generation']:
             self.context.clear();self.context['generation']=snap['generation']
         if key in document_specs():
             with MoodleHTTPClient(record['base_url'], token, functions=record.get('functions'), readonly=True) as client:
-                if key.startswith('folder.'):
-                    from .folders import listing, inventory, load_batch, status, confirm_folder
-                    if key == 'folder.list':
-                        result = listing(client, record, self.context, params['course_id'])
-                    elif key == 'folder.inspect':
-                        result = inventory(self, client, record, params)[0]
-                    else:
-                        ticket = load_batch(self, params['batch_id'])
-                        MoodleScope(client, record['moodle_user_id']).require_teacher(ticket['review']['source']['course_id'])
-                        current_status = status(self, ticket)
-                        if key == 'folder.status' or current_status['status'] == 'completed': result = current_status
-                        else:
-                            if confirmed is not True: raise PermissionError('Continuing a folder batch requires approval')
-                            if ticket['key'] == 'import.course':
-                                from .course_batch import confirm_course
-                                result = confirm_course(self, client, record, token, ticket['params'], ticket['review'], resume=True)
-                            else:
-                                result = confirm_folder(self, client, record, token, ticket['params'], ticket['review'], resume=True)
-                elif key in {'page.list', 'book.list'}:
-                    from .document_sources import list_activities
-                    result = list_activities(client, key.split('.')[0], params['course_id'],
-                        record['moodle_user_id'], record['base_url'], self.context)
-                elif key.startswith('read.') or key.endswith('.read'):
-                    from .reading import read_source, followup, check_cancelled
-                    check_cancelled(cancel)
-                    from .results import ResultStore
-                    if not self.owner_email: raise PermissionError('Reading needs the signed-in LAMB user')
-                    results = ResultStore(self.store.organization_id, self.store.owner_id, base_url=record['base_url'],
-                        moodle_user_id=record['moodle_user_id'], generation=snap['generation'], root=self.cache_root)
-                    if key.endswith('.read'):
-                        result = read_source(self, client, record, token, key, params, results, self.owner_email, cancel=cancel)
-                    else:
-                        result = followup(self, client, record, key, params, results, self.owner_email, cancel=cancel)
-                    check_cancelled(cancel)
-                elif key == 'import.list':
-                    from .imports import store_for_runtime, public_receipt, same_import_account
-                    result = [public_receipt(r) for r in store_for_runtime(self).list('receipts')
-                              if same_import_account(r['binding'], self.result_binding())]
-                elif key == 'import.check':
-                    from .imports import check
-                    result = check(self, client, record, token, params)
-                elif key == 'import.finish':
-                    from .imports import ResumeImport, load_receipt, store_for_runtime
-                    if confirmed is not True: raise PermissionError('Finishing a replacement requires approval')
-                    receipt = load_receipt(self, params['import_id'])
-                    MoodleScope(client, record['moodle_user_id']).require_teacher(receipt['source']['course_id'])
-                    result = ResumeImport(receipt, store_for_runtime(self))
-                else:
-                    from .imports import confirm
-                    if confirmed is not True: raise PermissionError('Importing a Moodle document requires explicit confirmation')
-                    result = confirm(self, client, record, token, key, params, review)
+                from .run_document import run_document
+                result = run_document(self, client, snap, record, token, key, params, cancel=cancel, confirmed=confirmed, review=review)
             current = self.snapshot()
             if current['generation'] != snap['generation'] or current['policy'] != snap['policy']:
                 raise PermissionError('Moodle connection changed during document operation; result withheld')
@@ -257,33 +169,29 @@ class MoodleRuntime:
                 raise PermissionError('Submission or proposal changed; review the updated proposal before saving')
             with MoodleHTTPClient(record['base_url'],token,functions=record.get('functions'), readonly=False) as client:
                 return save_grade(client,params)
+        def target_client(raw):
+            from .forum_activity import GuardedClient
+            from .forum_targets import MAX_REQUESTS,TARGET_SECONDS
+            def still_current():
+                current=self.snapshot()
+                if current['generation'] != snap['generation'] or current['policy'] != snap['policy']:
+                    raise PermissionError('Moodle connection changed during forum verification')
+            return GuardedClient(raw,revalidate=still_current,cancel=cancel,
+                                 max_calls=MAX_REQUESTS,max_seconds=TARGET_SECONDS)
+
         if key in FORUM_WRITES:
-            snap['policy'].require_write('forum')
-            if confirmed is not True:
-                raise PermissionError('Moodle forum writes require explicit user confirmation')
-            with MoodleHTTPClient(record['base_url'],token,functions=record.get('functions'), readonly=True) as client:
-                verify_forum_target(client,key,params,owner_moodle_id=record['moodle_user_id'],context=self.context)
-            current=self.snapshot()
-            if current['generation']!=snap['generation'] or current['policy']!=snap['policy']:
-                raise PermissionError('Moodle connection changed before write; nothing posted')
-            with MoodleHTTPClient(record['base_url'],token,functions=record.get('functions'), readonly=False) as client:
-                return write_forum(client,key,params)
-        cache=CourseCache(self.store.organization_id,self.store.owner_id,base_url=record['base_url'],
-                          moodle_user_id=record['moodle_user_id'],root=self.cache_root)
+            from .post_forum import post_forum
+            return post_forum(self, snap, record, token, key, params, target_client, confirmed=confirmed)
+
         with MoodleHTTPClient(record['base_url'],token,functions=record.get('functions'), readonly=True) as client:
-            if key=='sync':
-                result=sync_course(client,cache,params['course_id'],params.get('section'))
-            elif key=='cache.show':
-                MoodleScope(client,record['moodle_user_id']).require_teacher(params['course_id'])
-                result=cache.show(params['course_id'],params['section'])
-            elif key in SCOPED_READS:
-                result=execute_scoped_read(client,key,params,owner_moodle_id=record['moodle_user_id'],context=self.context)
+            if key in SCOPED_READS:
+                reader = target_client(client) if key=='forum.posts' else client
+                result=execute_scoped_read(reader,key,params,owner_moodle_id=record['moodle_user_id'],context=self.context)
             elif key in {'course.list','course.search'}:
                 from .reads import plain
                 result=plain(list(MoodleScope(client,record['moodle_user_id']).own_courses().values()))
                 if key=='course.search':
-                    query=params['query'].casefold()
-                    result=[c for c in result if query in c['fullname'].casefold() or query in c['shortname'].casefold()]
+                    result=[c for c in result if course_name_matches(params['query'],c)]
                 from .course_roles import with_my_roles
                 result=with_my_roles(client,result,record['moodle_user_id'])
             else:
@@ -294,6 +202,40 @@ class MoodleRuntime:
         if current['generation']!=snap['generation'] or current['policy']!=snap['policy']:
             raise PermissionError('Moodle connection changed during this command; result withheld')
         return result
+
+
+def unavailable_reason(store):
+    """Why Moodle is unavailable to this account when its organization uses Moodle, in words LEGATUS can repeat
+    to the user. None when the organization has not enabled Moodle: there is nothing the user can do then."""
+    from .policy import MoodleConfigurationError
+    try:
+        snap=store.snapshot()
+    except (MoodleConfigurationError,PermissionError):
+        return None
+    policy,record=snap['policy'],snap['record']
+    if not policy.enabled:
+        return None
+    from lamb.services.takeover import active_takeover
+    who=('Only the creator can connect Moodle to this account; an administrator acting as them cannot.'
+         if active_takeover() else 'The user connects it on the Moodle page in LAMB.')
+    if not record:
+        return 'This account has no Moodle connection. '+who
+    try:
+        policy.require_connection_url(record['base_url'])
+    except (MoodleConfigurationError,PermissionError,TypeError,KeyError):
+        return 'The saved Moodle connection of this account is not valid for this organization. '+who
+    return None
+
+
+def write_limit(policy, group):
+    """The organization's reason a Moodle write group is off, or None when it is on."""
+    try:
+        policy.require_write(group)
+    except PermissionError as error:
+        if str(error).startswith('This Moodle write group'):
+            return f'{group.capitalize()} writes are not enabled by your organization'
+        return str(error)
+    return None
 
 
 def attach_to_agent(agent, store):
@@ -318,26 +260,37 @@ def attach_to_agent(agent, store):
         facts={'base_url':record['base_url'],'username':record['username'],
                'pack_version':getattr(getattr(agent,'pack',None),'version',None),
                'generation':snapshot['generation'],'commands':sorted(keys),'model':agent.model,'provider':getattr(getattr(agent,'llm_client',None),'_lamb_aac_driver',{}).get('provider','unknown'),'forum_write': 'moodle.forum.post' in keys,'grade_write': 'moodle.assign.grade' in keys}
+        if not facts['forum_write']:
+            facts['write_limit']=write_limit(snapshot['policy'],'forum')
+    else:
+        # A fresh session must learn why Moodle is missing, not only a session that lost it.
+        reason=unavailable_reason(store)
+        if reason:
+            facts={'unavailable':reason}
     state=agent.skill_state
     if state.get('moodle_capability')==facts: return
     state['moodle_capability']=facts
-    if facts:
-        access="forum writes require explicit approval" if facts["forum_write"] else "read-only"
+    if facts and 'unavailable' in facts:
+        text=('Moodle is not available in this session: '+facts['unavailable']+' Moodle commands are unavailable, including any listed earlier. '
+              'When the user asks for Moodle courses or data, say this plainly instead of saying you lack a tool.')
+    elif facts:
+        limit=facts.get('write_limit') or 'writes are off'
+        access="forum writes require explicit approval" if facts["forum_write"] else (
+            f"forum writes off ({limit})" if facts["grade_write"] else f"read-only ({limit})")
         if facts["grade_write"]: access += "; grade writes require submission/proposal review and explicit approval"
         line=f"Moodle: {facts['base_url']} as {facts['username']}, {access}. AAC driver provider: {facts['provider']}; model: {agent.model}. Student names, posts and grades sent to this driver reach that provider. A hosted provider receives them off premises; a local deployment keeps them on premises."
         line += ' Read-only Moodle commands are automatically authorized: perform the relevant reads for the user request without asking approval. Clarify only genuinely missing or ambiguous scope. Imports are LAMB writes and still require the application approval, even with read-only Moodle access. Never add a preliminary approval menu.'
         references=[spec.reference() for spec in (*task_specs().values(), *document_specs().values())]
         references += ['moodle course list: list your enrolled courses',
-                       'Raw Moodle operations are documented in the loaded workflow. Do not invent commands or discover a workflow by trial and error.']
+                       'Other Moodle commands enabled for this account are listed by lamb help, and lamb moodle GROUP VERB --help gives their arguments. A workflow, when one fits, describes the best procedure; without one you may still use these commands for what the user asks. Never invent a command.']
         references += ['Raw activity/individual commands need moodle course get COURSE_ID first. The news task resolves each course itself. A course ID in a learning scenario is a suggestion, not permission.',
-                       'moodle import file FILE_ID --to kb ID | --single-file (confirmation required; use file_id from moodle file list, not a local path)',
-                       'moodle sync COURSE_ID [--section course|forums|assignments|enrolment|calendar]',
-                       'moodle cache show COURSE_ID --section course|forums|assignments|enrolment|calendar']
+                       'moodle import file FILE_ID --library LIBRARY_ID (confirmation required; use file_id from moodle file list, not a local path). Imports go to a Library. Add the documents to a Knowledge Base with kb add.']
         pack=getattr(agent,'pack',None)
         if pack:
             from lamb.aac.skill_loader import list_skills
             workflows=[s for s in list_skills(pack.skills_dir) if s.get('requires_integration')=='moodle']
-            references += ['Load the appropriate workflow with lamb skill load ID before acting:'] + [s['id']+': '+s['description'] for s in workflows]
+            if workflows:
+                references += ['Workflows for Moodle tasks (load one with lamb skill load ID when it fits):'] + [s['id']+': '+s['description'] for s in workflows]
         text=line+'\nMoodle task commands and workflow entry points:\n'+'\n\n'.join(references)
     else:
         text='Moodle is disconnected or disabled. Previously supplied Moodle commands are unavailable.'

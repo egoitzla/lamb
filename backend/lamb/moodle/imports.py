@@ -4,10 +4,7 @@ from .document_sources import digest, public_source, resolve_source, materialize
 from .documents import Download, session_scope
 from .html_document import LOSS_NOTICE
 from .import_store import ImportStore
-
-# A warning threshold, not a claim about a provider's context window. This name
-# anticipates the reference-document setting; 0.7 never truncates a document.
-REFERENCE_DOCUMENT_MAX_TOKENS = 24000
+from .destination import LEGACY, destination_for, in_library, require_library
 
 
 @dataclass
@@ -50,64 +47,76 @@ def same_import_account(binding, current):
 
 def load_receipt(runtime, import_id):
     receipt = store_for_runtime(runtime).get('receipts', import_id)
+    if not isinstance(receipt,dict) or receipt.get('import_id') != import_id:
+        raise PermissionError('Moodle receipt identity could not be verified')
     if not same_import_account(receipt['binding'], runtime.result_binding()):
         raise PermissionError('Import belongs to a different Moodle site or account')
     return receipt
 
 
+def visible_receipts(runtime, scope):
+    """Check current teaching rights once per course. One damaged record cannot hide others."""
+    permitted = {}
+    rows = []
+    binding = runtime.result_binding()
+    storage = store_for_runtime(runtime)
+    for key in storage.receipt_ids():
+        try:
+            receipt = storage.get('receipts',key)
+            if receipt['import_id'] != key or not same_import_account(receipt['binding'],binding):
+                continue
+            course = int(receipt['source']['course_id'])
+            row = public_receipt(receipt)
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
+            continue
+        if course not in permitted:
+            try:
+                scope.require_teacher(course)
+                permitted[course] = True
+            except PermissionError:
+                permitted[course] = False
+        if permitted[course]:
+            rows.append(row)
+    if runtime.result_binding() != binding:
+        raise PermissionError('Moodle connection changed while listing imports')
+    return rows
+
+
 def resolve(runtime, client, record, kind, params):
     if kind == 'refresh':
         receipt = load_receipt(runtime, params['import_id'])
+        require_library(runtime, receipt['destination'])
         if receipt['status'] != 'completed':
-            raise ValueError('The previous import is not complete. Check its recorded destination/job before starting a replacement.')
+            raise ValueError('The earlier import is not complete. Check its status first.')
         current, raw = resolve_source(client, record['base_url'], record['moodle_user_id'], runtime.context,
                                       receipt['source']['kind'], saved=receipt['source'])
         return current, raw, receipt['destination'], receipt
+    destination = destination_for(runtime, params)
     current, raw = resolve_source(client, record['base_url'], record['moodle_user_id'], runtime.context,
                                  kind, ref=params['source_ref'])
-    destination = {'single_file': params['single_file'], 'kb_id': params['kb_id']}
     return current, raw, destination, None
 
 
 def prepared(runtime, client, record, token, key, params):
-    source, raw, destination, previous = resolve(runtime, client, record, key.split('.')[1], params)
-    return prepared_source(runtime, record, token, key, params, source, raw, destination, previous)
+    source, raw, destination, earlier = resolve(runtime, client, record, key.split('.')[1], params)
+    return prepared_source(runtime, record, token, key, params, source, raw, destination, earlier)
 
 
-def prepared_source(runtime, record, token, key, params, source, raw, destination, previous=None):
-    from .ingestion import configuration
-    ingestion = configuration(params, single_file=destination['single_file'],
-        previous=(previous or {}).get('review', {}).get('ingestion'))
-    download, originals, losses = materialize(source, raw, record['base_url'], token, destination['single_file'])
-    source_hash = digest({name: digest(body) for name, body in sorted(originals.items())})
-    conversion_hash = digest(download.content)
-    text = download.content.decode('utf-8') if destination['single_file'] else None
-    # Explicit heuristic, independent of the AAC's own window.
-    tokens = (len(text.encode('utf-8')) + 2) // 3 if text is not None else None
+def prepared_source(runtime, record, token, key, params, source, raw, destination, earlier=None):
+    download, originals, losses = materialize(source, raw, record['base_url'], token)
     review = {'source': public_source(source), 'destination': destination,
         'filename': download.filename, 'bytes': len(download.content),
-        'source_hash': source_hash, 'converted_hash': conversion_hash,
+        'source_bytes': sum(map(len, originals.values())),
+        'source_hash': digest({name: digest(body) for name, body in sorted(originals.items())}),
+        'converted_hash': digest(download.content),
         'conversion_losses': losses, 'conversion_notice': LOSS_NOTICE,
         'hidden_chapters_skipped': source.get('hidden_chapters_skipped', 0),
-        'replacement_of': previous['import_id'] if previous else None}
-    if ingestion is not None:
-        from pathlib import PurePosixPath
-        from .documents import CONVERT_TYPES
-        review['ingestion'] = dict(ingestion, plugin_name='markitdown_ingest'
-            if PurePosixPath(download.filename).suffix.lower() in CONVERT_TYPES else 'simple_ingest')
-    if text is not None:
-        review.update(characters=len(text), estimated_tokens=tokens,
-            token_estimate_method='UTF-8 bytes / 3, rounded up; estimate, not the assistant model tokenizer',
-            reference_document_max_tokens=REFERENCE_DOCUMENT_MAX_TOKENS,
-            size_warning=('Large reference: use a knowledge base instead. Approving explicitly keeps the full document as single-file grounding; ensure the assistant model has enough context for this plus the conversation.'
-                          if tokens > REFERENCE_DOCUMENT_MAX_TOKENS else
-                          'The assistant model needs room for this document plus instructions and conversation.'))
+        'refresh_of': earlier['import_id'] if earlier else None}
     return {'review': review, 'scope': session_scope(runtime.context), 'binding': runtime.result_binding(),
         'key': key, 'params': params, 'source': source, 'destination': destination,
         'filename': download.filename, 'content_type': download.content_type,
         'content': ImportStore.encode(download.content),
-        'originals': {name: ImportStore.encode(body) for name, body in originals.items()},
-        'previous': {k: previous[k] for k in ('import_id', 'revision', 'result', 'destination')} if previous else None}
+        'earlier_item': earlier['result']['item_id'] if earlier else None}
 
 
 def prepare(runtime, client, record, token, key, params):
@@ -135,9 +144,6 @@ def confirm(runtime, client, record, token, key, params, review):
         raise PermissionError('Import command changed after review')
     fresh = prepared(runtime, client, record, token, key, params)
     expected = {k: v for k, v in review.items() if k not in {'review_id', 'expires_at'}}
-    if 'ingestion' not in expected:
-        # Pre-option pending approvals used the fixed 1000/100 defaults.
-        fresh['review'].pop('ingestion', None)
     if fresh['review'] != expected or fresh['binding'] != approved['binding']:
         raise PermissionError('Moodle source or destination changed after review; nothing imported. Review it again.')
     download = Download(fresh['filename'], store.decode(fresh['content']), fresh['content_type'])
@@ -174,7 +180,7 @@ def check(runtime, client, record, token, params):
         'metadata_changed': source['metadata_hash'] != receipt['source']['metadata_hash'],
         'content_hash_checked': False, 'content_changed': None}
     if params.get('verify_content'):
-        _, originals, _ = materialize(source, raw, record['base_url'], token, receipt['destination']['single_file'])
+        _, originals, _ = materialize(source, raw, record['base_url'], token)
         result.update(content_hash_checked=True,
                       content_changed=digest({n: digest(b) for n, b in sorted(originals.items())}) != receipt['review']['source_hash'])
     result['note'] = 'Metadata equality alone does not prove unchanged bytes. Use --verify-content to download and compare.'
@@ -182,10 +188,20 @@ def check(runtime, client, record, token, params):
 
 
 def public_receipt(receipt):
-    result = {k: receipt.get(k) for k in ('import_id', 'status', 'imported_at', 'revision', 'review', 'destination', 'result')}
-    if receipt.get('status') == 'completed' and receipt.get('destination', {}).get('kb_id'):
-        # The original upload response said processing/zero documents. It is
-        # historical transport data, not the current completed ingestion state.
-        result['result'] = dict(receipt.get('result', {}), status='completed', job_status='completed', message='Ingestion completed')
-        result['result'].pop('document_count', None)
+    result = {k: receipt.get(k) for k in ('import_id', 'status', 'imported_at', 'review', 'destination', 'result')}
+    result['course_id'] = receipt.get('source', {}).get('course_id')
+    state = receipt.get('status')
+    legacy = not in_library(receipt.get('destination') or {})
+    result['outcome'] = ('failed' if legacy and state != 'completed' else 'interrupted' if state == 'outcome_unknown'
+                         else 'running' if state == 'processing' else state)
+    result['can_continue'] = result['outcome'] == 'running'
+    if legacy:
+        result['note'] = LEGACY
+    elif result['can_continue']:
+        result['next_command'] = 'moodle import finish ' + receipt['import_id']
+    elif result['outcome'] == 'interrupted':
+        result['note'] = 'The reply was lost. Import the document again: the Library keeps one copy of the same file.'
+    elif state == 'completed':
+        library, item = receipt['destination']['library_id'], receipt['result']['item_id']
+        result['next_step'] = f'To let an assistant use it, add it to a Knowledge Base: kb add KB_ID {library} {item}'
     return result

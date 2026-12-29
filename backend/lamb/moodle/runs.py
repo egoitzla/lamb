@@ -9,11 +9,34 @@ import uuid
 from .storage import ensure_private
 from .results import ResultStore, TTL_SECONDS, summary
 from .forum_activity import TaskLimit, TaskCancelled
-from .forum_traversal import initial_state, advance, project, MAX_RUN_CALLS, MAX_STEPS
+from .forum_traversal import initial_state, advance, project, MAX_RUN_CALLS, MAX_STEPS, CURSOR_VERSION
 from .recovery_integrity import retention_record, validate_retention
 
 MAX_RUNS = 4
 MAX_RUN_BYTES = 8 * 1024 * 1024
+RESTART_NOTICE = ('The forum cursor format changed. Existing evidence is still available with current access. '
+                  'Start a new news check to continue with the new format.')
+
+
+NO_PROGRESS = (
+    "Course checks used the available time or requests before the forum search advanced. "
+    "Keep the same result ID and retry when Moodle responds faster, or start a smaller "
+    "news check with --course for each selected course and the same dates."
+)
+
+
+def _position(state):
+    """Compare traversal progress without retaining or hashing any source text."""
+    cursor = state['cursor'] or {}
+    return (state['initialized'], state['course_index'], state['forum_index'],
+            state['forums_seen'], state['discussions_seen'], len(state['snapshot']['posts']),
+            cursor.get('phase'), cursor.get('page'), cursor.get('verify_page'),
+            cursor.get('index'), cursor.get('post_index'))
+
+
+def needs_restart(run):
+    state = run['state']
+    return state.get('cursor_version') != CURSOR_VERSION and (not state['done'] or run['working'] is not None)
 
 
 class CheckpointError(RuntimeError):
@@ -97,7 +120,9 @@ class RunStore:
             items.append({'run_id': run['id'], 'result_id': run['last_result'],
                 'started_at': state['snapshot']['as_of'], 'finished': state['done'] and run['working'] is None,
                 'steps_used': state['steps'],
-                'continue_command': None if state['done'] and run['working'] is None else f"moodle continue {run['last_result']}"})
+                **({'notice': NO_PROGRESS} if state.get('stop_reason') == 'course_checks_only' else {}),
+                **({'restart_required': True,'notice':RESTART_NOTICE} if needs_restart(run) else {}),
+                'continue_command': None if needs_restart(run) or (state['done'] and run['working'] is None) else f"moodle continue {run['last_result']}"})
         return {'runs': sorted(items, key=lambda r: r['started_at'], reverse=True),
             'meaning': 'Private recent runs for this connection. Use these handles to recover after Stop or a lost response.'}
 
@@ -109,15 +134,16 @@ class RunStore:
                 if not prior.get('run'):
                     raise ValueError('This older result cannot be continued. Start a new news check.')
                 run = self.read(prior['run']['id'])
+                if needs_restart(run):
+                    raise ValueError(RESTART_NOTICE)
                 # Permission evidence from the current run is rechecked even for
                 # an idempotent retry, before returning any saved source excerpt.
                 from .scope import MoodleScope
                 from .forum_traversal import require_retained_access
                 if result_id in run['next_results']:
-                    require_retained_access(MoodleScope(client, owner_id), run['state'])
                     identity = run['next_results'][result_id]
-                    client.checkpoint()
                     snapshot = self.results.read(identity)
+                    require_retained_access(MoodleScope(client, owner_id), snapshot)
                     client.checkpoint()
                     return summary(identity, snapshot)
                 if result_id != run['last_result']:
@@ -151,6 +177,14 @@ class RunStore:
             # Count and persist requests before issuing them, including failures.
             # Requests spent on current-run access checks above count as well.
             state['calls'] += client.calls
+            # One atomic checkpoint immediately before each remote request records both
+            # the previous transition and the request charge. Local cursor transitions
+            # need no extra fsync. Publishing, pausing and Stop persist the final transition.
+            start_position = _position(state)
+            checked = False
+            def authorized():
+                nonlocal checked
+                checked = True
             def before_request():
                 if state['calls'] >= MAX_RUN_CALLS:
                     raise TaskLimit('run_request_limit')
@@ -158,13 +192,30 @@ class RunStore:
                 self.save(run)
             client.before_request = before_request
             try:
-                advance(client, owner_id, state, save=lambda: self.save(run), progress=progress)
+                advance(client, owner_id, state, progress=progress, authorized=authorized)
                 client.checkpoint()
             except TaskLimit as exc:
                 reason = str(exc)
                 if reason.startswith('run_') or reason == 'response_size_limit' or state['steps'] >= MAX_STEPS:
                     state['done'] = True
                     if not reason.startswith('run_') and reason != 'response_size_limit': reason = 'run_step_limit'
+                if not checked and state['initialized']:
+                    # No summary can leave while access checks are incomplete. Keep
+                    # the same private recovery handle for a fresh attempt.
+                    state['stop_reason'] = reason
+                    self.save(run)
+                    raise PermissionError('Could not verify access to every retained course. '
+                                          'Result withheld. Retry the current handle or start a smaller '
+                                          'check with --course for each selected course.') from None
+                if (checked and state['initialized'] and reason == 'request_or_time_limit'
+                        and not state['done'] and _position(state) == start_position):
+                    # Do not publish a second copy, spend another step on retry
+                    # or forget the calls already charged. Recheck all roles on
+                    # the next attempt, just as after a worker interruption.
+                    state['stop_reason'] = 'course_checks_only'
+                    self.save(run)
+                    client.checkpoint()
+                    raise ValueError(NO_PROGRESS) from None
             except TaskCancelled:
                 reason = None if state['done'] else 'interrupted'
                 if state['steps'] >= MAX_STEPS: state['done'] = True
@@ -183,7 +234,7 @@ class RunStore:
 
     def _snapshot(self, run, client, reason):
         snapshot = project(run['state'], client, reason)
-        snapshot['run'] = {'id': run['id'], 'step': run['state']['steps'],
+        snapshot['run'] = {'id': run['id'], 'step': run['state']['steps'], 'cursor_version':CURSOR_VERSION,
             'step_limit': MAX_STEPS, 'can_continue': not run['state']['done'],
             'expires_at': run['expires_at']}
         return snapshot

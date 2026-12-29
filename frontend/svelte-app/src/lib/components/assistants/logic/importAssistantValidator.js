@@ -1,7 +1,7 @@
 // importAssistantValidator.js — Pure validation for assistant import JSON
 // Extracted from AssistantForm.svelte handleFileSelect (Task Extra: SRP)
 
-import { isKbBasedRag, isSingleFileRag } from '$lib/utils/ragProcessorHelpers.js';
+import { isKbBasedRag } from '$lib/utils/ragProcessorHelpers.js';
 
 /**
  * @typedef {Object} ImportValidationResult
@@ -52,7 +52,7 @@ export function validateImportedAssistant(jsonContent, capabilities, modelExtrac
     validationLog.push('ℹ️ System capabilities loaded. Performing detailed checks...');
 
     // Validate required fields
-    const requiredFields = ['name', 'system_prompt', 'metadata'];
+    const requiredFields = ['name', 'system_prompt'];
     for (const field of requiredFields) {
         if (!(field in parsedData)) {
             validationLog.push(`❌ Missing required field: ${field}`);
@@ -64,8 +64,25 @@ export function validateImportedAssistant(jsonContent, capabilities, modelExtrac
     if (metadataStr && typeof metadataStr === 'string') {
         try {
             callbackData = JSON.parse(metadataStr);
+            if (!callbackData || typeof callbackData !== 'object' || Array.isArray(callbackData)) {
+                throw new Error('Expected an object for assistant metadata.');
+            }
+            if (Object.hasOwn(callbackData, 'model_role') &&
+                (!['default', 'fast'].includes(callbackData.model_role) ||
+                 Object.hasOwn(callbackData, 'connector') || Object.hasOwn(callbackData, 'llm'))) {
+                validationLog.push('❌ Use default or fast as the model role without a connector or model name.');
+            }
             validationLog.push('✅ Parsed metadata successfully.');
+            if (callbackData && Object.hasOwn(callbackData, 'temperature') &&
+                !['lowest', 'standard', 'high'].includes(callbackData.temperature)) {
+                validationLog.push('❌ Temperature must be lowest, standard or high.');
+            }
 
+            if (callbackData && Object.hasOwn(callbackData, 'attachment_limit_bytes') &&
+                (!Number.isInteger(callbackData.attachment_limit_bytes) || callbackData.attachment_limit_bytes < 1 ||
+                 callbackData.attachment_limit_bytes > 52428800)) {
+                validationLog.push('❌ Attachment limit must be a whole number between 1 and 52428800 bytes.');
+            }
             // Validate against capabilities
             if (callbackData.prompt_processor && !capabilities.prompt_processors?.includes(callbackData.prompt_processor)) {
                 validationLog.push(`⚠️ Invalid prompt_processor: ${callbackData.prompt_processor}. Available: ${capabilities.prompt_processors?.join(', ')}`);
@@ -85,11 +102,6 @@ export function validateImportedAssistant(jsonContent, capabilities, modelExtrac
             }
             if (callbackData.rag_processor && !capabilities.rag_processors?.includes(callbackData.rag_processor)) {
                 validationLog.push(`⚠️ Invalid rag_processor: ${callbackData.rag_processor}. Available: ${capabilities.rag_processors?.join(', ')}`);
-            }
-
-            // Specific checks based on rag_processor
-            if (isSingleFileRag(callbackData.rag_processor) && !callbackData.file_path) {
-                validationLog.push('❌ Missing file_path in metadata for single_file_rag processor.');
             }
         } catch (callbackError) {
             validationLog.push(`❌ Error parsing metadata JSON: ${callbackError instanceof Error ? callbackError.message : 'Unknown error'}`);

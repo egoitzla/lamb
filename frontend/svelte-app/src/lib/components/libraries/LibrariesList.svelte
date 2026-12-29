@@ -4,17 +4,22 @@
   and actions (create, share, delete). Emits 'view' event to parent.
 -->
 <script>
-    import { onMount, createEventDispatcher } from 'svelte';
+    import { teamMember, workspace } from '$lib/session/team';
+    import { onMount, onDestroy, createEventDispatcher } from 'svelte';
     import { getLibraries, deleteLibrary, toggleSharing } from '$lib/services/libraryService';
     import { _ } from '$lib/i18n';
+    import LibraryCleanup from './LibraryCleanup.svelte';
     import { user } from '$lib/stores/userStore';
     import { processListData } from '$lib/utils/listHelpers';
     import CreateLibraryModal from '$lib/components/modals/CreateLibraryModal.svelte';
     import ConfirmationModal from '$lib/components/modals/ConfirmationModal.svelte';
+    import { focusAfterRefresh } from '$lib/components/modals/modalFocus.js';
     import FilterBar from '$lib/components/common/FilterBar.svelte';
     import Pagination from '$lib/components/common/Pagination.svelte';
+    import { usedBy } from './usedBy.svelte.js';
 
     const dispatch = createEventDispatcher();
+    const uses = usedBy();
 
     // Data
     let libraries = $state([]);
@@ -22,6 +27,8 @@
     let loading = $state(true);
     let error = $state('');
     let successMessage = $state('');
+    /** @type {Array<{name: string, receipt?: number}>} */
+    let cleanups = $state([]);
 
     // Tabs
     let currentTab = $state('my');
@@ -41,17 +48,24 @@
     let deleteTarget = $state({ id: '', name: '' });
 
     // Refs
+    /** @type {{ open: (trigger?: HTMLElement) => Promise<void> }} */
     let createModal;
+    /** @type {HTMLButtonElement|undefined} */
+    let primaryButton = $state();
+    /** @type {HTMLElement|null} */
+    let deleteTrigger = $state(null);
 
     let ownedLibraries = $derived(libraries.filter(l => l.is_owner !== false));
     let sharedLibraries = $derived(libraries.filter(l => l.is_owner === false));
     let currentTabLibraries = $derived(currentTab === 'my' ? ownedLibraries : sharedLibraries);
 
-    onMount(async () => {
-        await loadLibraries();
-    });
+    let isMounted = true;
+    let loadId = 0;
+    onDestroy(() => { isMounted = false; });
+    onMount(() => { void loadLibraries(); });
 
     async function loadLibraries() {
+        const run = ++loadId;
         loading = true;
         error = '';
         try {
@@ -59,14 +73,16 @@
                 error = $_('libraries.loginRequired', { default: 'You must be logged in to view libraries.' });
                 return;
             }
-            libraries = await getLibraries();
+            const rows = await getLibraries();
+            if (!isMounted || run !== loadId) return;
+            libraries = rows;
             applyFiltersAndPagination();
         } catch (/** @type {unknown} */ err) {
-            console.error('Error loading libraries:', err);
+            if (!isMounted || run !== loadId) return;
             error = err instanceof Error ? err.message : 'Failed to load libraries';
             libraries = [];
         } finally {
-            loading = false;
+            if (isMounted && run === loadId) loading = false;
         }
     }
 
@@ -130,18 +146,26 @@
         await loadLibraries();
     }
 
-    function requestDelete(lib) {
+    /** @param {any} lib @param {HTMLElement} trigger */
+    function requestDelete(lib, trigger) {
+        deleteTrigger = trigger;
         deleteTarget = { id: lib.id, name: lib.name };
+        void uses.check(lib.id);
         showDeleteModal = true;
     }
 
     async function handleDeleteConfirm() {
         isDeleting = true;
         try {
-            await deleteLibrary(deleteTarget.id);
+            const result = await deleteLibrary(deleteTarget.id);
             showDeleteModal = false;
-            showSuccess($_('libraries.deleteSuccess', { default: `Library "${deleteTarget.name}" deleted.` }));
+            if (result?.cleanup_status === 'pending') {
+                cleanups.push({ name: deleteTarget.name, receipt: result.cleanup_receipt });
+            } else {
+                showSuccess($_('libraries.deleteSuccess', { default: `Library "${deleteTarget.name}" deleted.` }));
+            }
             await loadLibraries();
+            await focusAfterRefresh(() => primaryButton);
         } catch (/** @type {unknown} */ err) {
             error = err instanceof Error ? err.message : 'Delete failed';
         } finally {
@@ -174,6 +198,7 @@
 </script>
 
 <div class="bg-white shadow rounded-lg overflow-hidden">
+    <span hidden data-aac-resource="libraries" data-aac-id="" data-aac-tab=""></span>
     <div class="px-4 py-4 sm:px-6 flex items-center justify-between border-b border-gray-200">
         <div class="flex gap-4">
             <button
@@ -193,15 +218,19 @@
                 <span class="ml-1 text-xs text-gray-400">({sharedLibraries.length})</span>
             </button>
         </div>
-        <button
+        {#if !workspace?.support}<button
             type="button"
-            onclick={() => createModal.open()}
+            bind:this={primaryButton}
+            onclick={(event) => createModal.open(event.currentTarget)}
             class="inline-flex items-center px-3 py-2 text-sm font-medium text-white rounded-md shadow-sm bg-[#2271b3] hover:bg-[#195a91]"
         >
             + {$_('libraries.createNew', { default: 'New Library' })}
-        </button>
+        </button>{/if}
     </div>
 
+    {#each cleanups as entry (entry)}
+        <LibraryCleanup {...entry} dismiss={() => { cleanups = cleanups.filter(row => row !== entry); }} />
+    {/each}
     {#if successMessage}
         <div class="px-4 py-3 bg-green-50 border-b border-green-100 text-sm text-green-700" role="status">{successMessage}</div>
     {/if}
@@ -275,7 +304,9 @@
                             </td>
                             <td class="px-4 py-3 text-sm text-gray-500">{lib.item_count ?? ''}</td>
                             <td class="px-4 py-3">
-                                {#if currentTab === 'my'}
+                                {#if currentTab === 'my' && (teamMember || workspace?.support)}
+                                    {lib.is_shared ? $_('libraries.sharing.shared') : $_('libraries.sharing.private')}
+                                {:else if currentTab === 'my'}
                                     <button
                                         type="button"
                                         onclick={() => handleToggleSharing(lib)}
@@ -300,10 +331,10 @@
                                 >
                                     {$_('libraries.view', { default: 'View' })}
                                 </button>
-                                {#if currentTab === 'my'}
+                                {#if currentTab === 'my' && !workspace?.support}
                                     <button
                                         type="button"
-                                        onclick={() => requestDelete(lib)}
+                                        onclick={(event) => requestDelete(lib, event.currentTarget)}
                                         class="text-sm text-red-600 hover:text-red-900"
                                     >
                                         {$_('libraries.delete', { default: 'Delete' })}
@@ -327,10 +358,11 @@
 <CreateLibraryModal bind:this={createModal} on:created={handleCreated} />
 
 <ConfirmationModal
+    returnFocus={deleteTrigger}
     bind:isOpen={showDeleteModal}
     bind:isLoading={isDeleting}
     title={$_('libraries.deleteModal.title', { default: 'Delete Library' })}
-    message={$_('libraries.deleteModal.message', { default: `Are you sure you want to delete "${deleteTarget.name}"? All content will be permanently removed.` })}
+    message={`${$_('libraries.deleteModal.message', { values: { name: deleteTarget.name } })} ${uses.text($_)}`}
     confirmText={$_('libraries.deleteModal.confirm', { default: 'Delete' })}
     variant="danger"
     onconfirm={handleDeleteConfirm}

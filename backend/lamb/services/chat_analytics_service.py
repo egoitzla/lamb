@@ -1,805 +1,275 @@
+"""An assistant's anonymized activity in Creator, exports and LEGATUS.
+
+The LTI dashboard has a separate projection for a teacher reviewing their class.
+Keep author metadata out of the Creator queries, including analytics inputs.
 """
-Chat Analytics Service Layer
-Provides analytics and insights into chat conversations for learning assistants.
-
-This service queries BOTH databases for unified analytics:
-- Open WebUI database (OWI chats from end-users)
-- LAMB database (internal chats from creator interface)
-
-Features:
-- List chats for a specific assistant (unified view)
-- Get chat details with messages
-- Calculate usage statistics
-- Activity timeline
-
-Privacy:
-- Organization configuration determines if user data is anonymized (default: yes)
-- Chat content is always accessible to assistant owners
-
-Created: December 27, 2025
-Updated: December 29, 2025 - Added LAMB internal chat support
-"""
-
-from typing import Optional, Dict, Any, List, Tuple
+from contextlib import closing
 from datetime import datetime
 import json
-from lamb.owi_bridge.owi_database import OwiDatabaseManager
+from typing import NamedTuple
+
+from lamb import teacher_access
 from lamb.database_manager import LambDatabaseManager
 from lamb.logging_config import get_logger
+from lamb.native_chat import attachment_types, transcript
 
 logger = get_logger(__name__, component="SERVICE")
 
 
+class Source(NamedTuple):
+    table: str
+    where: str
+    params: tuple
+    title: str = "c.title"
+    actor: str = "c.user_id"  # Used only inside COUNT(DISTINCT ...).
+
+
+def _dates(condition, params, start, end, field="c.created_at"):
+    for operator, bound in ((">=", start), ("<=", end)):
+        if bound is not None:
+            condition += f" AND {field} {operator} ?"
+            params += (bound.timestamp(),)
+    return condition, params
+
+
+def _iso(value):
+    return datetime.fromtimestamp(value).isoformat() if isinstance(value, (int, float)) else str(value)
+
+
 class ChatAnalyticsService:
-    """Service for analyzing chat data from both OWI and LAMB internal chats"""
-    
     def __init__(self):
-        self.owi_db = OwiDatabaseManager()
         self.lamb_db = LambDatabaseManager()
-    
-    # Backward compatibility alias
+
+    def for_auth(self, auth):
+        """One request only. Never change the reader on a shared service."""
+        from copy import copy
+        scoped = copy(self)
+        scoped.reviewer = (auth.organization["id"], auth.user.get("user_email") or auth.user.get("email"),
+                           auth.user["id"], teacher_access.cutoff())
+        scoped.auth = auth
+        return scoped
+
+    def _activity_filter(self, whole_assistant=False):
+        if not getattr(self, "reviewer", None):
+            return "0", ()
+        p = self.lamb_db.table_prefix
+        condition = f"""EXISTS (SELECT 1 FROM {p}lti_activities a WHERE a.id=c.activity_id
+            AND a.organization_id=? AND a.status='active'"""
+        if whole_assistant:
+            return condition + ")", (self.reviewer[0],)
+        return condition + f" AND {teacher_access.teaching_filter(p)})", (*self.reviewer, self.reviewer[2])
+
+    def _sources(self, assistant_id, *, aggregate=False):
+        """One set of authorized predicates for every projection and saved reference."""
+        p = self.lamb_db.table_prefix
+        auth = getattr(self, "auth", None)
+        level = teacher_access.level(auth, int(assistant_id)) if auth else None
+        whole = level == "full" or (aggregate and level == "aggregate")
+        boundary, params = self._activity_filter(whole)
+        sources = {"activity": Source(f"{p}activity_chat_reports c",
+                                      f"c.assistant_id=? AND {boundary}", (assistant_id, *params))}
+        if whole or (not auth and getattr(self, "reviewer", None)):
+            sources["lamb_internal"] = Source(f"{p}lamb_chats c", "c.assistant_id=?", (assistant_id,))
+        if whole:
+            # One row per stored conversation. The key is evidence of origin,
+            # never a participant. Calling an assistant without history is a call only.
+            sources["api"] = Source(
+                f"{p}conversations c JOIN {p}access_keys k ON k.id=c.key_id",
+                """c.assistant_id=? AND k.organization_id=? AND k.origin='teacher'
+                   AND EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(c.chat) THEN c.chat END,
+                                                       '$.history.messages'))""",
+                (assistant_id, self.reviewer[0]), "'API conversation'", "NULL")
+        return sources
+
+    def can_read_references(self, assistant_id, references):
+        """Check exact sources in batches. Old named reports require fresh analysis."""
+        if not isinstance(references, list) or not getattr(self, "reviewer", None):
+            return False
+        sources = self._sources(assistant_id)
+        groups = {}
+        for ref in references:
+            if not isinstance(ref, dict) or ref.get("identified") or ref.get("originator"):
+                return False
+            source, chat_id = ref.get("source"), ref.get("chat_id")
+            if not isinstance(source, str) or source not in sources or not isinstance(chat_id, str) or not chat_id:
+                return False
+            groups.setdefault(source, set()).add(chat_id)
+        with closing(self.lamb_db.get_connection()) as db:
+            db.execute("BEGIN")
+            for source, keys in groups.items():
+                spec = sources[source]
+                ids = list(keys)
+                for start in range(0, len(ids), 400):
+                    batch = ids[start:start + 400]
+                    match = ",".join("?" for _ in batch)
+                    sql = f"SELECT c.id FROM {spec.table} WHERE {spec.where} AND c.id IN ({match})"
+                    if {row[0] for row in db.execute(sql, (*spec.params, *batch))} != set(batch):
+                        return False
+        return True
+
+    def analysis_inventory(self, assistant_id, start_date=None, end_date=None, limit=20):
+        """Bounded sample with uncapped counts. Distinguish an unavailable source from an empty one."""
+        candidates, source_status, totals = [], {}, {}
+        for name, spec in self._sources(assistant_id).items():
+            condition, params = _dates(spec.where, spec.params, start_date, end_date)
+            query = f"FROM {spec.table} WHERE {condition}"
+            try:
+                with closing(self.lamb_db.get_connection()) as connection:
+                    connection.execute("BEGIN")
+                    total = connection.execute(f"SELECT COUNT(*) {query}", params).fetchone()[0]
+                    rows = connection.execute(
+                        f"SELECT c.id, c.created_at {query} ORDER BY c.created_at DESC, c.id DESC LIMIT ?",
+                        (*params, limit)).fetchall()
+                candidates.extend({"id": row[0], "created_at": datetime.utcfromtimestamp(row[1]).isoformat()+"Z",
+                                   "source": name} for row in rows)
+                totals[name] = total
+                source_status[name] = "available"
+            except Exception:
+                source_status[name] = "unavailable"
+        if not totals:
+            return {"error": "All activity sources are unavailable"}
+        candidates.sort(key=lambda c: (c["created_at"], c["id"]), reverse=True)
+        return {"chats": candidates[:limit], "total": sum(totals.values()), "total_by_source": totals,
+                "source_status": source_status, "sources_complete": all(v == "available" for v in source_status.values())}
+
     @property
     def db(self):
-        return self.owi_db
-    
-    def get_chats_for_assistant(
-        self,
-        assistant_id: int,
-        start_date: Optional[datetime] = None,
-        end_date: Optional[datetime] = None,
-        user_id: Optional[str] = None,
-        search_content: Optional[str] = None,
-        page: int = 1,
-        per_page: int = 20,
-        anonymize_users: bool = True
-    ) -> Dict[str, Any]:
-        """
-        Get list of chats for a specific assistant with pagination and filters.
+        return self.lamb_db
 
-        Args:
-            assistant_id: LAMB assistant ID
-            start_date: Filter chats from this date
-            end_date: Filter chats until this date
-            user_id: Filter by specific user (OWI user_id)
-            search_content: Search for content in chat messages (supports SQLite wildcards % and _)
-            page: Page number (1-indexed)
-            per_page: Items per page
-            anonymize_users: If True, replace user identifiers with anonymous IDs
-
-        Returns:
-            Dict with chats list, total count, and pagination info
-        """
-        try:
-            model_pattern = f'lamb_assistant.{assistant_id}'
-            
-            # Build WHERE clause
-            where_clauses = ["EXISTS (SELECT 1 FROM json_each(c.chat, '$.models') AS chat_model WHERE chat_model.value = ?)"]
-            params = [model_pattern]
-
-            if start_date:
-                where_clauses.append("c.created_at >= ?")
-                params.append(start_date.timestamp())
-
-            if end_date:
-                where_clauses.append("c.created_at <= ?")
-                params.append(end_date.timestamp())
-
+    def chat_query(self, assistant_id, start_date=None, end_date=None, user_id=None,
+                   search_content=None, anonymize_users=True, *, source=None, aggregate=False):
+        """Apply filters before pagination. Legacy parameters cannot enable identification."""
+        pieces, params = [], []
+        for name, spec in self._sources(assistant_id, aggregate=aggregate).items():
+            if source and source != name:
+                continue
+            condition, args = _dates(spec.where, spec.params, start_date, end_date)
             if user_id:
-                where_clauses.append("c.user_id = ?")
-                params.append(user_id)
-
+                # A legacy user filter must never expand into the whole transcript set.
+                condition += " AND 0"
             if search_content:
-                # Search for content in chat messages using SQLite wildcards
-                where_clauses.append("c.chat LIKE ?")
-                params.append(f'%{search_content}%')
-            
-            where_sql = " AND ".join(where_clauses)
-            
-            # Count total
-            count_query = f"""
-                SELECT COUNT(*) 
-                FROM chat c
-                WHERE {where_sql}
-            """
-            count_result = self._execute_query(count_query, tuple(params), fetch_one=True)
-            total = count_result[0] if count_result else 0
-            
-            # Get paginated results
-            offset = (page - 1) * per_page
-            
-            query = f"""
-                SELECT 
-                    c.id,
-                    c.user_id,
-                    c.title,
-                    c.created_at,
-                    c.updated_at,
-                    c.chat,
-                    u.name as user_name,
-                    u.email as user_email
-                FROM chat c
-                LEFT JOIN user u ON c.user_id = u.id
-                WHERE {where_sql}
-                ORDER BY c.created_at DESC
-                LIMIT ? OFFSET ?
-            """
-            params.extend([per_page, offset])
-            
-            results = self._execute_query(query, tuple(params))
-            
-            # Process results
-            chats = []
-            user_anonymizer = {}
-            anon_counter = [0]  # Use list to allow mutation in nested function
-            
-            def get_anon_id(user_id: str) -> str:
-                if user_id not in user_anonymizer:
-                    anon_counter[0] += 1
-                    user_anonymizer[user_id] = f"User_{anon_counter[0]:03d}"
-                return user_anonymizer[user_id]
-            
-            for row in (results or []):
-                chat_id, user_id, title, created_at, updated_at, chat_json, user_name, user_email = row
-                
-                # Parse chat JSON to count messages
-                message_count = 0
-                try:
-                    chat_data = json.loads(chat_json) if chat_json else {}
-                    messages = chat_data.get("history", {}).get("messages", {})
-                    message_count = len(messages)
-                except (json.JSONDecodeError, TypeError):
-                    pass
-                
-                # Handle timestamps (may be datetime or int)
-                if isinstance(created_at, (int, float)):
-                    created_at_str = datetime.fromtimestamp(created_at).isoformat()
-                else:
-                    created_at_str = str(created_at)
-                    
-                if isinstance(updated_at, (int, float)):
-                    updated_at_str = datetime.fromtimestamp(updated_at).isoformat()
-                else:
-                    updated_at_str = str(updated_at)
-                
-                chat_summary = {
-                    "id": chat_id,
-                    "title": title or "Untitled Chat",
-                    "message_count": message_count,
-                    "created_at": created_at_str,
-                    "updated_at": updated_at_str,
-                    "source": "owi",  # Mark as OWI chat
-                }
-                
-                # Add user info - OWI chats are from end users, always anonymize
-                chat_summary["user_id"] = get_anon_id(user_id)
-                chat_summary["user_name"] = get_anon_id(user_id)
-                chat_summary["user_email"] = None
-                
-                chats.append(chat_summary)
-            
-            # Also get LAMB internal chats - creator users are never anonymized
-            lamb_chats = self._get_lamb_internal_chats(
-                assistant_id=assistant_id,
-                start_date=start_date,
-                end_date=end_date,
-                search_content=search_content,
-                anonymize_users=False,  # Creator users should not be anonymized
-                user_anonymizer=user_anonymizer,
-                anon_counter=anon_counter
-            )
-            
-            # Merge and sort by created_at (descending)
-            all_chats = chats + lamb_chats
-            all_chats.sort(key=lambda c: c.get("created_at", ""), reverse=True)
-            
-            # Update total to include both sources
-            total = total + len(lamb_chats)
-            
-            # Apply pagination to merged results
-            start_idx = (page - 1) * per_page
-            end_idx = start_idx + per_page
-            paginated_chats = all_chats[start_idx:end_idx]
-            
-            total_pages = (total + per_page - 1) // per_page if per_page > 0 else 0
-            
-            return {
-                "chats": paginated_chats,
-                "total": total,
-                "page": page,
-                "per_page": per_page,
-                "total_pages": total_pages
-            }
-            
-        except Exception as e:
-            logger.error(f"Error getting chats for assistant {assistant_id}: {e}")
-            return {
-                "chats": [],
-                "total": 0,
-                "page": page,
-                "per_page": per_page,
-                "total_pages": 0,
-                "error": str(e)
-            }
-    
-    def get_chat_detail(
-        self,
-        chat_id: str,
-        assistant_id: int,
-        anonymize_users: bool = True
-    ) -> Optional[Dict[str, Any]]:
-        """
-        Get detailed chat conversation with all messages.
+                # Search questions and answers, including discarded ones that the export keeps. Never
+                # instructions, file names or contents kept with an imported message.
+                condition += """ AND EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(c.chat) THEN c.chat END,
+                    '$.history.messages') m WHERE CASE WHEN m.type='object' AND json_extract(m.value,'$.role') IN ('user','assistant') THEN
+                      CASE json_type(m.value,'$.content')
+                        WHEN 'text' THEN json_extract(m.value,'$.content') LIKE ?
+                        WHEN 'array' THEN EXISTS (SELECT 1 FROM json_each(m.value,'$.content') part
+                          WHERE CASE WHEN part.type='object' THEN json_extract(part.value,'$.text') LIKE ? END)
+                      END END)"""
+                args += (f"%{search_content}%",) * 2
+            actor = spec.actor if aggregate else "NULL"
+            pieces.append(f"""SELECT c.id, {spec.title} AS title, c.created_at, c.updated_at, c.chat,
+                               {actor} AS actor, '{name}' AS source FROM {spec.table} WHERE {condition}""")
+            params.extend(args)
+        if not pieces:
+            return ("SELECT NULL AS id, NULL AS title, NULL AS created_at, NULL AS updated_at, "
+                    "NULL AS chat, NULL AS actor, NULL AS source WHERE 0"), []
+        return " UNION ALL ".join(pieces), params
 
-        Args:
-            chat_id: Chat ID (can be OWI or LAMB internal)
-            assistant_id: LAMB assistant ID (for verification)
-            anonymize_users: If True, replace user identifiers with anonymous ID
-
-        Returns:
-            Dict with chat details and messages, or None if not found
-        """
-        try:
-            # First try OWI database (external chats)
-            owi_result = self._get_owi_chat_detail(chat_id, assistant_id, anonymize_users)
-            if owi_result:
-                return owi_result
-
-            # If not found in OWI, try LAMB internal database
-            lamb_result = self._get_lamb_chat_detail(chat_id, assistant_id, anonymize_users)
-            if lamb_result:
-                return lamb_result
-
-            # Chat not found in either database
-            logger.warning(f"Chat {chat_id} not found in OWI or LAMB databases")
-            return None
-
-        except Exception as e:
-            logger.error(f"Error getting chat detail {chat_id}: {e}")
-            return None
-
-    def _get_owi_chat_detail(
-        self,
-        chat_id: str,
-        assistant_id: int,
-        anonymize_users: bool = True
-    ) -> Optional[Dict[str, Any]]:
-        """Get chat detail from OWI database"""
-        try:
-            model_pattern = f'lamb_assistant.{assistant_id}'
-
-            query = """
-                SELECT
-                    c.id,
-                    c.user_id,
-                    c.title,
-                    c.created_at,
-                    c.updated_at,
-                    c.chat,
-                    u.name as user_name,
-                    u.email as user_email
-                FROM chat c
-                LEFT JOIN user u ON c.user_id = u.id
-                WHERE c.id = ? AND EXISTS (SELECT 1 FROM json_each(c.chat, '$.models') AS chat_model WHERE chat_model.value = ?)
-            """
-
-            result = self._execute_query(query, (chat_id, model_pattern), fetch_one=True)
-
-            if not result:
-                return None
-
-            chat_id, user_id, title, created_at, updated_at, chat_json, user_name, user_email = result
-
-            # Parse chat JSON
-            messages = []
+    def get_chats_for_assistant(self, assistant_id, start_date=None, end_date=None, user_id=None,
+                                search_content=None, page=1, per_page=20, anonymize_users=True, *, source=None):
+        sql, params = self.chat_query(assistant_id, start_date, end_date, user_id, search_content, source=source)
+        total = self._execute_query(f"SELECT COUNT(*) FROM ({sql})", tuple(params), fetch_one=True)[0]
+        rows = self._execute_query(
+            f"SELECT * FROM ({sql}) ORDER BY created_at DESC, id DESC, source LIMIT ? OFFSET ?",
+            (*params, per_page, (page - 1) * per_page))
+        chats = []
+        for cid, title, created, updated, raw, _, origin in rows:
             try:
-                chat_data = json.loads(chat_json) if chat_json else {}
-                raw_messages = chat_data.get("history", {}).get("messages", {})
+                count = len(json.loads(raw or '{}').get("history", {}).get("messages", {}))
+            except (ValueError, TypeError, AttributeError):
+                count = 0
+            chats.append({"id": cid, "title": title or "Untitled Chat", "message_count": count,
+                          "created_at": _iso(created), "updated_at": _iso(updated), "source": origin,
+                          "user_id": None, "user_name": None, "user_email": None})
+        return {"chats": chats, "total": total, "page": page, "per_page": per_page,
+                "total_pages": (total + per_page - 1) // per_page}
 
-                # Convert message dict to sorted list
-                for msg_id, msg_data in raw_messages.items():
-                    timestamp = msg_data.get("timestamp")
-                    if isinstance(timestamp, (int, float)):
-                        timestamp_str = datetime.fromtimestamp(timestamp).isoformat()
-                    else:
-                        timestamp_str = str(timestamp) if timestamp else None
-
-                    messages.append({
-                        "id": msg_id,
-                        "role": msg_data.get("role", "unknown"),
-                        "content": msg_data.get("content", ""),
-                        "timestamp": timestamp_str
-                    })
-
-                # Sort by timestamp
-                messages.sort(key=lambda m: m.get("timestamp") or "")
-
-            except (json.JSONDecodeError, TypeError) as e:
-                logger.warning(f"Error parsing OWI chat JSON for {chat_id}: {e}")
-
-            # Handle timestamps
-            if isinstance(created_at, (int, float)):
-                created_at_str = datetime.fromtimestamp(created_at).isoformat()
-            else:
-                created_at_str = str(created_at)
-
-            if isinstance(updated_at, (int, float)):
-                updated_at_str = datetime.fromtimestamp(updated_at).isoformat()
-            else:
-                updated_at_str = str(updated_at)
-
-            # Build user info - for OWI chats (end users/LTI users), always anonymize
-            user_info = {
-                "id": "User_001",
-                "name": "User_001",
-                "email": None
-            }
-
-            return {
-                "id": chat_id,
-                "title": title or "Untitled Chat",
-                "user": user_info,
-                "created_at": created_at_str,
-                "updated_at": updated_at_str,
-                "messages": messages
-            }
-
-        except Exception as e:
-            logger.error(f"Error getting OWI chat detail {chat_id}: {e}")
+    def get_chat_detail(self, chat_id, assistant_id, anonymize_users=True, *, source=None):
+        """Never resolve a conversation id against a different origin."""
+        matches = []
+        for name, spec in self._sources(assistant_id).items():
+            if source and name != source:
+                continue
+            row = self._execute_query(
+                f"SELECT {spec.title}, c.created_at, c.updated_at, c.chat FROM {spec.table} "
+                f"WHERE {spec.where} AND c.id=?", (*spec.params, chat_id), fetch_one=True)
+            if row:
+                matches.append((name, row))
+        if len(matches) != 1:
             return None
-
-    def _get_lamb_chat_detail(
-        self,
-        chat_id: str,
-        assistant_id: int,
-        anonymize_users: bool = True
-    ) -> Optional[Dict[str, Any]]:
-        """Get chat detail from LAMB internal database"""
+        origin, (title, created, updated, raw) = matches[0]
+        attachments = attachment_types(self._execute_query, self.lamb_db.table_prefix, chat_id) if origin == "activity" else None
         try:
-            # Get chat from LAMB database
-            chat = self.lamb_db.get_lamb_chat(chat_id)
-            if not chat:
-                return None
+            messages = transcript(json.loads(raw or "{}"), attachments=attachments, iso=True)
+        except (ValueError, TypeError):
+            logger.warning("Unable to parse stored conversation")
+            return None
+        return {"id": chat_id, "title": title or "Untitled Chat", "source": origin,
+                "user": {"id": None, "name": None, "email": None}, "created_at": _iso(created),
+                "updated_at": _iso(updated), "messages": messages}
 
-            # Verify it belongs to the requested assistant
-            if chat.get("assistant_id") != assistant_id:
-                logger.warning(f"Chat {chat_id} does not belong to assistant {assistant_id}")
-                return None
+    def _api_counts(self, assistant_id, start_date, end_date):
+        """Calls are events. A saved chat with three turns is still one conversation."""
+        p = self.lamb_db.table_prefix
+        condition, args = _dates(
+            """l.assistant_id=? AND k.origin='teacher' AND k.organization_id=? AND l.organization_id=?
+               AND l.kind='chat' AND l.outcome!='refused'""",
+            (assistant_id, self.reviewer[0], self.reviewer[0]), start_date, end_date, "l.started_at")
+        return self._execute_query(
+            f"""SELECT COUNT(*), COUNT(*) FILTER (WHERE l.conversation_id IS NULL)
+                FROM {p}call_log l JOIN {p}access_keys k ON k.id=l.key_id WHERE {condition}""",
+            args, fetch_one=True)
 
-            # Get user info
-            user_id = chat.get("user_id")
-            creator_user = self.lamb_db.get_creator_user_by_id(user_id) if user_id else None
+    def get_assistant_stats(self, assistant_id, start_date=None, end_date=None, *, source=None):
+        sql, params = self.chat_query(assistant_id, start_date, end_date, source=source, aggregate=True)
+        rows = self._execute_query(
+            f"""SELECT source, COUNT(*), COUNT(DISTINCT actor),
+                SUM((SELECT COUNT(*) FROM json_each(CASE WHEN json_valid(chat) THEN chat END,
+                                                   '$.history.messages')))
+                FROM ({sql}) GROUP BY source""", tuple(params))
+        totals = {name: n for name, n, _, _ in rows}
+        count = sum(totals.values())
+        messages = sum(row[3] for row in rows)
+        calls = unsaved = 0
+        if source in (None, "api") and "api" in self._sources(assistant_id, aggregate=True):
+            calls, unsaved = self._api_counts(assistant_id, start_date, end_date)
+        return {
+            "assistant_id": assistant_id,
+            "period": {"start": start_date.isoformat() if start_date else None,
+                       "end": end_date.isoformat() if end_date else None},
+            "stats": {"total_chats": count, "unique_users": sum(row[2] for row in rows),
+                      "total_messages": messages, "avg_messages_per_chat": round(messages / count, 1) if count else 0,
+                      "owi_chats": totals.get("activity", 0), "lamb_internal_chats": totals.get("lamb_internal", 0),
+                      "api_chats": totals.get("api", 0), "api_calls": calls, "api_calls_without_history": unsaved},
+        }
 
-            # Parse messages from chat JSON
-            messages = []
+    def get_assistant_timeline(self, assistant_id, period="day", start_date=None, end_date=None, *, source=None):
+        sql, params = self.chat_query(assistant_id, start_date, end_date, source=source, aggregate=True)
+        key = {"month": "%Y-%m", "week": "%Y-%W"}.get(period, "%Y-%m-%d")
+        rows = self._execute_query(
+            f"""SELECT created_at, (SELECT COUNT(*) FROM json_each(CASE WHEN json_valid(chat) THEN chat END,
+                                                                 '$.history.messages')) FROM ({sql})""",
+            tuple(params))
+        timeline = {}
+        for created, messages in rows:
             try:
-                chat_data = chat.get("chat", {})
-                raw_messages = chat_data.get("history", {}).get("messages", {})
+                day = datetime.fromisoformat(_iso(created).replace("Z", "+00:00")).strftime(key)
+            except (TypeError, ValueError, OverflowError, OSError):
+                continue
+            entry = timeline.setdefault(day, {"date": day, "chat_count": 0, "message_count": 0})
+            entry["chat_count"] += 1
+            entry["message_count"] += messages
+        return {"assistant_id": assistant_id, "period": period, "data": [timeline[d] for d in sorted(timeline)]}
 
-                # Convert message dict to sorted list
-                for msg_id, msg_data in raw_messages.items():
-                    timestamp = msg_data.get("timestamp")
-                    if isinstance(timestamp, (int, float)):
-                        timestamp_str = datetime.fromtimestamp(timestamp).isoformat()
-                    else:
-                        timestamp_str = str(timestamp) if timestamp else None
+    def get_unique_models(self):
+        boundary, params = self._activity_filter()
+        query = f"""SELECT DISTINCT 'lamb_assistant.' || c.assistant_id
+                    FROM {self.lamb_db.table_prefix}activity_chat_reports c WHERE {boundary}"""
+        return [row[0] for row in self._execute_query(query, params)]
 
-                    messages.append({
-                        "id": msg_id,
-                        "role": msg_data.get("role", "unknown"),
-                        "content": msg_data.get("content", ""),
-                        "timestamp": timestamp_str
-                    })
-
-                # Sort by timestamp
-                messages.sort(key=lambda m: m.get("timestamp") or "")
-
-            except (json.JSONDecodeError, TypeError) as e:
-                logger.warning(f"Error parsing LAMB chat JSON for {chat_id}: {e}")
-
-            # Handle timestamps
-            created_at = chat.get("created_at")
-            updated_at = chat.get("updated_at")
-
-            if isinstance(created_at, (int, float)):
-                created_at_str = datetime.fromtimestamp(created_at).isoformat()
-            else:
-                created_at_str = str(created_at)
-
-            if isinstance(updated_at, (int, float)):
-                updated_at_str = datetime.fromtimestamp(updated_at).isoformat()
-            else:
-                updated_at_str = str(updated_at)
-
-            # Build user info - for LAMB internal chats (creator users), show real info by default
-            # Only anonymize if explicitly configured to do so
-            if anonymize_users:
-                user_info = {
-                    "id": f"Creator_{user_id}",
-                    "name": f"Creator_{user_id}",
-                    "email": None
-                }
-            else:
-                user_info = {
-                    "id": str(user_id),
-                    "name": creator_user.get("user_name", "Creator") if creator_user else "Creator",
-                    "email": creator_user.get("user_email") if creator_user else None
-                }
-
-            return {
-                "id": chat_id,
-                "title": chat.get("title", "Untitled Chat"),
-                "user": user_info,
-                "created_at": created_at_str,
-                "updated_at": updated_at_str,
-                "messages": messages
-            }
-
-        except Exception as e:
-            logger.error(f"Error getting LAMB chat detail {chat_id}: {e}")
-            return None
-    
-    def get_assistant_stats(
-        self,
-        assistant_id: int,
-        start_date: Optional[datetime] = None,
-        end_date: Optional[datetime] = None
-    ) -> Dict[str, Any]:
-        """
-        Get usage statistics for an assistant.
-        
-        Args:
-            assistant_id: LAMB assistant ID
-            start_date: Stats from this date
-            end_date: Stats until this date
-            
-        Returns:
-            Dict with statistics
-        """
-        try:
-            model_pattern = f'lamb_assistant.{assistant_id}'
-            
-            # Build WHERE clause
-            where_clauses = ["EXISTS (SELECT 1 FROM json_each(c.chat, '$.models') AS chat_model WHERE chat_model.value = ?)"]
-            params = [model_pattern]
-            
-            if start_date:
-                where_clauses.append("c.created_at >= ?")
-                params.append(start_date.timestamp())
-            
-            if end_date:
-                where_clauses.append("c.created_at <= ?")
-                params.append(end_date.timestamp())
-            
-            where_sql = " AND ".join(where_clauses)
-            
-            # Get basic stats
-            stats_query = f"""
-                SELECT 
-                    COUNT(*) as chat_count,
-                    COUNT(DISTINCT c.user_id) as unique_users
-                FROM chat c
-                WHERE {where_sql}
-            """
-            
-            stats_result = self._execute_query(stats_query, tuple(params), fetch_one=True)
-            
-            chat_count = stats_result[0] if stats_result else 0
-            unique_users = stats_result[1] if stats_result else 0
-            
-            # Get all chats to count messages (SQLite JSON functions are limited)
-            chats_query = f"""
-                SELECT c.chat
-                FROM chat c
-                WHERE {where_sql}
-            """
-            
-            chats_result = self._execute_query(chats_query, tuple(params))
-            
-            total_messages = 0
-            for row in (chats_result or []):
-                try:
-                    chat_data = json.loads(row[0]) if row[0] else {}
-                    messages = chat_data.get("history", {}).get("messages", {})
-                    total_messages += len(messages)
-                except (json.JSONDecodeError, TypeError):
-                    pass
-            
-            # Also get LAMB internal chat stats
-            lamb_chats = self._get_lamb_internal_chats(
-                assistant_id=assistant_id,
-                start_date=start_date,
-                end_date=end_date,
-                anonymize_users=False
-            )
-            
-            lamb_chat_count = len(lamb_chats)
-            lamb_unique_users = len(set(c.get("user_id") for c in lamb_chats if c.get("user_id")))
-            lamb_messages = sum(c.get("message_count", 0) for c in lamb_chats)
-            
-            # Combine stats
-            total_chat_count = chat_count + lamb_chat_count
-            # Note: unique_users might overlap, but we count separately for simplicity
-            total_unique_users = unique_users + lamb_unique_users  
-            total_all_messages = total_messages + lamb_messages
-            
-            avg_messages = total_all_messages / total_chat_count if total_chat_count > 0 else 0
-            
-            # Build period info
-            period = {
-                "start": start_date.isoformat() if start_date else None,
-                "end": end_date.isoformat() if end_date else None
-            }
-            
-            return {
-                "assistant_id": assistant_id,
-                "period": period,
-                "stats": {
-                    "total_chats": total_chat_count,
-                    "unique_users": total_unique_users,
-                    "total_messages": total_all_messages,
-                    "avg_messages_per_chat": round(avg_messages, 1),
-                    # Breakdown by source
-                    "owi_chats": chat_count,
-                    "lamb_internal_chats": lamb_chat_count
-                }
-            }
-            
-        except Exception as e:
-            logger.error(f"Error getting stats for assistant {assistant_id}: {e}")
-            return {
-                "assistant_id": assistant_id,
-                "period": {"start": None, "end": None},
-                "stats": {
-                    "total_chats": 0,
-                    "unique_users": 0,
-                    "total_messages": 0,
-                    "avg_messages_per_chat": 0
-                },
-                "error": str(e)
-            }
-    
-    def get_assistant_timeline(
-        self,
-        assistant_id: int,
-        period: str = "day",
-        start_date: Optional[datetime] = None,
-        end_date: Optional[datetime] = None
-    ) -> Dict[str, Any]:
-        """
-        Get chat activity timeline for an assistant.
-        
-        Args:
-            assistant_id: LAMB assistant ID
-            period: Aggregation period - "day", "week", or "month"
-            start_date: Timeline from this date
-            end_date: Timeline until this date
-            
-        Returns:
-            Dict with timeline data points
-        """
-        try:
-            model_pattern = f'lamb_assistant.{assistant_id}'
-            
-            # Build WHERE clause
-            where_clauses = ["EXISTS (SELECT 1 FROM json_each(c.chat, '$.models') AS chat_model WHERE chat_model.value = ?)"]
-            params = [model_pattern]
-            
-            if start_date:
-                where_clauses.append("c.created_at >= ?")
-                params.append(start_date.timestamp())
-            
-            if end_date:
-                where_clauses.append("c.created_at <= ?")
-                params.append(end_date.timestamp())
-            
-            where_sql = " AND ".join(where_clauses)
-            
-            # Determine date format based on period
-            if period == "month":
-                date_format = "%Y-%m"
-            elif period == "week":
-                date_format = "%Y-%W"  # Year and week number
-            else:  # day
-                date_format = "%Y-%m-%d"
-            
-            # Get chats with their dates
-            query = f"""
-                SELECT 
-                    c.created_at,
-                    c.chat
-                FROM chat c
-                WHERE {where_sql}
-                ORDER BY c.created_at ASC
-            """
-            
-            results = self._execute_query(query, tuple(params))
-            
-            # Aggregate by period
-            timeline_data = {}
-            
-            for row in (results or []):
-                created_at, chat_json = row
-                
-                # Convert timestamp to date string
-                if isinstance(created_at, (int, float)):
-                    dt = datetime.fromtimestamp(created_at)
-                else:
-                    try:
-                        dt = datetime.fromisoformat(str(created_at).replace('Z', '+00:00'))
-                    except ValueError:
-                        continue
-                
-                date_key = dt.strftime(date_format)
-                
-                # Count messages
-                message_count = 0
-                try:
-                    chat_data = json.loads(chat_json) if chat_json else {}
-                    messages = chat_data.get("history", {}).get("messages", {})
-                    message_count = len(messages)
-                except (json.JSONDecodeError, TypeError):
-                    pass
-                
-                if date_key not in timeline_data:
-                    timeline_data[date_key] = {"chat_count": 0, "message_count": 0}
-                
-                timeline_data[date_key]["chat_count"] += 1
-                timeline_data[date_key]["message_count"] += message_count
-            
-            # Convert to list
-            data = [
-                {
-                    "date": date_key,
-                    "chat_count": values["chat_count"],
-                    "message_count": values["message_count"]
-                }
-                for date_key, values in sorted(timeline_data.items())
-            ]
-            
-            return {
-                "assistant_id": assistant_id,
-                "period": period,
-                "data": data
-            }
-            
-        except Exception as e:
-            logger.error(f"Error getting timeline for assistant {assistant_id}: {e}")
-            return {
-                "assistant_id": assistant_id,
-                "period": period,
-                "data": [],
-                "error": str(e)
-            }
-    
-    def get_unique_models(self) -> List[str]:
-        """
-        Get list of unique models (assistants) that have been used in chats.
-        Inspired by openwebui-db-inspect functionality.
-        
-        Returns:
-            List of model identifiers
-        """
-        try:
-            # SQLite JSON functions to extract models array
-            query = """
-                SELECT DISTINCT value as model 
-                FROM chat, json_each(json_extract(chat, '$.models'))
-                WHERE value LIKE 'lamb_assistant.%'
-            """
-            
-            results = self._execute_query(query, ())
-            
-            return [row[0] for row in (results or [])]
-            
-        except Exception as e:
-            logger.error(f"Error getting unique models: {e}")
-            return []
-    
-    def _get_lamb_internal_chats(
-        self,
-        assistant_id: int,
-        start_date: Optional[datetime] = None,
-        end_date: Optional[datetime] = None,
-        search_content: Optional[str] = None,
-        anonymize_users: bool = True,
-        user_anonymizer: dict = None,
-        anon_counter: list = None
-    ) -> List[Dict[str, Any]]:
-        """
-        Get LAMB internal chats for an assistant.
-        These are chats from the Creator Interface chat tab.
-
-        Args:
-            assistant_id: LAMB assistant ID
-            start_date: Filter from date
-            end_date: Filter until date
-            search_content: Search for content in chat messages
-            anonymize_users: Whether to anonymize user info
-            user_anonymizer: Shared anonymizer dict for consistent IDs
-            anon_counter: Shared counter for anonymization
-
-        Returns:
-            List of chat summaries with source='lamb_internal'
-        """
-        if user_anonymizer is None:
-            user_anonymizer = {}
-        if anon_counter is None:
-            anon_counter = [0]
-        
-        def get_anon_id(user_id: str) -> str:
-            user_key = f"lamb_{user_id}"
-            if user_key not in user_anonymizer:
-                anon_counter[0] += 1
-                user_anonymizer[user_key] = f"Creator_{anon_counter[0]:03d}"
-            return user_anonymizer[user_key]
-        
-        try:
-            # Convert datetime to timestamp
-            start_ts = int(start_date.timestamp()) if start_date else None
-            end_ts = int(end_date.timestamp()) if end_date else None
-            
-            # Use the LAMB database manager method
-            lamb_chats = self.lamb_db.get_lamb_chats_for_assistant_analytics(
-                assistant_id=assistant_id,
-                start_date=start_ts,
-                end_date=end_ts,
-                search_content=search_content,
-                limit=100,  # Get all for merging
-                offset=0
-            )
-            
-            result = []
-            for chat in lamb_chats:
-                # Format timestamps
-                created_at = chat.get("created_at")
-                updated_at = chat.get("updated_at")
-                
-                if isinstance(created_at, (int, float)):
-                    created_at_str = datetime.fromtimestamp(created_at).isoformat()
-                else:
-                    created_at_str = str(created_at) if created_at else ""
-                
-                if isinstance(updated_at, (int, float)):
-                    updated_at_str = datetime.fromtimestamp(updated_at).isoformat()
-                else:
-                    updated_at_str = str(updated_at) if updated_at else ""
-                
-                user_id = str(chat.get("user_id", ""))
-                
-                chat_summary = {
-                    "id": chat.get("id"),
-                    "title": chat.get("title") or "Untitled Chat",
-                    "message_count": chat.get("message_count", 0),
-                    "created_at": created_at_str,
-                    "updated_at": updated_at_str,
-                    "source": "lamb_internal",
-                }
-                
-                # Add user info
-                if anonymize_users:
-                    chat_summary["user_id"] = get_anon_id(user_id)
-                    chat_summary["user_name"] = get_anon_id(user_id)
-                    chat_summary["user_email"] = None
-                else:
-                    chat_summary["user_id"] = user_id
-                    chat_summary["user_name"] = chat.get("user_name") or "Creator"
-                    chat_summary["user_email"] = chat.get("user_email")
-                
-                result.append(chat_summary)
-            
-            logger.debug(f"Found {len(result)} LAMB internal chats for assistant {assistant_id}")
-            return result
-            
-        except Exception as e:
-            logger.error(f"Error getting LAMB internal chats for assistant {assistant_id}: {e}")
-            return []
-    
-    def _execute_query(
-        self, 
-        query: str, 
-        params: tuple = (), 
-        fetch_one: bool = False
-    ) -> Optional[Any]:
-        """Execute a query using the OWI database manager"""
-        return self.db.execute_query(query, params, fetch_one=fetch_one)
-
+    def _execute_query(self, query, params=(), fetch_one=False):
+        with closing(self.lamb_db.get_connection()) as db:
+            rows = db.execute(query, params)
+            return rows.fetchone() if fetch_one else rows.fetchall()

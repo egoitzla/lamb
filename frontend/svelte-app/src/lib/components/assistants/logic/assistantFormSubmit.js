@@ -4,7 +4,8 @@
  * Extracted from AssistantForm.svelte to enable isolated testing.
  */
 
-import { isKbBasedRag, isSingleFileRag, isRubricRag } from '$lib/utils/ragProcessorHelpers.js';
+import { modelSelection } from './modelChoice.js';
+import { isKbBasedRag, isRubricRag } from '$lib/utils/ragProcessorHelpers.js';
 
 /**
  * Validates form data before submission.
@@ -34,7 +35,7 @@ function ruleInputs(metadata, template, collections) {
 	}
 	meta = meta && typeof meta === 'object' ? meta : {};
 	return JSON.stringify([meta.prompt_processor || 'simple_augment', meta.rag_processor || 'no_rag', template || '',
-		(collections || '').trim(), meta.file_path || '', String(meta.rubric_id || '')]);
+		(collections || '').trim(), String(meta.rubric_id || '')]);
 }
 
 /** @param {Record<string, any>} form */
@@ -47,10 +48,7 @@ function ragConfigChanged(form) {
 
 /** @type {Record<string, string>} */
 const RAG_NAMES = {
-	simple_rag: 'Simple RAG',
 	context_aware_rag: 'Context-aware RAG',
-	hierarchical_rag: 'Hierarchical RAG',
-	single_file_rag: 'Single file RAG',
 	rubric_rag: 'Rubric RAG'
 };
 
@@ -71,11 +69,18 @@ export function ragConfigErrors(form) {
 	}
 	const name = RAG_NAMES[rag];
 	if (!name) return [];
+	if (isRubricRag(rag)) {
+		// LAMB adds the rubric at the end of the system prompt. An assistant saved the earlier way keeps its template (#577).
+		const saved = form.formState === 'edit' ? form.initialAssistantData : null;
+		const earlier = !!saved && template === (saved.prompt_template || '') && template.includes('{context}') && template.includes('{user_input}');
+		return ['', '{user_input}'].includes(template.trim()) || earlier
+			? []
+			: ["A rubric assistant's prompt template is {user_input} and nothing else: LAMB adds the rubric at the end of the system prompt. Put the assignment and every other instruction in the system prompt."];
+	}
 	const errors = [];
 	if (!template.includes('{user_input}')) errors.push(`${name} needs {user_input} in the prompt template, where the student's message goes.`);
 	if (!template.includes('{context}')) errors.push(`${name} needs {context} in the prompt template, where the retrieved content goes.`);
 	if (isKbBasedRag(rag) && !(form.selectedKnowledgeBases || []).length) errors.push(`${name} needs at least one knowledge base.`);
-	if (isSingleFileRag(rag) && !form.selectedFilePath) errors.push('Single file RAG needs a file.');
 	return errors;
 }
 
@@ -85,17 +90,22 @@ export function ragConfigErrors(form) {
  * @returns {Record<string, any>}
  */
 export function buildAssistantPayload(form) {
+	/** @type {Record<string, any>} */
 	const metadataObj = {
 		prompt_processor: form.selectedPromptProcessor,
-		connector: form.selectedConnector,
-		llm: form.selectedLlm,
+		...modelSelection(form),
 		rag_processor: form.selectedRagProcessor,
-		file_path: isSingleFileRag(form.selectedRagProcessor) ? form.selectedFilePath : '',
+		file_path: '',
+		// The server keeps a saved one that the request does not mention.
+		fixed_document: form.fixedDocument || null,
 		capabilities: {
 			vision: form.visionEnabled,
-			image_generation: form.imageGenerationEnabled
+			retrieved_images: form.visionEnabled && form.retrievedImages === true && form.selectedRagProcessor === 'context_aware_rag',
 		}
 	};
+	if (form.temperature && form.temperature !== 'standard') metadataObj.temperature = form.temperature;
+	if (form.attachmentLimit != null) metadataObj.attachment_limit_bytes = Math.round(form.attachmentLimit * 1048576);
+	if (form.promptFilters != null) metadataObj.prompt_filters = form.promptFilters;
 
 	if (isRubricRag(form.selectedRagProcessor)) {
 		metadataObj.rubric_id = form.selectedRubricId;
@@ -103,6 +113,9 @@ export function buildAssistantPayload(form) {
 	}
 
 	return {
+		// Avoid overwriting a pause made elsewhere during an unrelated edit.
+		...(typeof form.enabled === 'boolean' && form.enabled !== (form.initialAssistantData?.enabled !== false)
+			? { enabled: form.enabled } : {}),
 		name: form.name.trim(),
 		description: form.description,
 		system_prompt: form.system_prompt,

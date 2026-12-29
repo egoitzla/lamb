@@ -116,6 +116,36 @@ class ScenarioStore:
         return self.get(key)['id'] if key else None
 
 
+def adopt_created(agent, action_key, result):
+    """A learning scenario created in a conversation becomes that conversation's scenario.
+    Only the selection changes here; apply_scenario gives the saved text to the model at the next turn."""
+    data = getattr(result, 'data', None)
+    state = getattr(agent, 'skill_state', None)
+    if (action_key != 'learning-scenario.create' or not getattr(result, 'success', False) or state is None
+            or not isinstance(data, dict) or not data.get('id')):
+        return
+    state['learning_scenario_id'] = data['id']
+    data['selected_for_this_conversation'] = True
+
+
+async def current_selection(agent, action_key, result):
+    """"learning-scenario selected current" reads the saved session, which the running turn has not
+    saved yet. A scenario created in this turn is already the selection (adopt_created): report it."""
+    data = getattr(result, 'data', None)
+    state = getattr(agent, 'skill_state', None)
+    if (action_key != 'learning-scenario.selected' or not getattr(result, 'success', False) or state is None
+            or not isinstance(data, dict) or data.get('conversation') != 'current'):
+        return
+    key = state.get('learning_scenario_id')
+    if key == data.get('scenario_id'):
+        return
+    item = None
+    if key:
+        read = await agent.shell.execute('lamb learning-scenario get ' + str(key))
+        item = read.data if getattr(read, 'success', False) and isinstance(read.data, dict) else None
+    data.update(scenario_id=key, scenario=item, unavailable=bool(key and not item))
+
+
 def apply_scenario(agent, auth):
     """Append context once per saved revision; never rewrite the prefix or pending action."""
     agent.scenario_notice = None

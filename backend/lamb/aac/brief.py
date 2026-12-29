@@ -40,20 +40,20 @@ def route_paths(routes):
 
 async def capability_map(auth, routes=()):
     result = processor_registry()
-    providers = (auth.organization.get('config') or {}).get('setups', {}).get('default', {}).get('providers', {})
+    setup = (auth.organization.get('config') or {}).get('setups', {}).get('default', {})
+    providers = setup.get('providers', {})
     for item in result['connectors']:
         item['configured'] = bool(providers.get(item['id'])) and providers[item['id']].get('enabled') is not False
-    # The KB's own plugin registry is authoritative, including module-owned descriptions.
-    from creator_interface.knowledges_router import kb_server_manager
-    try:
-        plugins = await kb_server_manager.get_ingestion_plugins()
-        if isinstance(plugins, dict):
-            plugins = plugins.get('plugins', [])
-        result['ingestion_plugins'] = {'status':'available', 'items':[
-            {'id':item['name'], 'description':item.get('description', '')}
-            for item in plugins if isinstance(item, dict) and item.get('name')]}
-    except Exception:
-        result['ingestion_plugins'] = {'status':'unavailable', 'items':[]}
+    # A processor whose behaviour depends on the organization says what it does in this one, so
+    # LEGATUS does not choose it for an effect it cannot have here (JAP DEMO-07).
+    from lamb.completions.small_fast_model_helper import rewriting_model
+    rewriter = rewriting_model(setup.get('small_fast_model'), setup.get('global_default_model'))
+    provider_ready = any(item['id'] == rewriter.get('provider') and item['configured']
+                         for item in result['connectors'])
+    for item in result['rag_processors']:
+        note = getattr(importlib.import_module(f"lamb.completions.rag.{item['id']}"), 'aac_organization_note', None)
+        if note:
+            item['in_this_organization'] = note(rewriter, provider_ready)
     result['lti'] = {'available':any('lti' in path.lower() for path in route_paths(routes))}
     return result
 

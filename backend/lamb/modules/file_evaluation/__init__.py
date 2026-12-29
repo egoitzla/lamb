@@ -1,6 +1,7 @@
 from lamb.modules.base import ActivityModule, SetupField, LTIContext, module_public_base
 from lamb.modules.file_evaluation.service import FileEvalService
-from . import migrations as _fe_migrations
+from .launch import page_url
+from . import learners, migrations as _fe_migrations
 from fastapi.responses import RedirectResponse
 from fastapi import APIRouter, HTTPException
 from lamb.database_manager import LambDatabaseManager
@@ -37,8 +38,16 @@ def _activity_language(activity: Dict[str, Any]) -> str:
 
 class FileEvalModule(ActivityModule):
     name = "file_evaluation"
-    display_name = "File Evaluation"
+    display_name = "Supervised Assessment"
     description = "Students submit files; AI evaluates them; instructor reviews and sends grades to the LMS."
+
+    def unavailable_reason(self, organization_id, assistants, teacher_email="", teacher_identity=None):
+        reason = super().unavailable_reason(organization_id, assistants, teacher_email, teacher_identity)
+        if reason:
+            return reason
+        if not any(a.get("rubric_eval_ready") for a in assistants):
+            return "no_rubric_assistant"
+        return None
 
     def __init__(self):
         self.service = FileEvalService()
@@ -46,7 +55,8 @@ class FileEvalModule(ActivityModule):
 
     def _create_file_eval_jwt(self, activity: Dict[str, Any], user_email: str,
                                display_name: str, lms_user_id: str,
-                               is_instructor: bool, lis_result_sourcedid: str = None) -> str:
+                               is_instructor: bool,
+                               lms_instance: str = '', *, launch: Optional[LTIContext] = None) -> str:
         data = {
             "lti_type": "file_eval",
             "lti_resource_link_id": activity["resource_link_id"],
@@ -54,10 +64,14 @@ class FileEvalModule(ActivityModule):
             "lti_user_email": user_email,
             "lti_display_name": display_name,
             "lti_lms_user_id": lms_user_id,
+            "lti_lms_instance": lms_instance,
             "is_instructor": is_instructor,
         }
-        if lis_result_sourcedid:
-            data["lis_result_sourcedid"] = lis_result_sourcedid
+        if is_instructor and launch and launch.is_instructor and launch.launched_at:
+            # Carry the original LMS clock through return trips. Grading itself lasts longer.
+            data.update(lti_launched_at=launch.launched_at, lti_lms_email=launch.lms_email,
+                        lti_username=launch.username, lti_context_id=launch.context_id,
+                        lti_context_title=launch.context_title)
         return lamb_auth.create_token(data, expires_delta=timedelta(days=7))
 
     def get_migrations(self):
@@ -82,6 +96,17 @@ class FileEvalModule(ActivityModule):
                 label="Activity Description",
                 field_type="textarea",
                 required=True,
+            ),
+            SetupField(
+                name="assignment_to_evaluator",
+                label="Where the evaluator reads the description",
+                field_type="radio",
+                required=True,
+                options=[
+                    {"value": "system_prompt", "label": "In the evaluator's instructions (recommended)"},
+                    {"value": "submission", "label": "Before each submission"},
+                    {"value": "none", "label": "Not sent: the evaluator's instructions already describe the assignment"},
+                ],
             ),
             SetupField(
                 name="submission_type",
@@ -135,6 +160,8 @@ class FileEvalModule(ActivityModule):
             "title": title_val,
             "evaluator_id": ev,
             "description": setup_data.get("description"),
+            "assignment_to_evaluator": setup_data.get("assignment_to_evaluator")
+                if setup_data.get("assignment_to_evaluator") in ("system_prompt", "submission", "none") else "system_prompt",
             "submission_type": setup_data.get("submission_type", "individual"),
             "max_group_size": setup_data.get("max_group_size"),
             "deadline": setup_data.get("deadline"),
@@ -175,8 +202,7 @@ class FileEvalModule(ActivityModule):
         if not activity:
             raise HTTPException(status_code=404, detail="Activity not found")
 
-        manager = LtiActivityManager()
-        student_email = manager.generate_student_email(ctx.username, ctx.resource_link_id)
+        student_email = learners.record_launch(self.db_manager, activity, ctx)
 
         token = self._create_file_eval_jwt(
             activity,
@@ -184,17 +210,12 @@ class FileEvalModule(ActivityModule):
             ctx.display_name,
             ctx.lms_user_id,
             is_instructor=False,
-            lis_result_sourcedid=ctx.lis_result_sourcedid,
+            lms_instance=ctx.lms_instance,
         )
 
-        public_base = module_public_base()
-        lang = _activity_language(activity)
-        url = (
-            f"{public_base}/m/file-eval/upload"
-            f"?activity_id={activity['id']}&resource_link_id={ctx.resource_link_id}"
-            f"&lang={lang}&token={token}"
-        )
-        return RedirectResponse(url=url, status_code=303)
+        url = page_url(self.db_manager, module_public_base(), activity["id"], token,
+                       instructor=False, language=_activity_language(activity))
+        return RedirectResponse(url=url, status_code=303, headers={"Cache-Control": "no-store"})
 
     def on_instructor_launch(self, ctx: LTIContext):
         """Called when an instructor launches an activity of this type."""
@@ -203,7 +224,6 @@ class FileEvalModule(ActivityModule):
             raise HTTPException(status_code=404, detail="Activity not found")
 
         logger.info(f"FileEvalModule.on_instructor_launch called for activity {ctx.resource_link_id}")
-        logger.info(f"  Instructor: {ctx.display_name} ({ctx.lms_email})")
 
         manager = LtiActivityManager()
         instructor_email = manager.generate_student_email(ctx.username, ctx.resource_link_id)
@@ -211,18 +231,12 @@ class FileEvalModule(ActivityModule):
         token = self._create_file_eval_jwt(
             activity, instructor_email, ctx.display_name,
             ctx.lms_user_id, is_instructor=True,
+            lms_instance=ctx.lms_instance, launch=ctx,
         )
 
-        public_base = module_public_base()
-        lang = _activity_language(activity)
-        redirect_url = (
-            f"{public_base}/m/file-eval/grading"
-            f"?activity_id={activity['id']}&resource_link_id={ctx.resource_link_id}"
-            f"&lang={lang}&token={token}"
-        )
-        logger.info(f"Redirecting to grading: {redirect_url}")
-
-        return RedirectResponse(url=redirect_url, status_code=303)
+        url = page_url(self.db_manager, module_public_base(), activity["id"], token,
+                       instructor=True, language=_activity_language(activity))
+        return RedirectResponse(url=url, status_code=303, headers={"Cache-Control": "no-store"})
 
     def launch_user(
         self,
@@ -234,24 +248,19 @@ class FileEvalModule(ActivityModule):
         lis_result_sourcedid=None,
     ):
         """Launch a user into this activity. Returns redirect URL or None."""
-        manager = LtiActivityManager()
-        user_email = manager.generate_student_email(username, activity["resource_link_id"])
-        token = self._create_file_eval_jwt(
-            activity,
-            user_email,
-            display_name,
-            lms_user_id,
-            is_instructor,
-            lis_result_sourcedid=lis_result_sourcedid,
-        )
-        public_base = module_public_base()
-        page = "grading" if is_instructor else "upload"
-        lang = _activity_language(activity)
-        return (
-            f"{public_base}/m/file-eval/{page}"
-            f"?activity_id={activity['id']}&resource_link_id={activity['resource_link_id']}"
-            f"&lang={lang}&token={token}"
-        )
+        instance = activity.get("lms_origin") or ""
+        if is_instructor:
+            user_email = LtiActivityManager().generate_student_email(username, activity["resource_link_id"])
+        else:
+            ctx = LTIContext(resource_link_id=activity["resource_link_id"], username=username, lms_email="",
+                             display_name=display_name, lms_user_id=lms_user_id, lms_instance=instance,
+                             is_instructor=False, roles="Learner", context_id="", context_title="",
+                             lis_result_sourcedid=lis_result_sourcedid)
+            user_email = learners.record_launch(self.db_manager, activity, ctx)
+        token = self._create_file_eval_jwt(activity, user_email, display_name, lms_user_id, is_instructor,
+                                           lms_instance=instance)
+        return page_url(self.db_manager, module_public_base(), activity["id"], token,
+                        instructor=is_instructor, language=_activity_language(activity))
 
     def get_dashboard_stats(self, activity):
         return self.service.get_dashboard_stats(activity["id"])

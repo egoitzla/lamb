@@ -1,14 +1,14 @@
 from tests.aac_knowledge_fixtures import knowledge_dependencies
 """Workflow routing, exact request prefixes, recipes and permission regressions."""
 import json,re,unittest
-from pathlib import Path
 from unittest.mock import MagicMock,patch
 from types import SimpleNamespace as N
 from tests.test_aac_legacy import agent,message,tool,turn
 from lamb.aac.liteshell.shell import prepare_command
 from lamb.aac.liteshell.commands import COMMAND_REGISTRY,_rubric_form
-from lamb.aac.skill_routing import CAPABILITIES,BOOTSTRAP,DEFAULT_SKILL,catalogue_prompt
-from lamb.aac.skill_loader import load_skill,SKILLS_DIR
+from lamb.aac.skill_routing import CAPABILITIES,DEFAULT_SKILL,catalogue_prompt
+from lamb.aac.pack_loader import load_pack
+from lamb.aac.skill_loader import load_skill
 from lamb.evaluaitor.rubric_validator import RubricValidator
 
 class Routing(unittest.IsolatedAsyncioTestCase):
@@ -59,7 +59,7 @@ class Routing(unittest.IsolatedAsyncioTestCase):
         a,p,s=agent([message(tools=[tool('lamb kb get 14')]),message(tools=[tool('lamb kb get 14')]),message('done')])
         a.skill_state={'context':{}};a.system_prompt+='\n'+catalogue_prompt();await a.chat('Check KB')
         saved=json.loads(json.dumps({'conversation':a.conversation,'state':a.skill_state,'system':a.system_prompt}))
-        b,p2,s2=agent([message(tools=[tool('lamb kb status 14')]),message('still checked')])
+        b,p2,s2=agent([message(tools=[tool('lamb kb get 14')]),message('still checked')])
         b.conversation=saved['conversation'];b.skill_state=saved['state'];b.system_prompt=saved['system']
         b.session_logger=MagicMock()
         with patch('lamb.aac.skill_routing.load_skill',side_effect=AssertionError('must reuse active snapshot')):
@@ -104,14 +104,17 @@ class Routing(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('active_snapshot',a.skill_state);s.execute.assert_not_awaited()
 
 class Recipes(unittest.TestCase):
-    def test_every_business_command_has_a_workflow(self):
-        self.assertEqual(set(COMMAND_REGISTRY)-BOOTSTRAP-set(DEFAULT_SKILL),set())
+    def test_guides_that_exist_are_usable_and_a_command_needs_none(self):
+        # #567: a guide is advice. Every guide named by the routing loads, and its commands are installed.
+        current=load_pack().data('routing.yaml')['DEFAULT_SKILL']
+        self.assertLessEqual({key for key in current if not key.startswith('moodle.')}, set(COMMAND_REGISTRY))
+        self.assertLessEqual(set(DEFAULT_SKILL.values()), set(CAPABILITIES))
         for skill in CAPABILITIES:
             self.assertTrue(load_skill(skill,{'assistant_id':1})['prompt'])
 
     def test_all_marked_command_templates_parse_and_rubric_schema_is_valid(self):
         count=0;rubrics=0
-        for path in SKILLS_DIR.glob('*.md'):
+        for path in load_pack().skills_dir.glob('*.md'):
             for block in re.findall(r'```aac-command\n(.*?)```',path.read_text(),re.S):
                 for line in block.strip().splitlines():
                     line=line.replace('CHART_ID','00000000-0000-0000-0000-000000000001')
@@ -150,11 +153,18 @@ class UserTurnSelection(unittest.TestCase):
         from lamb.aac.skill_routing import select_workflow
         state={'skill_id':'manage-knowledge-base','context':{},'active_snapshot':'old'}
         for text in ['Try again','Create an assistant and a rubric','Do not inspect activity for assistant 30',
-                     'Show activity for another assistant','Show activity']:
+                     'Show activity for another assistant']:
             self.assertIsNone(select_workflow(text,state),text)
 
 
 class SelectedActivityContext(unittest.TestCase):
+    def test_unlinked_analysis_request_routes_without_inventing_an_assistant(self):
+        from lamb.aac.skill_routing import select_workflow
+        for text in ['Show activity', 'Analyse conversations in prova carles', 'Full audit']:
+            selected = select_workflow(text, {'context': {}})
+            self.assertEqual(selected[0], 'inspect-activity')
+            self.assertNotIn('assistant_id', selected[1])
+
     def test_recipe_names_selected_assistant(self):
         prompt=load_skill('inspect-activity', {'assistant_id':77})['prompt']
         self.assertIn('selected assistant ID is `77`',prompt)
@@ -175,6 +185,14 @@ class ContextIdentityTests(unittest.TestCase):
         self.assertEqual(len(a.skill_state['snapshots']),count)
 
 class ScenarioTerminology(unittest.TestCase):
+    def test_scenario_workflow_can_still_find_the_scenario_course(self):
+        # #547: "the course associated with the scenario" switched to this workflow, which had no
+        # Moodle read, so the agent could not look the course up and refused three times.
+        from lamb.aac.skill_routing import select_workflow
+        self.assertEqual(select_workflow('the course associated with the scenario!', {})[0], 'manage-learning-scenarios')
+        for command in ('moodle.course.search', 'moodle.course.list', 'moodle.enrol.my-courses'):
+            self.assertIn(command, CAPABILITIES['manage-learning-scenarios'], command)
+
     def test_unqualified_scenario_means_learning_context_even_with_linked_assistant(self):
         from lamb.aac.skill_routing import select_workflow
         for text in ['Create a scenario', 'Edit my scenario for assistant 87', 'Editar mi escenario', 'Edita el meu escenari']:

@@ -15,7 +15,8 @@ vi.mock('$lib/stores/assistantConfigStore', async () => {
 				openai: {
 					available_llms: ['gpt-4', 'gpt-3.5-turbo'],
 					models: [
-						{ id: 'gpt-4', forced_capabilities: {} },
+						{ id: 'gpt-4', forced_capabilities: {}, accepts_temperature: true },
+						{ id: 'o3', forced_capabilities: {}, accepts_temperature: false },
 						{ id: 'gpt-3.5-turbo', forced_capabilities: {} }
 					],
 					metadata: {
@@ -73,8 +74,9 @@ vi.mock('$lib/services/knowledgeBaseService', () => ({
 }));
 
 vi.mock('$lib/services/assistantService', () => ({
+	UnconfirmedAssistantSave: class extends Error {},
 	createAssistant: vi.fn().mockResolvedValue({ assistant_id: 99 }),
-	updateAssistant: vi.fn().mockResolvedValue({ id: 1 }),
+	updateAssistant: vi.fn().mockResolvedValue({ assistant_id: 1 }),
 	getSystemCapabilities: vi.fn().mockResolvedValue({})
 }));
 
@@ -144,14 +146,42 @@ describe('AssistantForm.svelte — baseline contract tests', () => {
 			});
 		});
 
-		test('renders LLM dropdown', async () => {
+		test('offers Default, Fast and a custom model in simple mode', async () => {
 			const component = await import('./AssistantForm.svelte');
 			render(component.default, { props: { assistant: null } });
+			const role = await screen.findByLabelText('modelChoice.label');
+			if (!(role instanceof HTMLSelectElement)) throw new Error('Expected the model role selector');
+			expect(role.value).toBe('default');
+			expect(Array.from(role.options, (option) => option.value)).toEqual(['default', 'fast', 'named']);
+			await fireEvent.change(role, { target: { value: 'fast' } });
+			expect(role.value).toBe('fast');
+			expect(document.getElementById('connector')).toBeNull();
+			expect(document.getElementById('llm')).toBeNull();
+		});
 
-			await waitFor(() => {
-				const llm = document.getElementById('llm');
-				expect(llm).toBeInTheDocument();
-			});
+		test('temperature is advanced, model-aware and retains the creator choice', async () => {
+			const component = await import('./components/ConfigurationPanel.svelte');
+			const { container, rerender } = render(component.default, { props: {
+				formState: 'create', selectedConnector: 'openai', selectedLlm: 'gpt-4',
+				onchange: vi.fn(),
+				connectorsList: ['openai', 'bypass'], availableModels: ['gpt-4', 'o3']
+			} });
+			const control = () => container.querySelector('input[name="temperature"]:checked');
+			expect(control()).toBeNull();
+			await fireEvent.click(screen.getByText('assistants.form.advancedMode'));
+			expect(control()?.getAttribute('value')).toBe('standard');
+			expect(container.querySelectorAll('input[name="temperature"]')).toHaveLength(3);
+			await fireEvent.click(screen.getByRole('radio', { name: /temperature.high/ }));
+			await fireEvent.change(screen.getByLabelText('Language Model (LLM)'), { target: { value: 'o3' } });
+			expect(control()).toBeNull();
+			expect(screen.getByTestId('temperature-fixed')).toBeInTheDocument();
+			await fireEvent.change(screen.getByLabelText('Language Model (LLM)'), { target: { value: 'gpt-4' } });
+			expect(control()?.getAttribute('value')).toBe('high');
+			for (const selectedConnector of ['bypass', 'banana_img']) {
+				await rerender({ selectedConnector });
+				expect(control()).toBeNull();
+				expect(screen.queryByTestId('temperature-fixed')).toBeNull();
+			}
 		});
 
 		test('renders save button', async () => {
@@ -182,7 +212,7 @@ describe('AssistantForm.svelte — baseline contract tests', () => {
 							connector: 'openai',
 							llm: 'gpt-4',
 							rag_processor: 'simple_rag',
-							capabilities: { vision: false, image_generation: false }
+							capabilities: { vision: false }
 						})
 					}
 				}
@@ -196,6 +226,97 @@ describe('AssistantForm.svelte — baseline contract tests', () => {
 	});
 
 	describe('Form submission', () => {
+		function pendingWrite() {
+			let resolve = /** @type {(value: Record<string, number>) => void} */ (() => {});
+			let reject = /** @type {(reason: Error) => void} */ (() => {});
+			const promise = new Promise((ok, fail) => { resolve = ok; reject = fail; });
+			return { promise, resolve, reject };
+		}
+
+		/** @param {string} id */
+		function field(id) {
+			const element = document.getElementById(id);
+			if (!(element instanceof HTMLElement)) throw new Error('Missing ' + id);
+			return element;
+		}
+
+		/** @param {number} id */
+		function lesson(id) {
+			return {
+				id, name: 'Course' + id, description: 'Lesson ' + id,
+				system_prompt: 'Explain.', prompt_template: '{user_input}',
+				metadata: JSON.stringify({ connector: 'openai', llm: 'gpt-4', rag_processor: 'no_rag' })
+			};
+		}
+
+		test('protects the submitted draft, rejects duplicate submits and allows a retry after failure', async () => {
+			const { createAssistant } = await import('$lib/services/assistantService');
+			const { default: Editor } = await import('./AssistantForm.svelte');
+			const saved = vi.fn();
+			const write = pendingWrite();
+			vi.mocked(createAssistant).mockClear().mockReturnValueOnce(write.promise);
+			render(Editor, { props: { assistant: null, onFormSuccess: saved } });
+			const form = field('assistant-form-main');
+			await fireEvent.input(field('assistant-name'), { target: { value: 'Rocks' } });
+			await fireEvent.input(field('assistant-description'), { target: { value: 'Compare samples' } });
+			await fireEvent.submit(form);
+			expect(field('assistant-description')).toBeDisabled();
+			expect(field('system-prompt')).toBeDisabled();
+			expect(screen.getByText('Import from JSON').closest('button')).toBeDisabled();
+			await fireEvent.submit(form);
+			expect(createAssistant).toHaveBeenCalledTimes(1);
+			write.reject(new Error('Interrupted save'));
+			await waitFor(() => expect(field('assistant-name')).toBeEnabled());
+			expect(field('assistant-description')).toHaveValue('Compare samples');
+			expect(saved).not.toHaveBeenCalled();
+			await fireEvent.submit(form);
+			await waitFor(() => expect(saved).toHaveBeenCalledWith({ assistantId: 99 }));
+			expect(createAssistant).toHaveBeenCalledTimes(2);
+		});
+
+		test('a creation that finishes after leaving cannot navigate away from the next class', async () => {
+			const { createAssistant } = await import('$lib/services/assistantService');
+			const { default: Editor } = await import('./AssistantForm.svelte');
+			const saved = vi.fn();
+			const write = pendingWrite();
+			vi.mocked(createAssistant).mockClear().mockReturnValueOnce(write.promise);
+			const { unmount } = render(Editor, { props: { assistant: null, onFormSuccess: saved } });
+			await fireEvent.input(field('assistant-name'), { target: { value: 'Biology' } });
+			await fireEvent.submit(field('assistant-form-main'));
+			expect(createAssistant).toHaveBeenCalledTimes(1);
+			unmount();
+			write.resolve({ assistant_id: 23 });
+			await write.promise;
+			expect(saved).not.toHaveBeenCalled();
+		});
+
+		test.each(['success', 'failure'])('late %s cannot disturb a new edit in the same component', async outcome => {
+			const { updateAssistant } = await import('$lib/services/assistantService');
+			const { default: Editor } = await import('./AssistantForm.svelte');
+			const saved = vi.fn();
+			const first = pendingWrite();
+			const second = pendingWrite();
+			vi.mocked(updateAssistant).mockClear().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+			const { rerender } = render(Editor, { props: { assistant: lesson(1), onFormSuccess: saved } });
+			await fireEvent.submit(field('assistant-form-main'));
+			expect(updateAssistant).toHaveBeenCalledTimes(1);
+			await rerender({ assistant: lesson(2), onFormSuccess: saved });
+			expect(field('assistant-description')).toBeEnabled();
+			await fireEvent.input(field('assistant-description'), { target: { value: 'Newer draft' } });
+			await fireEvent.submit(field('assistant-form-main'));
+			expect(updateAssistant).toHaveBeenCalledTimes(2);
+			if (outcome === 'success') first.resolve({ assistant_id: 1 });
+			else first.reject(new Error('Old failure'));
+			await first.promise.catch(() => {});
+			await waitFor(() => expect(field('assistant-description')).toBeDisabled());
+			expect(field('assistant-description')).toHaveValue('Newer draft');
+			expect(screen.queryByText(/Old failure/)).not.toBeInTheDocument();
+			expect(saved).not.toHaveBeenCalled();
+			second.resolve({ assistant_id: 2 });
+			await waitFor(() => expect(saved).toHaveBeenCalledWith({ assistantId: 2 }));
+			expect(saved).toHaveBeenCalledTimes(1);
+		});
+
 		test('calls createAssistant on submit in create mode with valid data', async () => {
 			const { createAssistant } = await import('$lib/services/assistantService');
 			const component = await import('./AssistantForm.svelte');
@@ -242,7 +363,7 @@ describe('AssistantForm.svelte — behavioral test coverage', () => {
 							connector: 'openai',
 							llm: 'gpt-4',
 							rag_processor: 'simple_rag',
-							capabilities: { vision: false, image_generation: false }
+							capabilities: { vision: false }
 						})
 					}
 				}
@@ -272,12 +393,17 @@ describe('AssistantForm.svelte — behavioral test coverage', () => {
 							connector: 'openai',
 							llm: 'gpt-4',
 							rag_processor: 'simple_rag',
-							capabilities: { vision: false, image_generation: false }
+							capabilities: { vision: false }
 						})
 					}
 				}
 			});
 
+			const role = await screen.findByLabelText('modelChoice.label');
+			if (!(role instanceof HTMLSelectElement)) throw new Error('Expected the model role selector');
+			expect(role.value).toBe('named');
+			await fireEvent.click(screen.getByText('assistants.form.advancedMode'));
+			expect(document.getElementById('connector')).toBeInTheDocument();
 			await waitFor(() => {
 				const llm = document.getElementById('llm');
 				expect(llm).toBeInTheDocument();
@@ -302,9 +428,8 @@ describe('AssistantForm.svelte — behavioral test coverage', () => {
 			await fireEvent.submit(form);
 
 			await waitFor(() => {
-				// Find the error paragraph specifically (not the asterisk in the name label)
-				const errorEl = screen.getByText(/Error:/i);
-				expect(errorEl).toBeInTheDocument();
+				const errorEl = screen.getByRole('alert');
+				expect(errorEl).toHaveTextContent('assistants.errorTitle');
 				expect(errorEl.textContent).toMatch(/name/i);
 			});
 		});
@@ -356,6 +481,12 @@ describe('AssistantForm.svelte — behavioral test coverage', () => {
 			const component = await import('./AssistantForm.svelte');
 			render(component.default, { props: { assistant: null } });
 
+			const role = await screen.findByLabelText('modelChoice.label');
+			if (!(role instanceof HTMLSelectElement)) throw new Error('Expected the model role selector');
+			expect(role.value).toBe('default');
+			await fireEvent.click(screen.getByText('assistants.form.advancedMode'));
+			await fireEvent.change(role, { target: { value: 'named' } });
+			expect(document.getElementById('connector')).toBeInTheDocument();
 			await waitFor(() => {
 				const llm = document.getElementById('llm');
 				expect(llm).toBeInTheDocument();

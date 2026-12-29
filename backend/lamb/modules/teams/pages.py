@@ -1,0 +1,95 @@
+"""Separate, short-lived tickets for course instructors and workshop learners."""
+from pathlib import Path
+import secrets
+
+from fastapi import APIRouter, Form, HTTPException
+from fastapi.responses import HTMLResponse
+from jinja2 import Environment, FileSystemLoader
+
+from lamb import auth, lti_onboarding as onboarding
+from lamb.lti13.protocol import script_page
+from lamb.teams import launch as team_launch, workshop
+
+
+router = APIRouter()
+PREFIX = "/lamb/v1/modules/teams"
+TEMPLATE = Environment(loader=FileSystemLoader(Path(__file__).parent), autoescape=True).get_template("workshop.html")
+
+
+def database():
+    from lamb.lti_router import db_manager
+    return db_manager
+
+
+def _ticket(kind, claims):
+    return auth.create_token({**claims, "lti_type": kind, "lti_launch_id": secrets.token_hex(16)},
+                             expires_delta=onboarding.TICKET_LIFETIME)
+
+
+def _read(ticket, kind):
+    data = auth.decode_token(ticket)
+    if not data or data.get("lti_type") != kind or not onboarding.within_session(data):
+        raise HTTPException(403, "Session expired. Open your Team activity again.")
+    return data
+
+
+def _page(status=200, **values):
+    return HTMLResponse(TEMPLATE.render(prefix=PREFIX, **values), status_code=status,
+        headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+                 "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'"})
+
+
+def manage_url(claims, activity):
+    fields = {k: claims[k] for k in ("lti_lms_user_id", "lti_lms_instance",
+              "lti_context_id", "lti_launched_at", "lti_resource_link_id") if k in claims}
+    return PREFIX + "/manage#" + _ticket("teams.manage", {**fields, "lti_activity_id": activity["id"]})
+
+
+@router.get("/manage")
+def start():
+    # Keep the ticket out of HTTP request URLs and remove it from browser history.
+    return script_page("""
+        const ticket = location.hash.slice(1);
+        history.replaceState(null, "", location.pathname);
+        const form = document.createElement("form");
+        form.method = "post";
+        const input = document.createElement("input");
+        input.type = "hidden";
+        input.name = "ticket";
+        input.value = ticket;
+        form.append(input);
+        document.body.append(form);
+        form.submit();
+    """)
+
+
+@router.post("/manage")
+def manage(ticket: str = Form(...), before: int | None = Form(None), action: str = Form("")):
+    claims = _read(ticket, "teams.manage")
+    if action == "staff":
+        workshop.activity_for(database(), claims)
+        return team_launch.open_activity_team(database(), claims)
+    if action:
+        raise HTTPException(400, "Class codes have retired")
+    return _page(instructor=True, ticket=ticket, **workshop.manage(database(), claims, before))
+
+
+def launch(ctx, *, instructor):
+    db = database()
+    activity = db.get_lti_activity_by_resource_link(ctx.resource_link_id)
+    workshop.validate_launch(activity, ctx.lms_instance, ctx.context_id)
+    claims = {"lti_activity_id": activity["id"], "lti_resource_link_id": ctx.resource_link_id,
+              "lti_lms_user_id": ctx.lms_user_id, "lti_lms_instance": ctx.lms_instance,
+              "lti_context_id": ctx.context_id, "lti_display_name": ctx.display_name,
+              "lti_launched_at": ctx.launched_at}
+    if instructor:
+        return manage(_ticket("teams.manage", claims), None, "")
+    return _page(instructor=False, ticket=_ticket("teams.study", claims), course=activity["context_title"])
+
+
+@router.post("/open")
+def enter(ticket: str = Form(...), team_code: str = Form("")):
+    if team_code:
+        raise HTTPException(400, "Reopen the workshop through the course")
+    claims = _read(ticket, "teams.study")
+    return team_launch.handoff(workshop.open_student(database(), claims))

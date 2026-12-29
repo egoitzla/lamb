@@ -1,16 +1,26 @@
 """What teachers and students do: configure an LLM-access activity, get a key, rotate it, lose it.
 
-Every change goes to the proxy first and to LAMB's records second, and is undone in the proxy
-if recording fails, so the two never disagree about what exists.
+Stage replacement keys before retiring their predecessors. Reconcile timetable changes,
+late spend and failed proxy cleanup with the worker.
 """
 import hashlib
+import logging
 import secrets
+import sqlite3
+from contextlib import nullcontext
 from datetime import datetime, timezone
+from functools import cache
 
 from . import schedule as sched
 from .proxy_client import ProxyError
-from .settings import SettingsError, check_limits, pool_sizing_warning
-from .units import tokens_to_units
+from .interval import prior_in_slot, slot_limit, slot_state, slot_update
+from .settings import SettingsError, limits, pool_sizing_warning
+from .store import needs_restoration
+from .units import tokens_to_units, units_to_tokens
+
+
+EMAIL_WARNING = ('The LMS did not supply a teacher email. An allowance set for your usual email '
+                 'will not apply to this activity. Ask the organization administrator to check your allowance.')
 
 
 class AllocationError(ValueError):
@@ -26,54 +36,282 @@ def user_ref(organization_id, lms_user_id):
     return 'lamb-u-' + hashlib.sha256(f'{organization_id}:{lms_user_id}'.encode()).hexdigest()[:16]
 
 
+def teacher_usage(store, ledger, organization_id, settings, now):
+    from .interval import window
+    _, start, end = window({'slot_minutes': settings.slot_minutes}, now)
+    owners, accounts, addresses = store.teacher_accounts(organization_id)
+    return owners, ledger.teacher_totals(organization_id, accounts, start, end), addresses
+
+
+def teacher_stop(settings, email, usage, activity=None, identity=None):
+    if not settings.enabled:
+        return 'LLM access is disabled for this organization.'
+    owners, totals, addresses = usage
+    # Before an activity exists, the teacher of the launch says whose spending counts.
+    account = owners.get(activity) or identity or email.lower()
+    total, interval = totals.get(account, (0, 0))
+    known = addresses.get(account, [])
+    # Every activity of this teacher follows the same allowance. A new one may bring a new address.
+    allowance = settings.allowance_for(*(known if email.lower() in known else [email, *known]))
+    if allowance is not None and total >= allowance:
+        return 'The instructor has reached the organization’s total limit.'
+    if interval >= settings.teacher_interval_tokens:
+        return 'The instructor has reached the organization’s limit for this interval.'
+    return None
+
+
+def desired_state(activity, key, now):
+    """'open' or 'closed': what the proxy should do with this key now."""
+    if activity.get('usage_stop') or key['status'] != 'active' or activity['status'] != 'active' or activity.get('invalid_controls'):
+        return 'closed'
+    return 'open' if sched.is_open(activity['schedule'], activity['override'], now) else 'closed'
+
+
+def prior_spend(store, ledger, activity_id):
+    """What each student used on earlier keys for this activity."""
+    retired = store.list_keys(activity_id=activity_id, statuses=('revoked',))
+    if not retired:
+        return {}
+    billed = ledger.billed(activity_id)
+    used = {}
+    for key in retired:
+        student = key['lms_user_id']
+        used[student] = used.get(student, 0) + billed.get(key['id'], 0)
+    return used
+
+
+def is_revoking(key):
+    return bool(key and (key.get('status_reason') or '').startswith('revoking:'))
+
+
+def _freeze_balance(ledger, client, key):
+    info = client.key_info(key['proxy_token'])
+    try:
+        spent = units_to_tokens(info.get('spend'))
+        if spent is None or spent < 0:
+            raise ValueError
+    except (AttributeError, TypeError, ValueError, OverflowError) as e:
+        raise ProxyError(502, 'The gateway did not report current usage') from e
+    ledger.freeze_spend(key['id'], key['activity_id'], spent)
+
+
+def finish_revocation(store, ledger, client_for, key):
+    """Retry after interruption. Never delete the only copy of a known balance."""
+    with store.key_sync(key['id']):
+        live = store.get_key(key['id'])
+        if not is_revoking(live):
+            return True
+        return _retire_key(store, ledger, client_for, live)
+
+
+def _retire_key(store, ledger, client_for, key):
+    client = client_for(key['organization_id'])
+    token = key['proxy_token']
+    try:
+        try:
+            client.block_key(token)
+            _freeze_balance(ledger, client, key)
+        except ProxyError as exc:
+            if exc.status != 404:
+                raise
+            # A previous attempt may already have removed this key.
+        try:
+            client.delete_keys([token])
+        except ProxyError as exc:
+            if exc.status != 404:
+                raise
+    except (ProxyError, sqlite3.Error) as exc:
+        # Keep the durable request in place, including when a ledger is unavailable.
+        logging.getLogger(__name__).warning('Gateway revocation pending for key %s (%s)',
+                                            key['id'], type(exc).__name__)
+        return False
+    store.set_key_status(key['id'], 'revoked', key['status_reason'].partition(':')[2])
+    return True
+
+
+def discard_retired(store, client_for, key):
+    """A rotated key has already been blocked. Retry deletion without losing the replacement."""
+    obj = f"key:{key['id']}"
+    try:
+        client_for(key['organization_id']).delete_keys([key['proxy_token']])
+    except ProxyError as e:
+        if e.status != 404:
+            store.record_error(obj, 'deleted', e)
+            return False
+    store.record_applied(obj, 'deleted')
+    return True
+
+
+def reconcile_key(store, client_for, activity, key, applied, now, out, used=None, slot_used=None,
+                  policy_revision=None, *, immediate=False):
+    """Enforce the timetable and expiry, including late charges against previous keys."""
+    # The batch query is enough for a quiet key. A teacher must still wait
+    # for any gateway request already in flight, even if the snapshot agrees.
+    if not immediate and _pending(store, activity, key, applied, now, used, slot_used, policy_revision) is None:
+        return
+    with store.key_sync(key['id']):
+        live = store.sync_target(key['id'])
+        if not live or live['proxy_token'] != key['proxy_token']:
+            return
+        if activity['status'] != 'active' and live['status'] == 'active':
+            # Next cycle will include the current allowance and any earlier usage.
+            return
+        # A new policy can change how previous usage must be counted. Its
+        # own reconciliation has the corresponding ledger and interval data.
+        if (live['total_tokens'], live['slot_tokens']) != (activity['total_tokens'], activity['slot_tokens']):
+            return
+        if not live['slot_minutes']:
+            live['slot_minutes'] = activity.get('slot_minutes')
+        elif activity.get('slot_minutes') and live['slot_minutes'] != activity['slot_minutes']:
+            return
+        live['usage_stop'] = activity.get('usage_stop')
+        current = dict(key, status=live['key_status'], expires_at=live['expires_at'])
+        change = _pending(store, live, current, live['applied'], now, used, slot_used, live['policy_revision'])
+        if change:
+            _apply_key(store, client_for, live, current, live['applied'], now, out, used, slot_used, change)
+
+
+def _pending(store, activity, key, applied, now, used, slot_used, policy_revision):
+    if activity['status'] != 'active':
+        # Closing a class must not need a readable timetable, changes to
+        # the allowance or acknowledgement of a pending policy update.
+        return None if applied == 'closed' else ('closed', key['expires_at'], None, None, None)
+    want = desired_state(activity, key, now)
+    expires_at = sched.expiry(activity)
+    new_budget = None
+    if used is not None and activity['total_tokens']:
+        remaining = max(0, activity['total_tokens'] - used)
+        if not remaining:
+            want = 'closed'
+        budget_obj = f"budget:{key['id']}"
+        previous = store.get_sync_state(budget_obj)
+        if remaining and (not previous or previous['applied'] != str(remaining)):
+            new_budget = remaining
+    exhausted, new_slot = slot_update(store, activity, key, now, slot_used)
+    if exhausted:
+        want = 'closed'
+    if want == applied and key['expires_at'] == expires_at and not new_budget and not new_slot and not policy_revision:
+        return
+    return want, expires_at, new_budget, new_slot, policy_revision
+
+
+def _apply_key(store, client_for, activity, key, applied, now, out, used, slot_used, change):
+    want, expires_at, new_budget, new_slot, policy_revision = change
+    obj = f"key:{key['id']}"
+    client = None
+    try:
+        client = client_for(activity['organization_id'])
+        # Close before extending a deadline, and only open after the new limits are in place.
+        if want == 'closed' and want != applied:
+            store.start_transition(obj, want)
+            client.block_key(key['proxy_token'])
+            store.record_applied(obj, want)
+            out['closed'] += 1
+        if policy_revision:
+            # One idempotent request carries the entire desired key policy.
+            # A stale worker never acknowledges a later teacher edit.
+            total = activity['total_tokens']
+            remaining = max(0, total - (used or 0)) if total else None
+            minutes = activity.get('slot_minutes') or 10
+            limit = activity.get('slot_tokens')
+            left = max(0, limit - (slot_used or 0)) if limit else None
+            client.update_key(key['proxy_token'], models=activity['models'],
+                              max_budget=tokens_to_units(remaining),
+                              budget_limits=slot_limit(minutes, left or limit))
+            if used is not None and total:
+                store.record_applied(f"budget:{key['id']}", str(remaining))
+            if slot_used is not None and limit:
+                store.record_applied(f"slot:{key['id']}", slot_state(minutes, left or limit))
+            if not store.finish_policy(key['id'], policy_revision):
+                out['errors'] += 1
+                return
+            policy_revision = None
+        else:
+            if new_budget:
+                client.update_key(key['proxy_token'], max_budget=tokens_to_units(new_budget))
+                store.record_applied(f"budget:{key['id']}", str(new_budget))
+            if new_slot:
+                slot_obj, state, limits = new_slot
+                client.update_key(key['proxy_token'], budget_limits=limits)
+                store.record_applied(slot_obj, state)
+        if key['expires_at'] != expires_at:
+            # LiteLLM 1.102.1 accepts "-1" to remove a previously set expiry on update.
+            client.update_key(key['proxy_token'], duration=sched.duration(expires_at, now) or '-1')
+            store.record_expiry(key['id'], expires_at)
+        if want == 'open' and want != applied:
+            store.start_transition(obj, want)
+            client.unblock_key(key['proxy_token'])
+            out['opened'] += 1
+        store.record_applied(obj, want)
+    except ProxyError as e:
+        if policy_revision and client and want == 'open':
+            # Avoid leaving an older, possibly broader grant in use while a
+            # reduced limit or model list waits for delivery.
+            try:
+                client.block_key(key['proxy_token'])
+                store.record_applied(obj, 'closed')
+                out['closed'] += 1
+            except ProxyError:
+                pass  # The pending revision still requires another attempt.
+        store.record_error(obj, want, f'Gateway request failed ({e.status})')
+        out['errors'] += 1
+        logging.getLogger(__name__).warning('reconcile %s -> %s failed: %s', obj, want, e.status)
+
+
 class TokenDealerService:
-    def __init__(self, store, settings_for, client_for):
+    def __init__(self, store, settings_for, client_for, ledger=None):
         """settings_for(org_id) -> Settings; client_for(org_id) -> ProxyClient."""
         self.store, self.settings_for, self.client_for = store, settings_for, client_for
+        self._ledger = ledger
+
+    @property
+    def ledger(self):
+        if self._ledger is None:
+            from .wiring import ledger
+            self._ledger = ledger()
+        return self._ledger
 
     # ── allocation ─────────────────────────────────────────────────────
-    def allocated(self, organization_id, owner_email, exclude_activity=None):
-        """Tokens a teacher has committed: activity pools, plus per-student totals of issued keys
-        in activities without a pool. Slot-only keys commit nothing up front."""
-        total = 0
-        for a in self.store.list_activities(organization_id=organization_id, owner_email=owner_email):
-            if a['id'] == exclude_activity:
-                continue
-            if a['pool_tokens']:
-                total += a['pool_tokens']
-            elif a['total_tokens']:
-                total += a['total_tokens'] * len(self.store.list_keys(activity_id=a['id']))
-        return total
+    def teacher_stop(self, org, owner, now, activity=None, identity=None):
+        settings = self.settings_for(org)
+        return teacher_stop(settings, owner, teacher_usage(self.store, self.ledger, org, settings, now), activity, identity)
 
-    def _check_allocation(self, settings, organization_id, owner_email, extra, exclude_activity=None):
-        allowance = settings.allowance_for(owner_email)
-        if allowance is None:
-            return
-        used = self.allocated(organization_id, owner_email, exclude_activity)
-        if used + extra > allowance:
-            raise AllocationError(f'this needs {extra} tokens; the teacher has {allowance - used} of {allowance} left')
+    def can_create_activity(self, organization_id, owner_email, identity=None):
+        return not self.teacher_stop(organization_id, owner_email, datetime.now(timezone.utc), identity=identity)
 
     # ── activities ─────────────────────────────────────────────────────
     def configure_activity(self, organization_id, resource_link_id, owner_email, models, schedule,
                            pool_tokens=None, slot_tokens=None, total_tokens=None, owner_name=None,
-                           context_id=None, context_title=None, activity_name=None):
+                           context_id=None, context_title=None, activity_name=None, requested_interval=None):
         """Create the activity, or update it if this LTI resource link already has one. Returns
         (activity_id, warnings)."""
         settings = self.settings_for(organization_id)
         if not settings.enabled:
             raise SettingsError('LLM access is not enabled for this organization')
-        check_limits(settings.policy, pool_tokens, slot_tokens, total_tokens)
+        pool_tokens, slot_tokens, total_tokens = limits(pool_tokens, slot_tokens, total_tokens)
         bad = [m for m in models if m not in settings.models]
         if not models or bad:
             raise SettingsError(f'models must be chosen from {settings.models}')
-        schedule = sched.validate(schedule, settings.slot_minutes)
         existing = self.store.get_activity_by_resource_link(resource_link_id)
         if existing and existing['organization_id'] != organization_id:
             raise SettingsError('this LTI link belongs to another organization')
-        self._check_allocation(settings, organization_id, owner_email, pool_tokens or 0,
-                               exclude_activity=existing['id'] if existing else None)
+        # A timetable edit must not change the rate of an existing allowance.
+        minutes = (existing or {}).get('slot_minutes') or settings.slot_minutes
+        if requested_interval is not None:
+            if requested_interval != settings.slot_minutes:
+                raise SettingsError('The organization interval changed. Reload the activity and check it again.')
+            minutes = requested_interval
+        schedule = sched.validate({**schedule, 'timezone': settings.timezone}, minutes)
+        if schedule['mode'] == 'weekly':
+            schedule['margin_minutes'] = settings.margin_minutes
+        saved_schedule = {**schedule, 'slot_minutes': minutes}
+        if existing:
+            # A covering instructor controls the activity, but never acquires the bill.
+            owner_email, owner_name = existing['owner_email'], existing['owner_name']
+        elif reason := self.teacher_stop(organization_id, owner_email, datetime.now(timezone.utc), resource_link_id):
+            raise AllocationError(reason)
         client = self.client_for(organization_id)
-        fields = dict(models=models, schedule=schedule, pool_tokens=pool_tokens, slot_tokens=slot_tokens,
+        fields = dict(models=models, schedule=saved_schedule, pool_tokens=pool_tokens, slot_tokens=slot_tokens,
                       total_tokens=total_tokens, owner_email=owner_email, owner_name=owner_name,
                       context_id=context_id, context_title=context_title, activity_name=activity_name)
         if existing is None:
@@ -89,79 +327,190 @@ class TokenDealerService:
         else:
             activity_id = existing['id']
             client.update_team(existing['proxy_team_id'], models=models, max_budget=tokens_to_units(pool_tokens))
-            self.store.update_activity(activity_id, **fields)
-            if (existing['slot_tokens'], existing['total_tokens'], existing['models']) != (slot_tokens, total_tokens, models):
-                for k in self.store.list_keys(activity_id=activity_id):
-                    client.update_key(k['proxy_token'], models=models, max_budget=tokens_to_units(total_tokens),
-                                      budget_limits=[{'budget_duration': f'{settings.slot_minutes}m',
-                                                      'max_budget': tokens_to_units(slot_tokens)}] if slot_tokens else [])
+            interval_changed = slot_tokens and existing.get('slot_minutes') != minutes
+            changed = bool(interval_changed or (existing['slot_tokens'], existing['total_tokens'], existing['models'])
+                           != (slot_tokens, total_tokens, models))
+            self.store.update_activity(activity_id, sync_key_policy=changed,
+                                       repair_controls=existing.get('invalid_controls', False), **fields)
+            if changed or existing['schedule'] != schedule or self.store.pending_policies(activity_id):
+                self.apply_now(activity_id)
         return activity_id, self.warnings(activity_id)
 
     def warnings(self, activity_id):
         a = self.store.get_activity(activity_id)
-        w = pool_sizing_warning(a['pool_tokens'], a['slot_tokens'], len(self.store.list_keys(activity_id=activity_id)))
-        return [w] if w else []
+        keys = self.store.list_keys(activity_id=activity_id)
+        w = pool_sizing_warning(a['pool_tokens'], a['slot_tokens'], len(keys))
+        warnings = [w] if w else []
+        if a.get('invalid_controls'):
+            warnings.append('Check the timetable and models. LAMB cannot read the saved settings. '
+                            'An instructor must choose the models and hours again. '
+                            'The new timetable replaces Open now. A manual closure stays in force. '
+                            'Existing keys may still work until the gateway confirms closure.')
+        if any(is_revoking(k) for k in keys):
+            warnings.append('Revocation pending. The gateway may still accept the affected key. '
+                            'The worker will retry. Reopen this activity to check.')
+        pending = len(self.store.pending_policies(activity_id))
+        if pending:
+            warnings.append(f'Saved in LAMB. Waiting for the gateway to apply the model or limit change '
+                            f'to {pending} student key(s). The worker will retry. Check again before class.')
+        if (a['owner_email'] or '').lower().endswith('@lamb-lti.local'):
+            warnings.append(EMAIL_WARNING)
+        return warnings
 
-    def set_override(self, activity_id, override):
+    def set_override(self, activity_id, override, now=None):
         if override not in sched.OVERRIDES:
             raise SettingsError(f'override must be one of {sched.OVERRIDES}')
-        self.store.update_activity(activity_id, override=override)   # the worker applies it within one cycle
+        self.store.update_activity(activity_id, override=override)
+        return self.apply_now(activity_id, now=now)
+
+    def apply_now(self, activity_id, key_ids=None, now=None):
+        """Tell the proxy at once what a teacher's action means for the activity's keys, instead of
+        waiting for the worker's next cycle. A key the proxy refuses is recorded and left to the
+        worker, which retries it. Returns {'opened': n, 'closed': n, 'errors': n}."""
+        out = {'opened': 0, 'closed': 0, 'errors': 0}
+        a = self.store.get_activity(activity_id)
+        if a is None:
+            return out
+        now = now or datetime.now(timezone.utc)
+        client_for = cache(self.client_for)
+        prior, carried = {}, {}
+        if a.get('invalid_controls'):
+            a['status'] = 'unavailable'
+        if a['status'] == 'active':
+            a['usage_stop'] = self.teacher_stop(a['organization_id'], a['owner_email'], now, a['id'])
+            if a['total_tokens']:
+                prior = prior_spend(self.store, self.ledger, activity_id)
+            if a['slot_tokens'] and not a.get('slot_minutes'):
+                a['slot_minutes'] = self.settings_for(a['organization_id']).slot_minutes
+            carried = prior_in_slot(self.store, self.ledger, a, now)
+        for k in self.store.list_keys(activity_id=activity_id):
+            if is_revoking(k) or (key_ids is not None and k['id'] not in key_ids):
+                continue
+            reconcile_key(self.store, client_for, a, k, None, now, out, prior.get(k['lms_user_id']),
+                          carried.get(k['lms_user_id']), immediate=True)
+        return out
 
     # ── keys ───────────────────────────────────────────────────────────
     def issue_key(self, activity_id, lms_user_id, user_email=None, user_name=None, notice_version=None, now=None):
-        """Issue the student's key. Returns {'key_id', 'secret', 'prefix', 'endpoint'}; the secret is
-        not stored anywhere and cannot be shown again."""
+        """Show the secret once. Only its prefix and the proxy's identifier are persisted."""
+        return self._issue(activity_id, lms_user_id, user_email, user_name, notice_version, now, replace=False)
+
+    def rotate_key(self, activity_id, lms_user_id, user_email=None, user_name=None, notice_version=None, now=None,
+                   *, expected_key_id=None):
+        # Wait for any opening before freezing the old balance. The swap
+        # still checks the exact key and instructor status in its transaction.
+        current = self.store.get_current_key(activity_id, lms_user_id)
+        key_id = current['id'] if current else 0
+        with self.store.key_sync(key_id) if current else nullcontext():
+            return self._issue(activity_id, lms_user_id, user_email, user_name, notice_version, now,
+                               replace=True, expected_key_id=key_id if expected_key_id is None else expected_key_id)
+
+    def _issue(self, activity_id, lms_user_id, user_email, user_name, notice_version, now, *, replace,
+               expected_key_id=None):
         a = self.store.get_activity(activity_id)
         if a is None or a['status'] != 'active':
             raise SettingsError('this activity is not active')
-        if self.store.get_current_key(activity_id, lms_user_id):
+        if a.get('invalid_controls'):
+            raise SettingsError('Ask your instructor to check the timetable and models before taking a key.')
+        latest = self.store.get_latest_key(activity_id, lms_user_id)
+        if needs_restoration(latest):
+            raise SettingsError('Your instructor revoked this key. Ask them to restore access to this activity.')
+        old = latest if latest and latest['status'] != 'revoked' else None
+        if is_revoking(old):
+            raise SettingsError('Your instructor requested removal of this key. Please wait for confirmation.')
+        if old and old['status'] == 'blocked':
+            raise SettingsError('Your instructor has blocked this key. Ask them to unblock it.')
+        if old and not replace:
             raise KeyExists('a key was already issued; rotate it to get a new secret')
+        if replace and (not old or (expected_key_id is not None and str(old['id']) != str(expected_key_id))):
+            raise SettingsError('Your key has changed. Open this activity again.')
         settings = self.settings_for(a['organization_id'])
-        if a['total_tokens'] and not a['pool_tokens']:
-            self._check_allocation(settings, a['organization_id'], a['owner_email'], a['total_tokens'])
+        if not settings.enabled:
+            raise SettingsError('LLM access is not enabled for this organization')
         ref = user_ref(a['organization_id'], lms_user_id)
-        end = sched.end_of_validity(a['schedule'])
+        expires_at = sched.expiry(a)
         now = now or datetime.now(timezone.utc)
-        duration = f'{max(1, int((end - now).total_seconds() // 60))}m' if end else None
+        if reason := self.teacher_stop(a['organization_id'], a['owner_email'], now, a['id']):
+            raise AllocationError(reason)
+        is_open = sched.is_open(a['schedule'], a['override'], now)
         client = self.client_for(a['organization_id'])
-        # The proxy wants key aliases unique across all keys it has ever kept; a suffix keeps a
-        # re-issue unique even when an old key could not be deleted.
+        remaining = a['total_tokens']
+        if remaining:
+            spent = prior_spend(self.store, self.ledger, activity_id).get(str(lms_user_id), 0)
+            remaining -= spent
+            if remaining <= 0:
+                raise AllocationError('You have used the total for this activity.')
+        # Prepare a fresh secret before changing the old key. Nobody can use it until delivery.
         alias = f"lamb-{a['organization_id']}-{a['resource_link_id']}/{ref}/{secrets.token_hex(3)}"
         k = client.generate_key(a['models'], ref, a['proxy_team_id'], alias,
                                 {'lamb_org': a['organization_id'], 'lamb_activity': activity_id},
-                                tokens_to_units(a['total_tokens']), tokens_to_units(a['slot_tokens']),
-                                f'{settings.slot_minutes}m', duration)
+                                tokens_to_units(remaining), tokens_to_units(a['slot_tokens']),
+                                f"{a.get('slot_minutes') or settings.slot_minutes}m", sched.duration(expires_at, now))
+        frozen = False
         try:
-            if not sched.is_open(a['schedule'], a['override'], now):
-                client.block_key(k['token'])          # closed now: never usable before the worker's next cycle
-            key_id = self.store.create_key(activity_id, a['organization_id'], lms_user_id, ref, k['key'][:7], k['token'],
-                                           user_email, user_name, int(end.timestamp()) if end else None, notice_version)
+            if not is_open:
+                client.block_key(k['token'])
+            if old:
+                # A lost acknowledgement can mean the block took effect.
+                # Force the next reconciliation to consult the teacher's
+                # current controls, even after a process restart.
+                self.store.start_transition(f"key:{old['id']}", 'closed')
+                client.block_key(old['proxy_token'])
+                frozen = True
+                _freeze_balance(self.ledger, client, old)
+                if remaining is not None:
+                    charged = self.ledger.billed(activity_id)[old['id']]
+                    remaining -= charged
+                    if remaining <= 0:
+                        raise AllocationError('You have used the total for this activity.')
+                    if charged:
+                        client.update_key(k['token'], max_budget=tokens_to_units(remaining))
+            applied_slot = None
+            if a['slot_tokens']:
+                minutes = a.get('slot_minutes') or settings.slot_minutes
+                carried = prior_in_slot(self.store, self.ledger, {**a, 'slot_minutes': minutes}, now, old)
+                used = carried.get(str(lms_user_id), 0)
+                if used:
+                    left = max(0, a['slot_tokens'] - used)
+                    if left:
+                        client.update_key(k['token'], budget_limits=slot_limit(minutes, left))
+                        applied_slot = slot_state(minutes, left)
+                    elif is_open:
+                        client.block_key(k['token'])
+                        is_open = False
+            key_id = self.store.create_key(
+                activity_id, a['organization_id'], lms_user_id, ref, k['key'][:7], k['token'],
+                user_email, user_name, expires_at, notice_version, replaces=old['id'] if old else None,
+                applied='open' if is_open else 'closed', slot_state=applied_slot,
+                expected_latest_id=latest['id'] if latest else 0)
         except Exception:
-            client.delete_keys([k['token']])
+            try:
+                client.delete_keys([k['token']])
+            finally:
+                if frozen:
+                    # Re-read teacher controls. A concurrent block must never be undone.
+                    current = self.store.get_current_key(activity_id, lms_user_id)
+                    if current and current['id'] == old['id']:
+                        self.store.record_applied(f"key:{old['id']}", 'closed')
+                        self.apply_now(activity_id, key_ids={old['id']}, now=now)
             raise
-        self.store.record_applied(f'key:{key_id}', 'open' if sched.is_open(a['schedule'], a['override'], now) else 'closed')
+        if old:
+            discard_retired(self.store, lambda _: client, old)
         return {'key_id': key_id, 'secret': k['key'], 'prefix': k['key'][:7], 'endpoint': settings.public_url}
 
     def revoke_key(self, key_id, reason='instructor'):
-        k = self.store.get_key(key_id)
-        if k is None or k['status'] == 'revoked':
-            return
-        try:
-            self.client_for(k['organization_id']).delete_keys([k['proxy_token']])
-        except ProxyError as e:
-            if e.status != 404:
-                raise
-        self.store.set_key_status(key_id, 'revoked', reason)
+        key = self.store.begin_revocation(key_id, reason)
+        return key is None or finish_revocation(self.store, self.ledger, self.client_for, key)
 
-    def rotate_key(self, activity_id, lms_user_id, user_email=None, user_name=None, notice_version=None):
-        old = self.store.get_current_key(activity_id, lms_user_id)
-        if old:
-            self.revoke_key(old['id'], 'rotated')
-        return self.issue_key(activity_id, lms_user_id, user_email, user_name, notice_version)
+    def restore_access(self, activity_id, key_id):
+        """The student must still accept the notice and qualify for a new key."""
+        return self.store.restore_access(activity_id, key_id)
 
-    def block_student(self, key_id, reason='instructor'):
-        """Keep the key but refuse it (the worker closes it in the proxy)."""
+    def block_student(self, key_id, reason='instructor', now=None):
+        """Keep the key but refuse it, in the proxy at once."""
         self.store.set_key_status(key_id, 'blocked', reason)
+        return self.apply_now(self.store.get_key(key_id)['activity_id'], key_ids={key_id}, now=now)
 
-    def unblock_student(self, key_id):
+    def unblock_student(self, key_id, now=None):
         self.store.set_key_status(key_id, 'active', None)
+        return self.apply_now(self.store.get_key(key_id)['activity_id'], key_ids={key_id}, now=now)

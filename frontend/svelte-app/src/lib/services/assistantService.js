@@ -1,10 +1,33 @@
+import { activeToken, activeEmail } from '$lib/session/team';
 import { getApiUrl } from '$lib/config';
 import { browser } from '$app/environment';
 // Shared axios instance with global 401 handling (#352, M1/M2/M3).
-import { apiAxios as axios } from '$lib/services/apiClient';
+import { apiAxios as axios, apiJson } from '$lib/services/apiClient';
 import { isAxiosError } from 'axios';
-axios.isAxiosError = isAxiosError;
 import { normalizeAssistantData } from '$lib/utils/assistantData';
+
+/** Validate an imported filter definition without sampling or starting a conversation.
+ * @param {string} systemPrompt
+ * @param {Record<string, any>} metadata
+ */
+export async function validatePromptFilters(systemPrompt, metadata) {
+	const response = await axios.post(getApiUrl('/assistant/prompt-filters/preview'), {
+		system_prompt: systemPrompt, metadata, validate_only: true
+	}, { headers: { Authorization: `Bearer ${activeToken()}` } });
+	return response.data;
+}
+
+/**
+ * Whether a Library document can be sent whole to an assistant. `problem` is one word if it cannot.
+ * @param {string} itemId
+ * @param {number | null} [assistantId] The assistant that already has it, checked with the access of its owner.
+ * @returns {Promise<{ item_id: string, title: string | null, library_id: string | null, library: string | null,
+ *   characters: number, limit: number, problem: string | null }>}
+ */
+export function getFixedDocument(itemId, assistantId = null) {
+	const query = new URLSearchParams({ item_id: itemId, ...(assistantId ? { assistant_id: String(assistantId) } : {}) });
+	return apiJson(`/assistant/fixed-document?${query}`);
+}
 
 /**
  * @typedef {Object} Assistant - Defines the structure of an assistant object from the API
@@ -19,6 +42,9 @@ import { normalizeAssistantData } from '$lib/utils/assistantData';
  * @property {string} name
  * @property {string} [description]
  * @property {string} [owner]
+ * @property {boolean} [is_owner]
+ * @property {boolean} [can_delete_team_draft]
+ * @property {boolean} [enabled]
  * @property {boolean} [published] - Note: API uses 'published', frontend store uses 'is_published'
  * @property {string} [system_prompt]
  * @property {string} [prompt_template]
@@ -32,19 +58,23 @@ import { normalizeAssistantData } from '$lib/utils/assistantData';
  * @property {number} [published_at]
  */
 
+// Creator must distinguish a broken response from a teacher with no assistants.
+export class InvalidAssistantListError extends Error {}
+
 /**
  * Get assistants list for the logged-in user.
  * @param {number} [limit=10] - Number of assistants per page.
  * @param {number} [offset=0] - Offset for pagination.
+ * @param {{search?: string, status?: string, sortBy?: string, sortOrder?: string, signal?: AbortSignal}} [options]
  * @returns {Promise<{assistants: import('../stores/assistantStore').Assistant[], total_count: number}>} Object with assistants list and total count.
  * @throws {Error} If not authenticated or fetch fails
  */
-export async function getAssistants(limit = 10, offset = 0) {
+export async function getAssistants(limit = 10, offset = 0, options = {}) {
 	if (!browser) {
 		console.warn('getAssistants called outside browser context');
 		return { assistants: [], total_count: 0 }; // Return empty paginated structure
 	}
-	const token = localStorage.getItem('userToken');
+	const token = activeToken();
 	if (!token) {
 		throw new Error('Not authenticated');
 	}
@@ -53,9 +83,16 @@ export async function getAssistants(limit = 10, offset = 0) {
 		limit: limit.toString(),
 		offset: offset.toString()
 	});
+	for (const [field, value] of Object.entries({
+		search: options.search?.trim(), status: options.status,
+		sort_by: options.sortBy, sort_order: options.sortOrder
+	})) {
+		if (value) urlParams.set(field, value);
+	}
 	const apiUrl = getApiUrl(`/assistant/get_assistants?${urlParams}`);
 
 	const response = await fetch(apiUrl, {
+		signal: options.signal,
 		headers: {
 			Authorization: `Bearer ${token}`,
 			'Content-Type': 'application/json'
@@ -76,13 +113,18 @@ export async function getAssistants(limit = 10, offset = 0) {
 
 	const data = await response.json();
 
-	// Return the expected structure { assistants: [], total_count: 0 }
-	// Ensure defaults if API response is malformed
+	// Validate the owned list contract before the store replaces its last good page.
+	// An empty page beyond the last result is valid after a deletion.
+	if (!Array.isArray(data?.assistants) || !Number.isSafeInteger(data.total_count)
+		|| data.total_count < data.assistants.length
+		|| (data.assistants.length === 0 && offset < data.total_count)
+		|| data.assistants.some((/** @type {any} */ row) =>
+			!Number.isSafeInteger(row?.id) || typeof row.name !== 'string')) {
+		throw new InvalidAssistantListError('Invalid assistant list');
+	}
 	return {
-		assistants: Array.isArray(data?.assistants)
-			? data.assistants.map(normalizeAssistantData)
-			: [],
-		total_count: typeof data?.total_count === 'number' ? data.total_count : 0
+		assistants: data.assistants.map(normalizeAssistantData),
+		total_count: data.total_count
 	};
 }
 
@@ -96,7 +138,7 @@ export async function getAssistantById(assistantId) {
 	if (!browser) {
 		throw new Error('getAssistantById called outside browser context');
 	}
-	const token = localStorage.getItem('userToken');
+	const token = activeToken();
 	if (!token) {
 		throw new Error('Not authenticated');
 	}
@@ -137,7 +179,7 @@ export async function getAssistantById(assistantId) {
  * @returns {Promise<any>}
  */
 export async function publishAssistant(assistantId, assistantName, groupName, oauthConsumerName) {
-	const token = localStorage.getItem('userToken');
+	const token = activeToken();
 	if (!token) {
 		throw new Error('Not authenticated');
 	}
@@ -184,7 +226,7 @@ export async function publishAssistant(assistantId, assistantName, groupName, oa
  */
 export async function unpublishAssistant(assistantId, groupId, userEmail) {
 	// Use the correct publish status endpoint and method
-	const token = localStorage.getItem('userToken');
+	const token = activeToken();
 	if (!token) {
 		throw new Error('Not authenticated');
 	}
@@ -218,11 +260,11 @@ export async function unpublishAssistant(assistantId, groupId, userEmail) {
  */
 export async function deleteAssistant(id) {
 	try {
-		const token = localStorage.getItem('userToken');
+		const token = activeToken();
 		if (!token) {
 			throw new Error('Not authenticated');
 		}
-		const userEmail = localStorage.getItem('userEmail');
+		const userEmail = activeEmail();
 		if (!userEmail) {
 			throw new Error('User email not found in localStorage');
 		}
@@ -282,7 +324,7 @@ export async function deleteAssistant(id) {
  * @returns {Promise<SystemCapabilities>} System capabilities
  */
 export async function getSystemCapabilities() {
-	const token = localStorage.getItem('userToken'); // Simplified auth check for now
+	const token = activeToken(); // Simplified auth check for now
 	if (!token) {
 		throw new Error('Not authenticated');
 	}
@@ -305,17 +347,32 @@ export async function getSystemCapabilities() {
 	return await response.json();
 }
 
+// A lost acknowledgment can still mean the server wrote the record. Never
+// replay such a write automatically or dismiss the teacher's editor.
+const SAVE_TIMEOUT_MS = 30_000;
+export class UnconfirmedAssistantSave extends Error {}
+
+/** @param {unknown} data @param {number} [expectedId] */
+function confirmedSave(data, expectedId) {
+	if (!data || typeof data !== 'object' || !('assistant_id' in data) ||
+		typeof data.assistant_id !== 'number' || !Number.isSafeInteger(data.assistant_id) ||
+		data.assistant_id < 1 || (expectedId !== undefined && data.assistant_id !== expectedId)) {
+		throw new UnconfirmedAssistantSave();
+	}
+	return { ...data, assistant_id: data.assistant_id };
+}
+
 /**
  * Creates a new assistant.
  * @param {object} assistantData - The data for the new assistant.
- * @returns {Promise<{assistant_id: number, name: string, description?: string, owner: string, publish_status?: any}>} The created assistant data from the API.
+ * @returns {Promise<{assistant_id: number}>} The confirmed ID of the new assistant.
  * @throws {Error} If the request fails, including specific name conflict errors.
  */
 export async function createAssistant(assistantData) {
 	if (!browser) {
 		throw new Error('Cannot create assistant in server environment');
 	}
-	const token = localStorage.getItem('userToken');
+	const token = activeToken();
 	if (!token) {
 		throw new Error('Not authenticated');
 	}
@@ -324,21 +381,24 @@ export async function createAssistant(assistantData) {
 
 	try {
 		const response = await axios.post(url, assistantData, {
+			timeout: SAVE_TIMEOUT_MS,
 			headers: {
 				Authorization: `Bearer ${token}`,
 				'Content-Type': 'application/json'
 			}
 		});
 
-		return response.data;
+		return confirmedSave(response.data);
 	} catch (error) {
+		if (error instanceof UnconfirmedAssistantSave) throw error;
+		if (isAxiosError(error) && !error.response) throw new UnconfirmedAssistantSave();
 		let errorMessage = 'Failed to create assistant.';
 
-		if (axios.isAxiosError(error) && error.response) {
+		if (isAxiosError(error) && error.response) {
 			const errorData = error.response.data;
 
 			// Check for specific name conflict error detail
-			if (errorData?.detail?.includes('already exists for this owner')) {
+			if (typeof errorData?.detail === 'string' && errorData.detail.includes('already exists for this owner')) {
 				const match = errorData.detail.match(/named '([^']+)' already exists/);
 				const existingName = match ? match[1] : 'this name';
 				errorMessage = `An assistant named '${existingName}' already exists. Please choose a different name.`;
@@ -366,7 +426,7 @@ export async function createAssistant(assistantData) {
  * @throws {Error}
  */
 export async function downloadAssistant(assistantId) {
-	const token = localStorage.getItem('userToken');
+	const token = activeToken();
 	if (!token) {
 		throw new Error('Not authenticated');
 	}
@@ -422,21 +482,22 @@ export async function downloadAssistant(assistantId) {
 /**
  * Update an existing assistant.
  * @param {number} assistantId - The ID of the assistant to update.
- * @param {Partial<Assistant>} assistantData - The data to update.
- * @returns {Promise<ApiAssistant>} The updated assistant details.
+ * @param {Partial<ApiAssistant>} assistantData - The data to update.
+ * @returns {Promise<{assistant_id: number}>} The confirmed ID of the updated assistant.
  * @throws {Error} If not authenticated or update fails.
  */
 export async function updateAssistant(assistantId, assistantData) {
 	if (!browser) {
 		throw new Error('Cannot update assistant in server environment');
 	}
-	const token = localStorage.getItem('userToken');
+	const token = activeToken();
 	if (!token) {
 		throw new Error('Not authenticated');
 	}
 
 	// Ensure assistantData only contains allowed fields for update
 	const allowedFields = [
+		'enabled',
 		'name',
 		'description',
 		'system_prompt',
@@ -445,54 +506,37 @@ export async function updateAssistant(assistantId, assistantData) {
 		'RAG_collections',
 		'metadata'
 	];
-	const filteredData = Object.keys(assistantData)
-		.filter((key) => allowedFields.includes(key))
-		.reduce((obj, key) => {
-			/** @type {Partial<Assistant>} */
-			const typedObj = obj; // Cast obj to the correct type
-			// Only include non-null/non-undefined values, except for description which can be empty string
-			if (assistantData[key] !== null && assistantData[key] !== undefined) {
-				typedObj[key] = assistantData[key];
-			} else if (key === 'description') {
-				typedObj[key] = ''; // Allow empty description
-			}
-			return typedObj;
-		}, /** @type {Partial<Assistant>} */ ({}));
+	// A cleared description is a deliberate edit. Omit other unset fields.
+	const filteredData = Object.fromEntries(
+		Object.entries(assistantData)
+			.filter(([key, value]) => allowedFields.includes(key) && (value != null || key === 'description'))
+			.map(([key, value]) => [key, value ?? ''])
+	);
 
 	const url = getApiUrl(`/assistant/update_assistant/${assistantId}`);
 
+	const controller = new AbortController();
+	const timer = setTimeout(() => controller.abort(), SAVE_TIMEOUT_MS);
 	try {
 		const response = await fetch(url, {
 			method: 'PUT',
+			signal: controller.signal,
 			headers: {
 				Authorization: `Bearer ${token}`,
 				'Content-Type': 'application/json'
 			},
 			body: JSON.stringify(filteredData)
-		});
+		}).catch(() => { throw new UnconfirmedAssistantSave(); });
 
 		if (!response.ok) {
-			let errorDetail = `Failed to update assistant with ID ${assistantId}`;
-			try {
-				const error = await response.json();
-				errorDetail = error?.detail || errorDetail;
-			} catch (e) {
-				/* Ignore */
-			}
-			console.error('API error response status:', response.status, 'Detail:', errorDetail);
-			throw new Error(errorDetail);
+			const error = await response.json().catch(() => null);
+			throw new Error(error?.detail || `Failed to update assistant with ID ${assistantId}`);
 		}
 
-		return await response.json();
-	} catch (error) {
-		console.error('Error updating assistant:', error);
-		let errorMessage = 'Failed to update assistant.';
-
-		if (error instanceof Error) {
-			errorMessage = error.message;
-		}
-
-		throw new Error(errorMessage);
+		const result = await response.json().catch(() => null);
+		return confirmedSave(result, Number(assistantId));
+	} finally {
+		clearTimeout(timer);
 	}
 }
 
@@ -507,7 +551,7 @@ export async function setAssistantPublishStatus(assistantId, publishStatus) {
 	if (!browser) {
 		throw new Error('Cannot change publish status in server environment');
 	}
-	const token = localStorage.getItem('userToken');
+	const token = activeToken();
 	if (!token) {
 		throw new Error('Not authenticated');
 	}
@@ -558,7 +602,7 @@ export async function getSharedAssistants() {
 		return { assistants: [], count: 0 };
 	}
 
-	const token = localStorage.getItem('userToken');
+	const token = activeToken();
 	if (!token) {
 		throw new Error('Not authenticated');
 	}
@@ -587,5 +631,18 @@ export async function getSharedAssistants() {
 		};
 	} catch (error) {
 		throw error;
+	}
+}
+
+/** @param {number | string} assistantId @param {boolean} enabled */
+export async function setAssistantEnabled(assistantId, enabled) {
+	// The detail page uses route IDs (strings). List rows and the API use numbers.
+	const id = Number(assistantId);
+	if (!Number.isSafeInteger(id) || id < 1) throw new Error('Invalid assistant ID');
+	const result = await apiJson(`/assistant/${id}/enabled`, {
+		method: 'PATCH', body: JSON.stringify({ enabled })
+	});
+	if (result?.assistant_id !== id || result.enabled !== enabled) {
+		throw new Error('Assistant availability was not confirmed');
 	}
 }

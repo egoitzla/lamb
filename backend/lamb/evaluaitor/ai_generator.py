@@ -10,11 +10,11 @@ import logging
 from typing import Dict, Any, Optional, Tuple
 from datetime import datetime
 from openai import OpenAI
-import os
 
 from .prompt_loader import get_rubric_generation_prompt
 from .rubric_validator import RubricValidator
 from lamb.completions.org_config_resolver import OrganizationConfigResolver
+from lamb.completions.generation_options import generation_options
 
 logger = logging.getLogger(__name__)
 
@@ -48,7 +48,7 @@ class AIRubricGenerator:
         if not self.api_key:
             raise ValueError("OpenAI API key not configured for organization")
         
-        self.client = OpenAI(api_key=self.api_key, base_url=self.base_url)
+        self.client = OpenAI(api_key=self.api_key, base_url=self.base_url, max_retries=0)
         
         logger.info(f"AI Rubric Generator initialized for {user_email} with model {self.default_model}")
     
@@ -146,6 +146,15 @@ class AIRubricGenerator:
             }
     
     
+    def preview_revision(self, existing: dict, instruction: str) -> dict:
+        """Generate one editable draft from the saved version, without saving it."""
+        from .rubric_revision import revision_prompt, validated_revision
+
+        prompt = revision_prompt(existing["rubric_data"], instruction)
+        raw = self._call_llm(prompt, self.default_model)
+        draft, explanation = self._extract_json_strategy_a(raw)
+        return validated_revision(existing, draft, explanation)
+
     def _call_llm(self, prompt: str, model: str, temperature: float = 0.7) -> str:
         """
         Call LLM with the prompt.
@@ -164,8 +173,8 @@ class AIRubricGenerator:
                 messages=[
                     {"role": "user", "content": prompt}
                 ],
-                temperature=temperature,
-                max_tokens=4000  # Generous limit for complete rubric
+                **generation_options(model, base_url=self.base_url,
+                                     max_tokens=4000, temperature=temperature)
             )
             
             response_text = completion.choices[0].message.content
@@ -174,7 +183,7 @@ class AIRubricGenerator:
             return response_text
             
         except Exception as e:
-            logger.error(f"Error calling OpenAI API: {e}")
+            logger.error("Error calling rubric provider (%s)", type(e).__name__)
             raise
     
     
@@ -444,7 +453,8 @@ Respond with ONLY the JSON object for the user's request. No markdown, no explan
         return prompt
     
     
-    def _generate_markdown(self, rubric_data: Dict[str, Any]) -> str:
+    @staticmethod
+    def _generate_markdown(rubric_data: Dict[str, Any]) -> str:
         """
         Generate markdown representation of rubric.
         
@@ -670,4 +680,3 @@ def generate_rubric_ai(
             "error": f"Configuration error: {str(e)}",
             "allow_manual_edit": False
         }
-

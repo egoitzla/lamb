@@ -6,6 +6,7 @@ import pytest
 from lamb.aac.pack_loader import load_pack
 from lamb.moodle import course_batch as cb
 from lamb.moodle.document_contract import IMPORT_KEYS, parse_document
+from tests.moodle_library import LIBRARY
 
 
 def mod(i, name, modname, files=(), visible=1, instance=None):
@@ -24,9 +25,9 @@ COURSE = [mod(1, 'Lecture 1 notes', 'resource', [('l1.pdf', 1000)]),
 
 def sources(ids):
     with patch.object(cb, 'MoodleScope') as scope, patch.object(cb, 'modules', lambda client, course: COURSE), \
-            patch.object(cb, 'folder_files', lambda *a: (None, [{'kind': 'folder_file', 'source_path': '/r/a.docx',
+            patch.object(cb, 'folder_files', lambda *a, **kw: (None, [{'kind': 'folder_file', 'source_path': '/r/a.docx',
                                                                   'size_bytes': 5, 'file': {'filename': 'a.docx'}}])), \
-            patch.object(cb, 'activity_sources', lambda client, kind, course, owner, base, selected: [({'kind': kind, 'item_id': selected}, None)]):
+            patch.object(cb, 'activity_sources', lambda client, kind, course, owner, base, selected, **kw: [({'kind': kind, 'item_id': selected}, None)]):
         scope.return_value.require_teacher.return_value = 50
         return cb.course_sources(None, 'https://m.example', 9, 50, ids)
 
@@ -44,10 +45,10 @@ def test_chosen_modules_become_exact_documents_with_skip_reasons():
 
 def test_command_parses_like_the_folder_batch():
     assert 'import.course' in IMPORT_KEYS
-    spec, params = parse_document(['moodle', 'import', 'course', '50', '--module', '1', '--module', '7', '--new-kb', 'Apuntes', '--chunk-size', '3000'])
-    assert spec.policy == 'ask' and params['module'] == (1, 7) and params['new_kb'] == 'Apuntes'
-    spec, params = parse_document(['moodle', 'import', 'course', '50', '--module', '1', '--to', 'kb', '4'])
-    assert params['kb_id'] == 4
+    spec, params = parse_document(['moodle', 'import', 'course', '50', '--module', '1', '--module', '7', '--new-library', 'Apuntes'])
+    assert spec.policy == 'ask' and params['module'] == (1, 7) and params['new_library'] == 'Apuntes'
+    spec, params = parse_document(['moodle', 'import', 'course', '50', '--module', '1', '--library', LIBRARY])
+    assert params['library'] == LIBRARY
     with pytest.raises(ValueError):
         parse_document(['moodle', 'import', 'course', '50', '--module', '1'])
 
@@ -61,11 +62,10 @@ def test_pack_routes_and_teaches_the_course_batch():
 def test_approval_details_list_every_document_and_skip():
     from lamb.moodle.import_review import render_review
     review = {'kind': 'course', 'source': {'kind': 'course', 'course_id': 50, 'modules': [1, 5]},
-              'destination': {'single_file': False, 'kb_id': None, 'new_kb': 'apuntes', 'description': ''},
+              'destination': {'new_library': 'apuntes', 'description': ''},
               'file_count': 1, 'bytes': 1000,
-              'files': [{'path': 'Lecture 1 notes/l1.pdf', 'bytes': 1000, 'conversion_losses': {},
-                         'ingestion': {'chunk_size': 3000, 'chunk_overlap': 200, 'units': 'characters', 'splitter_type': 'x'}}],
+              'files': [{'path': 'Lecture 1 notes/l1.pdf', 'bytes': 1000, 'conversion_losses': {}}],
               'skipped': [{'module_id': 5, 'name': 'Forum', 'reason': 'not_a_document'}]}
     text = render_review(review, 'es')
     assert 'Lecture 1 notes/l1.pdf' in text and 'Forum: no es un documento' in text
-    assert 'apuntes' in text and 'Tamaño de fragmento: 3000' in text and 'Una aprobación cubre exactamente' in text
+    assert 'Biblioteca apuntes' in text and 'LAMB crea esta biblioteca' in text and 'Una aprobación cubre exactamente' in text

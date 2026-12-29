@@ -47,6 +47,18 @@ import { createAssistantFormState, handleFieldChange, resetFormFieldsToDefaults,
 const getAvailableModels = () => ['gpt-4', 'gpt-3.5-turbo'];
 
 describe('createAssistantFormState', () => {
+	test('loads independent filter definitions, preserves them across mode changes and resets new forms', () => {
+		const form = createAssistantFormState();
+		const definition = {version: 1, items: [{id: 'stable', type: 'random', enabled: true}]};
+		populateFormFields(form, {name: 'Test', metadata: {prompt_filters: definition}}, getAvailableModels);
+		form.isAdvancedMode = true;
+		form.isAdvancedMode = false;
+		expect(form.promptFilters).toEqual(definition);
+		form.promptFilters.items[0].enabled = false;
+		expect(definition.items[0].enabled).toBe(true);
+		resetFormFieldsToDefaults(form, getAvailableModels);
+		expect(form.promptFilters).toBeNull();
+	});
 	test('returns an object with all expected properties', () => {
 		const form = createAssistantFormState();
 
@@ -66,7 +78,6 @@ describe('createAssistantFormState', () => {
 		expect(form.selectedLlm).toBe('');
 		expect(form.selectedRagProcessor).toBe('');
 		expect(form.visionEnabled).toBe(false);
-		expect(form.imageGenerationEnabled).toBe(false);
 		expect(form.ownedKnowledgeBases).toEqual([]);
 		expect(form.sharedKnowledgeBases).toEqual([]);
 		expect(form.selectedKnowledgeBases).toEqual([]);
@@ -74,11 +85,6 @@ describe('createAssistantFormState', () => {
 		expect(form.knowledgeBaseError).toBe('');
 		expect(form.kbFetchAttempted).toBe(false);
 		expect(form.pendingKBSelections).toBe(null);
-		expect(form.userFiles).toEqual([]);
-		expect(form.selectedFilePath).toBe('');
-		expect(form.loadingFiles).toBe(false);
-		expect(form.fileError).toBe('');
-		expect(form.filesFetchAttempted).toBe(false);
 		expect(form.accessibleRubrics).toEqual([]);
 		expect(form.selectedRubricId).toBe('');
 		expect(form.rubricFormat).toBe('markdown');
@@ -148,9 +154,7 @@ describe('resetFormFieldsToDefaults', () => {
 		expect(form.selectedRagProcessor).toBe('no_rag');
 		expect(form.selectedLlm).toBe('gpt-4');
 		expect(form.selectedKnowledgeBases).toEqual([]);
-		expect(form.selectedFilePath).toBe('');
 		expect(form.visionEnabled).toBe(false);
-		expect(form.imageGenerationEnabled).toBe(false);
 		// name and description are not reset by this function
 		expect(form.name).toBe('existing');
 		expect(form.description).toBe('existing');
@@ -176,7 +180,7 @@ describe('populateFormFields', () => {
 				connector: 'openai',
 				llm: 'gpt-4',
 				rag_processor: 'no_rag',
-				capabilities: { vision: false, image_generation: false }
+				capabilities: { vision: false }
 			})
 		};
 
@@ -211,7 +215,7 @@ describe('populateFormFields', () => {
 				connector: 'openai',
 				llm: 'gpt-4',
 				rag_processor: 'no_rag',
-				capabilities: { vision: false, image_generation: false }
+				capabilities: { vision: false }
 			})
 		};
 
@@ -248,7 +252,7 @@ describe('populateFormFields', () => {
 				connector: 'openai',
 				llm: 'gpt-4',
 				rag_processor: 'simple_rag',
-				capabilities: { vision: false, image_generation: false }
+				capabilities: { vision: false }
 			})
 		};
 
@@ -275,7 +279,7 @@ describe('populateFormFields', () => {
 				connector: 'openai',
 				llm: 'gpt-4',
 				rag_processor: 'no_rag',
-				capabilities: { vision: false, image_generation: false }
+				capabilities: { vision: false }
 			})
 		};
 
@@ -307,7 +311,7 @@ describe('revertToInitial', () => {
 				connector: 'openai',
 				llm: 'gpt-4',
 				rag_processor: 'no_rag',
-				capabilities: { vision: false, image_generation: false }
+				capabilities: { vision: false }
 			})
 		};
 
@@ -352,18 +356,6 @@ describe('clearRagDependentState', () => {
 		expect(form.selectedKnowledgeBases).toEqual([]);
 		expect(form.knowledgeBaseError).toBe('');
 		expect(form.kbFetchAttempted).toBe(false);
-	});
-
-	test('clears file selection when called (caller ensures not on single_file_rag)', () => {
-		const form = createAssistantFormState();
-		form.selectedFilePath = '/path/to/file.pdf';
-		form.userFiles = [{ name: 'file.pdf', path: '/path/to/file.pdf' }];
-
-		clearRagDependentState(form);
-
-		expect(form.selectedFilePath).toBe('');
-		// userFiles are NOT cleared (to avoid refetching)
-		expect(form.userFiles.length).toBe(1);
 	});
 
 	test('clears rubric selection when called (caller ensures not on rubric_rag)', () => {

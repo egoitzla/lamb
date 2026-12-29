@@ -6,6 +6,8 @@
 #     -f docker-compose.next.dev.yaml \
 #     up -d
 #
+# Add --profile old-kb when the installation still has assistants on the old KB Server.
+#
 # The base stack remains production-like. This overlay only adds source bind
 # mounts, reload commands, and the Vite development server.
 
@@ -54,30 +56,9 @@ services:
       - --reload-dir
       - /app/backend
 
-  library-manager:
-    environment:
-      GLOBAL_LOG_LEVEL: ${GLOBAL_LOG_LEVEL:-INFO}
-      LM_LOG_LEVEL: ${LM_LOG_LEVEL:-INFO}
-      PYTHONDONTWRITEBYTECODE: "1"
-      WATCHFILES_FORCE_POLLING: "true"
-    volumes:
-      - type: bind
-        source: ./library-manager/backend
-        target: /app
-    command:
-      - uvicorn
-      - main:app
-      - --host
-      - 0.0.0.0
-      - --port
-      - "9091"
-      - --reload
-      - --reload-dir
-      - /app
-
   frontend-dev:
     image: node:20-alpine
-    working_dir: /app
+    working_dir: /frontend/svelte-app
     init: true
     environment:
       HOST: 0.0.0.0
@@ -86,8 +67,13 @@ services:
     volumes:
       - type: bind
         source: ./frontend/svelte-app
-        target: /app
-      - frontend-node-modules:/app/node_modules
+        target: /frontend/svelte-app
+      # package.json uses file:../chat-markdown. npm copies this package on install.
+      - type: bind
+        source: ./frontend/chat-markdown
+        target: /frontend/chat-markdown
+        read_only: true
+      - frontend-node-modules:/frontend/svelte-app/node_modules
       - frontend-npm-cache:/root/.npm
     ports:
       - "5173:5173"
@@ -96,7 +82,7 @@ services:
         condition: service_healthy
     command: >
       sh -lc "test -f static/config.js || cp static/config.js.sample static/config.js;
-      npm install --prefer-offline --no-audit --no-fund &&
+      npm install --prefer-offline --no-audit --no-fund --no-save ../chat-markdown &&
       npm run dev -- --host 0.0.0.0"
     healthcheck:
       test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:5173"]

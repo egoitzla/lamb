@@ -154,6 +154,100 @@
         }
       ]
     },
+    "aac.mode": {
+      "params": [
+        {
+          "name": "session_id",
+          "kind": "TyperArgument",
+          "opts": [
+            "session_id"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "mode",
+          "kind": "TyperArgument",
+          "opts": [
+            "mode"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        }
+      ]
+    },
+    "aac.new-task": {
+      "params": [
+        {
+          "name": "session_id",
+          "kind": "TyperArgument",
+          "opts": [
+            "session_id"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        }
+      ]
+    },
+    "aac.report": {
+      "params": [
+        {
+          "name": "session_id",
+          "kind": "TyperArgument",
+          "opts": [
+            "session_id"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "report_id",
+          "kind": "TyperArgument",
+          "opts": [
+            "report_id"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        }
+      ]
+    },
+    "aac.changes": {
+      "params": [
+        {
+          "name": "session_id",
+          "kind": "TyperArgument",
+          "opts": [
+            "session_id"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        }
+      ]
+    },
     "aac.skills": {
       "params": [
         {
@@ -582,6 +676,1621 @@
           "secondary_opts": [],
           "required": false,
           "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        }
+      ]
+    },
+    "result.read": {
+      "params": [
+        {
+          "name": "result_id",
+          "kind": "TyperArgument",
+          "opts": [
+            "result_id"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "path",
+          "kind": "TyperOption",
+          "opts": [
+            "--path"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "offset",
+          "kind": "TyperOption",
+          "opts": [
+            "--offset"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "0",
+          "type": "<IntRange x>=0>",
+          "nargs": 1,
+          "is_flag": false
+        }
+      ]
+    },
+    "moodle.news": {
+      "params": [
+        {
+          "name": "all_courses",
+          "kind": "TyperOption",
+          "opts": [
+            "--all-courses"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "False",
+          "type": "BOOL",
+          "nargs": 1,
+          "is_flag": true
+        },
+        {
+          "name": "course",
+          "kind": "TyperOption",
+          "opts": [
+            "--course"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "INT",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "month",
+          "kind": "TyperOption",
+          "opts": [
+            "--month"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "since",
+          "kind": "TyperOption",
+          "opts": [
+            "--since"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "until",
+          "kind": "TyperOption",
+          "opts": [
+            "--until"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "tz",
+          "kind": "TyperOption",
+          "opts": [
+            "--tz"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "UTC",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "max_posts",
+          "kind": "TyperOption",
+          "opts": [
+            "--max-posts"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "200",
+          "type": "<IntRange 1<=x<=200>",
+          "nargs": 1,
+          "is_flag": false
+        }
+      ]
+    },
+    "moodle.evidence": {
+      "params": [
+        {
+          "name": "result_id",
+          "kind": "TyperArgument",
+          "opts": [
+            "result_id"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "offset",
+          "kind": "TyperOption",
+          "opts": [
+            "--offset"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "0",
+          "type": "<IntRange x>=0>",
+          "nargs": 1,
+          "is_flag": false
+        }
+      ]
+    },
+    "moodle.continue": {
+      "params": [
+        {
+          "name": "result_id",
+          "kind": "TyperArgument",
+          "opts": [
+            "result_id"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        }
+      ]
+    },
+    "moodle.runs": {
+      "params": []
+    },
+    "moodle.forum.activity": {
+      "params": [
+        {
+          "name": "all_courses",
+          "kind": "TyperOption",
+          "opts": [
+            "--all-courses"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "False",
+          "type": "BOOL",
+          "nargs": 1,
+          "is_flag": true
+        },
+        {
+          "name": "course",
+          "kind": "TyperOption",
+          "opts": [
+            "--course"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "INT",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "month",
+          "kind": "TyperOption",
+          "opts": [
+            "--month"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "since",
+          "kind": "TyperOption",
+          "opts": [
+            "--since"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "until",
+          "kind": "TyperOption",
+          "opts": [
+            "--until"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "tz",
+          "kind": "TyperOption",
+          "opts": [
+            "--tz"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "UTC",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "max_posts",
+          "kind": "TyperOption",
+          "opts": [
+            "--max-posts"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "200",
+          "type": "<IntRange 1<=x<=200>",
+          "nargs": 1,
+          "is_flag": false
+        }
+      ]
+    },
+    "moodle.documents.start": {
+      "params": []
+    },
+    "moodle.page.list": {
+      "params": [
+        {
+          "name": "course_id",
+          "kind": "TyperArgument",
+          "opts": [
+            "course_id"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "INT",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "session",
+          "kind": "TyperOption",
+          "opts": [
+            "--session"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        }
+      ]
+    },
+    "moodle.page.read": {
+      "params": [
+        {
+          "name": "source_ref",
+          "kind": "TyperArgument",
+          "opts": [
+            "source_ref"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "session",
+          "kind": "TyperOption",
+          "opts": [
+            "--session"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        }
+      ]
+    },
+    "moodle.book.list": {
+      "params": [
+        {
+          "name": "course_id",
+          "kind": "TyperArgument",
+          "opts": [
+            "course_id"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "INT",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "session",
+          "kind": "TyperOption",
+          "opts": [
+            "--session"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        }
+      ]
+    },
+    "moodle.book.read": {
+      "params": [
+        {
+          "name": "source_ref",
+          "kind": "TyperArgument",
+          "opts": [
+            "source_ref"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "session",
+          "kind": "TyperOption",
+          "opts": [
+            "--session"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        }
+      ]
+    },
+    "moodle.folder.list": {
+      "params": [
+        {
+          "name": "course_id",
+          "kind": "TyperArgument",
+          "opts": [
+            "course_id"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "INT",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "session",
+          "kind": "TyperOption",
+          "opts": [
+            "--session"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        }
+      ]
+    },
+    "moodle.folder.inspect": {
+      "params": [
+        {
+          "name": "source_ref",
+          "kind": "TyperArgument",
+          "opts": [
+            "source_ref"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "session",
+          "kind": "TyperOption",
+          "opts": [
+            "--session"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "path",
+          "kind": "TyperOption",
+          "opts": [
+            "--path"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "/",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "exclude",
+          "kind": "TyperOption",
+          "opts": [
+            "--exclude"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "[]",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        }
+      ]
+    },
+    "moodle.folder.status": {
+      "params": [
+        {
+          "name": "batch_id",
+          "kind": "TyperArgument",
+          "opts": [
+            "batch_id"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "session",
+          "kind": "TyperOption",
+          "opts": [
+            "--session"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        }
+      ]
+    },
+    "moodle.folder.retry": {
+      "params": [
+        {
+          "name": "batch_id",
+          "kind": "TyperArgument",
+          "opts": [
+            "batch_id"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "session",
+          "kind": "TyperOption",
+          "opts": [
+            "--session"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        }
+      ]
+    },
+    "moodle.folder.stop": {
+      "params": [
+        {
+          "name": "batch_id",
+          "kind": "TyperArgument",
+          "opts": [
+            "batch_id"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "session",
+          "kind": "TyperOption",
+          "opts": [
+            "--session"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        }
+      ]
+    },
+    "moodle.folder.finish": {
+      "params": [
+        {
+          "name": "batch_id",
+          "kind": "TyperArgument",
+          "opts": [
+            "batch_id"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "session",
+          "kind": "TyperOption",
+          "opts": [
+            "--session"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "confirm",
+          "kind": "TyperOption",
+          "opts": [
+            "--confirm"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        }
+      ]
+    },
+    "moodle.course.get": {
+      "params": [
+        {
+          "name": "course_id",
+          "kind": "TyperArgument",
+          "opts": [
+            "course_id"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "INT",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "session",
+          "kind": "TyperOption",
+          "opts": [
+            "--session"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        }
+      ]
+    },
+    "moodle.course.contents": {
+      "params": [
+        {
+          "name": "course_id",
+          "kind": "TyperArgument",
+          "opts": [
+            "course_id"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "INT",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "session",
+          "kind": "TyperOption",
+          "opts": [
+            "--session"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        }
+      ]
+    },
+    "moodle.file.list": {
+      "params": [
+        {
+          "name": "contextid",
+          "kind": "TyperArgument",
+          "opts": [
+            "contextid"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "INT",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "component",
+          "kind": "TyperOption",
+          "opts": [
+            "--component"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "filearea",
+          "kind": "TyperOption",
+          "opts": [
+            "--filearea"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "content",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "filepath",
+          "kind": "TyperOption",
+          "opts": [
+            "--filepath"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "/",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "itemid",
+          "kind": "TyperOption",
+          "opts": [
+            "--itemid"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "0",
+          "type": "INT",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "session",
+          "kind": "TyperOption",
+          "opts": [
+            "--session"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        }
+      ]
+    },
+    "moodle.file.read": {
+      "params": [
+        {
+          "name": "source_ref",
+          "kind": "TyperArgument",
+          "opts": [
+            "source_ref"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "session",
+          "kind": "TyperOption",
+          "opts": [
+            "--session"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        }
+      ]
+    },
+    "moodle.import.folder": {
+      "params": [
+        {
+          "name": "source_ref",
+          "kind": "TyperArgument",
+          "opts": [
+            "source_ref"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "library",
+          "kind": "TyperOption",
+          "opts": [
+            "--library"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "new_library",
+          "kind": "TyperOption",
+          "opts": [
+            "--new-library"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "description",
+          "kind": "TyperOption",
+          "opts": [
+            "--description"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "session",
+          "kind": "TyperOption",
+          "opts": [
+            "--session"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "path",
+          "kind": "TyperOption",
+          "opts": [
+            "--path"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "/",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "exclude",
+          "kind": "TyperOption",
+          "opts": [
+            "--exclude"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "[]",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "confirm",
+          "kind": "TyperOption",
+          "opts": [
+            "--confirm"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        }
+      ]
+    },
+    "moodle.import.course": {
+      "params": [
+        {
+          "name": "course_id",
+          "kind": "TyperArgument",
+          "opts": [
+            "course_id"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "INT",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "module",
+          "kind": "TyperOption",
+          "opts": [
+            "--module"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "INT",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "library",
+          "kind": "TyperOption",
+          "opts": [
+            "--library"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "new_library",
+          "kind": "TyperOption",
+          "opts": [
+            "--new-library"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "description",
+          "kind": "TyperOption",
+          "opts": [
+            "--description"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "session",
+          "kind": "TyperOption",
+          "opts": [
+            "--session"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "confirm",
+          "kind": "TyperOption",
+          "opts": [
+            "--confirm"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        }
+      ]
+    },
+    "moodle.import.file": {
+      "params": [
+        {
+          "name": "source_ref",
+          "kind": "TyperArgument",
+          "opts": [
+            "source_ref"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "library",
+          "kind": "TyperOption",
+          "opts": [
+            "--library"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "session",
+          "kind": "TyperOption",
+          "opts": [
+            "--session"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "confirm",
+          "kind": "TyperOption",
+          "opts": [
+            "--confirm"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        }
+      ]
+    },
+    "moodle.import.page": {
+      "params": [
+        {
+          "name": "source_ref",
+          "kind": "TyperArgument",
+          "opts": [
+            "source_ref"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "library",
+          "kind": "TyperOption",
+          "opts": [
+            "--library"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "session",
+          "kind": "TyperOption",
+          "opts": [
+            "--session"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "confirm",
+          "kind": "TyperOption",
+          "opts": [
+            "--confirm"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        }
+      ]
+    },
+    "moodle.import.book": {
+      "params": [
+        {
+          "name": "source_ref",
+          "kind": "TyperArgument",
+          "opts": [
+            "source_ref"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "library",
+          "kind": "TyperOption",
+          "opts": [
+            "--library"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "session",
+          "kind": "TyperOption",
+          "opts": [
+            "--session"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "confirm",
+          "kind": "TyperOption",
+          "opts": [
+            "--confirm"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        }
+      ]
+    },
+    "moodle.import.list": {
+      "params": [
+        {
+          "name": "session",
+          "kind": "TyperOption",
+          "opts": [
+            "--session"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        }
+      ]
+    },
+    "moodle.import.check": {
+      "params": [
+        {
+          "name": "import_id",
+          "kind": "TyperArgument",
+          "opts": [
+            "import_id"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "session",
+          "kind": "TyperOption",
+          "opts": [
+            "--session"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "verify_content",
+          "kind": "TyperOption",
+          "opts": [
+            "--verify-content"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "False",
+          "type": "BOOL",
+          "nargs": 1,
+          "is_flag": true
+        }
+      ]
+    },
+    "moodle.import.refresh": {
+      "params": [
+        {
+          "name": "import_id",
+          "kind": "TyperArgument",
+          "opts": [
+            "import_id"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "session",
+          "kind": "TyperOption",
+          "opts": [
+            "--session"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "confirm",
+          "kind": "TyperOption",
+          "opts": [
+            "--confirm"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        }
+      ]
+    },
+    "moodle.import.status": {
+      "params": [
+        {
+          "name": "import_id",
+          "kind": "TyperArgument",
+          "opts": [
+            "import_id"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "session",
+          "kind": "TyperOption",
+          "opts": [
+            "--session"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        }
+      ]
+    },
+    "moodle.import.finish": {
+      "params": [
+        {
+          "name": "import_id",
+          "kind": "TyperArgument",
+          "opts": [
+            "import_id"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "session",
+          "kind": "TyperOption",
+          "opts": [
+            "--session"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        }
+      ]
+    },
+    "moodle.read.summary": {
+      "params": [
+        {
+          "name": "read_id",
+          "kind": "TyperArgument",
+          "opts": [
+            "read_id"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "session",
+          "kind": "TyperOption",
+          "opts": [
+            "--session"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "passages",
+          "kind": "TyperOption",
+          "opts": [
+            "--passages"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "pages",
+          "kind": "TyperOption",
+          "opts": [
+            "--pages"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "section",
+          "kind": "TyperOption",
+          "opts": [
+            "--section"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "focus",
+          "kind": "TyperOption",
+          "opts": [
+            "--focus"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        }
+      ]
+    },
+    "moodle.read.ask": {
+      "params": [
+        {
+          "name": "read_id",
+          "kind": "TyperArgument",
+          "opts": [
+            "read_id"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "question",
+          "kind": "TyperArgument",
+          "opts": [
+            "question"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "session",
+          "kind": "TyperOption",
+          "opts": [
+            "--session"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        }
+      ]
+    },
+    "moodle.read.verbatim": {
+      "params": [
+        {
+          "name": "read_id",
+          "kind": "TyperArgument",
+          "opts": [
+            "read_id"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "session",
+          "kind": "TyperOption",
+          "opts": [
+            "--session"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "passages",
+          "kind": "TyperOption",
+          "opts": [
+            "--passages"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "pages",
+          "kind": "TyperOption",
+          "opts": [
+            "--pages"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "find",
+          "kind": "TyperOption",
+          "opts": [
+            "--find"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "offset",
+          "kind": "TyperOption",
+          "opts": [
+            "--offset"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "0",
+          "type": "<IntRange x>=0>",
+          "nargs": 1,
+          "is_flag": false
+        }
+      ]
+    },
+    "moodle.chart.list": {
+      "params": [
+        {
+          "name": "offset",
+          "kind": "TyperOption",
+          "opts": [
+            "--offset"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "0",
+          "type": "<IntRange x>=0>",
+          "nargs": 1,
+          "is_flag": false
+        }
+      ]
+    },
+    "moodle.chart.read": {
+      "params": [
+        {
+          "name": "chart_id",
+          "kind": "TyperArgument",
+          "opts": [
+            "chart_id"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        }
+      ]
+    },
+    "moodle.chart.submissions": {
+      "params": [
+        {
+          "name": "course",
+          "kind": "TyperOption",
+          "opts": [
+            "--course"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "<IntRange x>=1>",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "tz",
+          "kind": "TyperOption",
+          "opts": [
+            "--tz"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "UTC",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "language",
+          "kind": "TyperOption",
+          "opts": [
+            "--language"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "en",
           "type": "STRING",
           "nargs": 1,
           "is_flag": false
@@ -1104,6 +2813,19 @@
           "is_flag": false
         },
         {
+          "name": "model_role",
+          "kind": "TyperOption",
+          "opts": [
+            "--model-role"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
           "name": "connector",
           "kind": "TyperOption",
           "opts": [
@@ -1121,6 +2843,19 @@
           "kind": "TyperOption",
           "opts": [
             "--llm"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "temperature",
+          "kind": "TyperOption",
+          "opts": [
+            "--temperature"
           ],
           "secondary_opts": [],
           "required": false,
@@ -1156,20 +2891,6 @@
           "is_flag": false
         },
         {
-          "name": "file_path",
-          "kind": "TyperOption",
-          "opts": [
-            "--file-reference",
-            "--file-path"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
           "name": "rubric_id",
           "kind": "TyperOption",
           "opts": [
@@ -1196,6 +2917,19 @@
           "is_flag": false
         },
         {
+          "name": "fixed_document",
+          "kind": "TyperOption",
+          "opts": [
+            "--fixed-document"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
           "name": "vision",
           "kind": "TyperOption",
           "opts": [
@@ -1211,13 +2945,13 @@
           "is_flag": true
         },
         {
-          "name": "image_generation",
+          "name": "retrieved_images",
           "kind": "TyperOption",
           "opts": [
-            "--image-generation"
+            "--retrieved-images"
           ],
           "secondary_opts": [
-            "--no-image-generation"
+            "--no-retrieved-images"
           ],
           "required": false,
           "default": "False",
@@ -1256,6 +2990,47 @@
           "kind": "TyperOption",
           "opts": [
             "--prompt-template"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "random_filter",
+          "kind": "TyperOption",
+          "opts": [
+            "--random-filter"
+          ],
+          "secondary_opts": [
+            "--no-random-filter"
+          ],
+          "required": false,
+          "default": "None",
+          "type": "BOOL",
+          "nargs": 1,
+          "is_flag": true
+        },
+        {
+          "name": "notepad",
+          "kind": "TyperOption",
+          "opts": [
+            "--notepad"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "prompt_filters",
+          "kind": "TyperOption",
+          "opts": [
+            "--prompt-filters"
           ],
           "secondary_opts": [],
           "required": false,
@@ -1352,6 +3127,19 @@
           "is_flag": false
         },
         {
+          "name": "model_role",
+          "kind": "TyperOption",
+          "opts": [
+            "--model-role"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
           "name": "connector",
           "kind": "TyperOption",
           "opts": [
@@ -1369,6 +3157,19 @@
           "kind": "TyperOption",
           "opts": [
             "--llm"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "temperature",
+          "kind": "TyperOption",
+          "opts": [
+            "--temperature"
           ],
           "secondary_opts": [],
           "required": false,
@@ -1404,20 +3205,6 @@
           "is_flag": false
         },
         {
-          "name": "file_path",
-          "kind": "TyperOption",
-          "opts": [
-            "--file-reference",
-            "--file-path"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
           "name": "rubric_id",
           "kind": "TyperOption",
           "opts": [
@@ -1444,6 +3231,32 @@
           "is_flag": false
         },
         {
+          "name": "fixed_document",
+          "kind": "TyperOption",
+          "opts": [
+            "--fixed-document"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "no_fixed_document",
+          "kind": "TyperOption",
+          "opts": [
+            "--no-fixed-document"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "False",
+          "type": "BOOL",
+          "nargs": 1,
+          "is_flag": true
+        },
+        {
           "name": "vision",
           "kind": "TyperOption",
           "opts": [
@@ -1459,13 +3272,13 @@
           "is_flag": true
         },
         {
-          "name": "image_generation",
+          "name": "retrieved_images",
           "kind": "TyperOption",
           "opts": [
-            "--image-generation"
+            "--retrieved-images"
           ],
           "secondary_opts": [
-            "--no-image-generation"
+            "--no-retrieved-images"
           ],
           "required": false,
           "default": "None",
@@ -1504,6 +3317,47 @@
           "kind": "TyperOption",
           "opts": [
             "--prompt-template"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "random_filter",
+          "kind": "TyperOption",
+          "opts": [
+            "--random-filter"
+          ],
+          "secondary_opts": [
+            "--no-random-filter"
+          ],
+          "required": false,
+          "default": "None",
+          "type": "BOOL",
+          "nargs": 1,
+          "is_flag": true
+        },
+        {
+          "name": "notepad",
+          "kind": "TyperOption",
+          "opts": [
+            "--notepad"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "prompt_filters",
+          "kind": "TyperOption",
+          "opts": [
+            "--prompt-filters"
           ],
           "secondary_opts": [],
           "required": false,
@@ -1684,6 +3538,200 @@
         }
       ]
     },
+    "assistant.preview-filters": {
+      "params": [
+        {
+          "name": "assistant_id",
+          "kind": "TyperArgument",
+          "opts": [
+            "assistant_id"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "output",
+          "kind": "TyperOption",
+          "opts": [
+            "-o",
+            "--output"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        }
+      ]
+    },
+    "assistant.move": {
+      "params": [
+        {
+          "name": "assistant_id",
+          "kind": "TyperArgument",
+          "opts": [
+            "assistant_id"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "output",
+          "kind": "TyperOption",
+          "opts": [
+            "-o",
+            "--output"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        }
+      ]
+    },
+    "assistant.move-prepare": {
+      "params": [
+        {
+          "name": "assistant_id",
+          "kind": "TyperArgument",
+          "opts": [
+            "assistant_id"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "wait",
+          "kind": "TyperOption",
+          "opts": [
+            "--wait"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "False",
+          "type": "BOOL",
+          "nargs": 1,
+          "is_flag": true
+        },
+        {
+          "name": "timeout",
+          "kind": "TyperOption",
+          "opts": [
+            "--timeout"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "600",
+          "type": "FLOAT",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "output",
+          "kind": "TyperOption",
+          "opts": [
+            "-o",
+            "--output"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        }
+      ]
+    },
+    "assistant.move-switch": {
+      "params": [
+        {
+          "name": "assistant_id",
+          "kind": "TyperArgument",
+          "opts": [
+            "assistant_id"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "accept_missing",
+          "kind": "TyperOption",
+          "opts": [
+            "--accept-missing"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "False",
+          "type": "BOOL",
+          "nargs": 1,
+          "is_flag": true
+        },
+        {
+          "name": "confirm",
+          "kind": "TyperOption",
+          "opts": [
+            "--confirm",
+            "-y"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "False",
+          "type": "BOOL",
+          "nargs": 1,
+          "is_flag": true
+        }
+      ]
+    },
+    "assistant.move-back": {
+      "params": [
+        {
+          "name": "assistant_id",
+          "kind": "TyperArgument",
+          "opts": [
+            "assistant_id"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "confirm",
+          "kind": "TyperOption",
+          "opts": [
+            "--confirm",
+            "-y"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "False",
+          "type": "BOOL",
+          "nargs": 1,
+          "is_flag": true
+        }
+      ]
+    },
     "model.list": {
       "params": [
         {
@@ -1799,15 +3847,15 @@
           "is_flag": false
         },
         {
-          "name": "access_control",
+          "name": "passage_bytes",
           "kind": "TyperOption",
           "opts": [
-            "--access-control"
+            "--passage-bytes"
           ],
           "secondary_opts": [],
           "required": false,
           "default": "None",
-          "type": "STRING",
+          "type": "INT",
           "nargs": 1,
           "is_flag": false
         },
@@ -1862,19 +3910,6 @@
           "opts": [
             "--description",
             "-d"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "access_control",
-          "kind": "TyperOption",
-          "opts": [
-            "--access-control"
           ],
           "secondary_opts": [],
           "required": false,
@@ -1962,7 +3997,7 @@
         }
       ]
     },
-    "kb.upload": {
+    "kb.documents": {
       "params": [
         {
           "name": "kb_id",
@@ -1972,32 +4007,6 @@
           ],
           "secondary_opts": [],
           "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "files",
-          "kind": "TyperArgument",
-          "opts": [
-            "files"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": -1,
-          "is_flag": false
-        },
-        {
-          "name": "plugin",
-          "kind": "TyperOption",
-          "opts": [
-            "--plugin"
-          ],
-          "secondary_opts": [],
-          "required": false,
           "default": "None",
           "type": "STRING",
           "nargs": 1,
@@ -2019,7 +4028,7 @@
         }
       ]
     },
-    "kb.ingest": {
+    "kb.add": {
       "params": [
         {
           "name": "kb_id",
@@ -2035,11 +4044,10 @@
           "is_flag": false
         },
         {
-          "name": "plugin",
-          "kind": "TyperOption",
+          "name": "library_id",
+          "kind": "TyperArgument",
           "opts": [
-            "--plugin",
-            "-p"
+            "library_id"
           ],
           "secondary_opts": [],
           "required": true,
@@ -2049,10 +4057,63 @@
           "is_flag": false
         },
         {
-          "name": "url",
+          "name": "item_ids",
+          "kind": "TyperArgument",
+          "opts": [
+            "item_ids"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "STRING",
+          "nargs": -1,
+          "is_flag": false
+        },
+        {
+          "name": "everything",
           "kind": "TyperOption",
           "opts": [
-            "--url"
+            "--all"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "False",
+          "type": "BOOL",
+          "nargs": 1,
+          "is_flag": true
+        },
+        {
+          "name": "wait",
+          "kind": "TyperOption",
+          "opts": [
+            "--wait"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "False",
+          "type": "BOOL",
+          "nargs": 1,
+          "is_flag": true
+        },
+        {
+          "name": "timeout",
+          "kind": "TyperOption",
+          "opts": [
+            "--timeout"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "600",
+          "type": "FLOAT",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "output",
+          "kind": "TyperOption",
+          "opts": [
+            "-o",
+            "--output"
           ],
           "secondary_opts": [],
           "required": false,
@@ -2060,12 +4121,43 @@
           "type": "STRING",
           "nargs": 1,
           "is_flag": false
+        }
+      ]
+    },
+    "kb.wait": {
+      "params": [
+        {
+          "name": "kb_id",
+          "kind": "TyperArgument",
+          "opts": [
+            "kb_id"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
         },
         {
-          "name": "youtube",
+          "name": "timeout",
           "kind": "TyperOption",
           "opts": [
-            "--youtube"
+            "--timeout"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "600",
+          "type": "FLOAT",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "output",
+          "kind": "TyperOption",
+          "opts": [
+            "-o",
+            "--output"
           ],
           "secondary_opts": [],
           "required": false,
@@ -2073,12 +4165,197 @@
           "type": "STRING",
           "nargs": 1,
           "is_flag": false
+        }
+      ]
+    },
+    "kb.remove": {
+      "params": [
+        {
+          "name": "kb_id",
+          "kind": "TyperArgument",
+          "opts": [
+            "kb_id"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
         },
         {
-          "name": "param",
+          "name": "item_id",
+          "kind": "TyperArgument",
+          "opts": [
+            "item_id"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "confirm",
           "kind": "TyperOption",
           "opts": [
-            "--param"
+            "--confirm",
+            "-y"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "False",
+          "type": "BOOL",
+          "nargs": 1,
+          "is_flag": true
+        }
+      ]
+    },
+    "kb.passages": {
+      "params": [
+        {
+          "name": "kb_id",
+          "kind": "TyperArgument",
+          "opts": [
+            "kb_id"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "item_id",
+          "kind": "TyperArgument",
+          "opts": [
+            "item_id"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "limit",
+          "kind": "TyperOption",
+          "opts": [
+            "--limit",
+            "-l"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "50",
+          "type": "INT",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "offset",
+          "kind": "TyperOption",
+          "opts": [
+            "--offset"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "0",
+          "type": "INT",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "output",
+          "kind": "TyperOption",
+          "opts": [
+            "-o",
+            "--output"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        }
+      ]
+    },
+    "kb.rebuild": {
+      "params": [
+        {
+          "name": "kb_id",
+          "kind": "TyperArgument",
+          "opts": [
+            "kb_id"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "passage_bytes",
+          "kind": "TyperOption",
+          "opts": [
+            "--passage-bytes"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "INT",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "cancel",
+          "kind": "TyperOption",
+          "opts": [
+            "--cancel"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "False",
+          "type": "BOOL",
+          "nargs": 1,
+          "is_flag": true
+        },
+        {
+          "name": "wait",
+          "kind": "TyperOption",
+          "opts": [
+            "--wait"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "False",
+          "type": "BOOL",
+          "nargs": 1,
+          "is_flag": true
+        },
+        {
+          "name": "timeout",
+          "kind": "TyperOption",
+          "opts": [
+            "--timeout"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "600",
+          "type": "FLOAT",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "output",
+          "kind": "TyperOption",
+          "opts": [
+            "-o",
+            "--output"
           ],
           "secondary_opts": [],
           "required": false,
@@ -2118,20 +4395,6 @@
           "is_flag": false
         },
         {
-          "name": "plugin",
-          "kind": "TyperOption",
-          "opts": [
-            "--plugin",
-            "-p"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
           "name": "top_k",
           "kind": "TyperOption",
           "opts": [
@@ -2142,20 +4405,6 @@
           "required": false,
           "default": "None",
           "type": "INT",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "threshold",
-          "kind": "TyperOption",
-          "opts": [
-            "--threshold",
-            "-t"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "FLOAT",
           "nargs": 1,
           "is_flag": false
         },
@@ -2219,43 +4468,7 @@
         }
       ]
     },
-    "kb.plugins": {
-      "params": [
-        {
-          "name": "output",
-          "kind": "TyperOption",
-          "opts": [
-            "-o",
-            "--output"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        }
-      ]
-    },
-    "kb.query-plugins": {
-      "params": [
-        {
-          "name": "output",
-          "kind": "TyperOption",
-          "opts": [
-            "-o",
-            "--output"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        }
-      ]
-    },
-    "kb.jobs": {
+    "kb.move": {
       "params": [
         {
           "name": "kb_id",
@@ -2286,7 +4499,7 @@
         }
       ]
     },
-    "kb.status": {
+    "kb.move-prepare": {
       "params": [
         {
           "name": "kb_id",
@@ -2298,6 +4511,32 @@
           "required": true,
           "default": "None",
           "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "wait",
+          "kind": "TyperOption",
+          "opts": [
+            "--wait"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "False",
+          "type": "BOOL",
+          "nargs": 1,
+          "is_flag": true
+        },
+        {
+          "name": "timeout",
+          "kind": "TyperOption",
+          "opts": [
+            "--timeout"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "600",
+          "type": "FLOAT",
           "nargs": 1,
           "is_flag": false
         },
@@ -2776,6 +5015,234 @@
         }
       ]
     },
+    "library.figures": {
+      "params": [
+        {
+          "name": "library_id",
+          "kind": "TyperArgument",
+          "opts": [
+            "library_id"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "item_id",
+          "kind": "TyperArgument",
+          "opts": [
+            "item_id"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "output",
+          "kind": "TyperOption",
+          "opts": [
+            "-o",
+            "--output"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        }
+      ]
+    },
+    "library.describe-figure": {
+      "params": [
+        {
+          "name": "library_id",
+          "kind": "TyperArgument",
+          "opts": [
+            "library_id"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "item_id",
+          "kind": "TyperArgument",
+          "opts": [
+            "item_id"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "name",
+          "kind": "TyperArgument",
+          "opts": [
+            "name"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "output",
+          "kind": "TyperOption",
+          "opts": [
+            "-o",
+            "--output"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        }
+      ]
+    },
+    "library.update-item": {
+      "params": [
+        {
+          "name": "library_id",
+          "kind": "TyperArgument",
+          "opts": [
+            "library_id"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "item_id",
+          "kind": "TyperArgument",
+          "opts": [
+            "item_id"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "title",
+          "kind": "TyperOption",
+          "opts": [
+            "--title",
+            "-t"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "summary",
+          "kind": "TyperOption",
+          "opts": [
+            "--summary"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "figure",
+          "kind": "TyperOption",
+          "opts": [
+            "--figure"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "description",
+          "kind": "TyperOption",
+          "opts": [
+            "--description",
+            "-d"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "original",
+          "kind": "TyperOption",
+          "opts": [
+            "--original"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "False",
+          "type": "BOOL",
+          "nargs": 1,
+          "is_flag": true
+        }
+      ]
+    },
+    "library.summarize": {
+      "params": [
+        {
+          "name": "library_id",
+          "kind": "TyperArgument",
+          "opts": [
+            "library_id"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "item_id",
+          "kind": "TyperArgument",
+          "opts": [
+            "item_id"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        }
+      ]
+    },
     "library.delete-item": {
       "params": [
         {
@@ -2885,19 +5352,6 @@
           "is_flag": false
         },
         {
-          "name": "image_descriptions",
-          "kind": "TyperOption",
-          "opts": [
-            "--image-descriptions"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
           "name": "crawl_depth",
           "kind": "TyperOption",
           "opts": [
@@ -2953,283 +5407,6 @@
           ],
           "secondary_opts": [],
           "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        }
-      ]
-    },
-    "job.list": {
-      "params": [
-        {
-          "name": "kb_id",
-          "kind": "TyperArgument",
-          "opts": [
-            "kb_id"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "status",
-          "kind": "TyperOption",
-          "opts": [
-            "--status",
-            "-s"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "limit",
-          "kind": "TyperOption",
-          "opts": [
-            "--limit",
-            "-l"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "50",
-          "type": "INT",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "offset",
-          "kind": "TyperOption",
-          "opts": [
-            "--offset"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "0",
-          "type": "INT",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "sort_by",
-          "kind": "TyperOption",
-          "opts": [
-            "--sort-by"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "sort_order",
-          "kind": "TyperOption",
-          "opts": [
-            "--sort-order"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "output",
-          "kind": "TyperOption",
-          "opts": [
-            "-o",
-            "--output"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        }
-      ]
-    },
-    "job.get": {
-      "params": [
-        {
-          "name": "kb_id",
-          "kind": "TyperArgument",
-          "opts": [
-            "kb_id"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "job_id",
-          "kind": "TyperArgument",
-          "opts": [
-            "job_id"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "output",
-          "kind": "TyperOption",
-          "opts": [
-            "-o",
-            "--output"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        }
-      ]
-    },
-    "job.retry": {
-      "params": [
-        {
-          "name": "kb_id",
-          "kind": "TyperArgument",
-          "opts": [
-            "kb_id"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "job_id",
-          "kind": "TyperArgument",
-          "opts": [
-            "job_id"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        }
-      ]
-    },
-    "job.cancel": {
-      "params": [
-        {
-          "name": "kb_id",
-          "kind": "TyperArgument",
-          "opts": [
-            "kb_id"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "job_id",
-          "kind": "TyperArgument",
-          "opts": [
-            "job_id"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        }
-      ]
-    },
-    "job.watch": {
-      "params": [
-        {
-          "name": "kb_id",
-          "kind": "TyperArgument",
-          "opts": [
-            "kb_id"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "job_id",
-          "kind": "TyperArgument",
-          "opts": [
-            "job_id"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "interval",
-          "kind": "TyperOption",
-          "opts": [
-            "--interval",
-            "-i"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "3.0",
-          "type": "FLOAT",
-          "nargs": 1,
-          "is_flag": false
-        }
-      ]
-    },
-    "job.status": {
-      "params": [
-        {
-          "name": "kb_id",
-          "kind": "TyperArgument",
-          "opts": [
-            "kb_id"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "output",
-          "kind": "TyperOption",
-          "opts": [
-            "-o",
-            "--output"
-          ],
-          "secondary_opts": [],
-          "required": false,
           "default": "None",
           "type": "STRING",
           "nargs": 1,
@@ -3310,19 +5487,6 @@
           ],
           "secondary_opts": [],
           "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "admin_user_id",
-          "kind": "TyperOption",
-          "opts": [
-            "--admin-user-id"
-          ],
-          "secondary_opts": [],
-          "required": false,
           "default": "None",
           "type": "STRING",
           "nargs": 1,
@@ -3683,20 +5847,6 @@
           "is_flag": false
         },
         {
-          "name": "user_type",
-          "kind": "TyperOption",
-          "opts": [
-            "--user-type",
-            "-t"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "creator",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
           "name": "enabled",
           "kind": "TyperOption",
           "opts": [
@@ -3887,63 +6037,6 @@
           ],
           "secondary_opts": [],
           "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        }
-      ]
-    },
-    "user.bulk-import": {
-      "params": [
-        {
-          "name": "file",
-          "kind": "TyperArgument",
-          "opts": [
-            "file"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "dry_run",
-          "kind": "TyperOption",
-          "opts": [
-            "--dry-run"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "False",
-          "type": "BOOL",
-          "nargs": 1,
-          "is_flag": true
-        },
-        {
-          "name": "org",
-          "kind": "TyperOption",
-          "opts": [
-            "--org"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "output",
-          "kind": "TyperOption",
-          "opts": [
-            "-o",
-            "--output"
-          ],
-          "secondary_opts": [],
-          "required": false,
           "default": "None",
           "type": "STRING",
           "nargs": 1,
@@ -5039,6 +7132,252 @@
         }
       ]
     },
+    "notepad.list": {
+      "params": [
+        {
+          "name": "search",
+          "kind": "TyperOption",
+          "opts": [
+            "--search"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "page",
+          "kind": "TyperOption",
+          "opts": [
+            "--page"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "1",
+          "type": "<IntRange x>=1>",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "per_page",
+          "kind": "TyperOption",
+          "opts": [
+            "--per-page"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "20",
+          "type": "<IntRange 1<=x<=100>",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "output",
+          "kind": "TyperOption",
+          "opts": [
+            "-o",
+            "--output"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        }
+      ]
+    },
+    "notepad.get": {
+      "params": [
+        {
+          "name": "notepad_id",
+          "kind": "TyperArgument",
+          "opts": [
+            "notepad_id"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "page",
+          "kind": "TyperOption",
+          "opts": [
+            "--page"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "<IntRange x>=1>",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "output",
+          "kind": "TyperOption",
+          "opts": [
+            "-o",
+            "--output"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        }
+      ]
+    },
+    "notepad.create": {
+      "params": [
+        {
+          "name": "name",
+          "kind": "TyperArgument",
+          "opts": [
+            "name"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "initial",
+          "kind": "TyperOption",
+          "opts": [
+            "--pages"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "output",
+          "kind": "TyperOption",
+          "opts": [
+            "-o",
+            "--output"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        }
+      ]
+    },
+    "notepad.add-page": {
+      "params": [
+        {
+          "name": "notepad_id",
+          "kind": "TyperArgument",
+          "opts": [
+            "notepad_id"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "revision",
+          "kind": "TyperOption",
+          "opts": [
+            "--revision"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "<IntRange x>=1>",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "title",
+          "kind": "TyperOption",
+          "opts": [
+            "--title"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "text",
+          "kind": "TyperOption",
+          "opts": [
+            "--text"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "output",
+          "kind": "TyperOption",
+          "opts": [
+            "-o",
+            "--output"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        }
+      ]
+    },
+    "test.cases": {
+      "params": [
+        {
+          "name": "assistant_id",
+          "kind": "TyperArgument",
+          "opts": [
+            "assistant_id"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "INT",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "output",
+          "kind": "TyperOption",
+          "opts": [
+            "-o",
+            "--output"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        }
+      ]
+    },
     "test.scenarios": {
       "params": [
         {
@@ -5310,6 +7649,50 @@
         }
       ]
     },
+    "test.case-detail": {
+      "params": [
+        {
+          "name": "scenario_id",
+          "kind": "TyperArgument",
+          "opts": [
+            "scenario_id"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "assistant_id",
+          "kind": "TyperArgument",
+          "opts": [
+            "assistant_id"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "INT",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "output",
+          "kind": "TyperOption",
+          "opts": [
+            "-o",
+            "--output"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        }
+      ]
+    },
     "test.scenario-detail": {
       "params": [
         {
@@ -5351,6 +7734,50 @@
           "type": "STRING",
           "nargs": 1,
           "is_flag": false
+        }
+      ]
+    },
+    "test.delete-case": {
+      "params": [
+        {
+          "name": "scenario_id",
+          "kind": "TyperArgument",
+          "opts": [
+            "scenario_id"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "assistant_id",
+          "kind": "TyperArgument",
+          "opts": [
+            "assistant_id"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "INT",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "confirm",
+          "kind": "TyperOption",
+          "opts": [
+            "--confirm",
+            "-y"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "False",
+          "type": "BOOL",
+          "nargs": 1,
+          "is_flag": true
         }
       ]
     },
@@ -5432,6 +7859,7 @@
           "name": "bypass",
           "kind": "TyperOption",
           "opts": [
+            "--debug",
             "--bypass",
             "-b"
           ],
@@ -5611,6 +8039,19 @@
           "secondary_opts": [],
           "required": false,
           "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "evaluator",
+          "kind": "TyperOption",
+          "opts": [
+            "--evaluator"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "user",
           "type": "STRING",
           "nargs": 1,
           "is_flag": false
@@ -5942,7 +8383,89 @@
         }
       ]
     },
-    "test.cases": {
+    "analytics.analysis-context": {
+      "params": [
+        {
+          "name": "assistant_id",
+          "kind": "TyperArgument",
+          "opts": [
+            "assistant_id"
+          ],
+          "secondary_opts": [],
+          "required": true,
+          "default": "None",
+          "type": "INT",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "dimensions",
+          "kind": "TyperOption",
+          "opts": [
+            "--dimensions"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "full",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "limit",
+          "kind": "TyperOption",
+          "opts": [
+            "--limit"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "20",
+          "type": "<IntRange 1<=x<=50>",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "start_date",
+          "kind": "TyperOption",
+          "opts": [
+            "--start-date"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "end_date",
+          "kind": "TyperOption",
+          "opts": [
+            "--end-date"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        },
+        {
+          "name": "scenario",
+          "kind": "TyperOption",
+          "opts": [
+            "--scenario"
+          ],
+          "secondary_opts": [],
+          "required": false,
+          "default": "None",
+          "type": "STRING",
+          "nargs": 1,
+          "is_flag": false
+        }
+      ]
+    },
+    "analytics.reports": {
       "params": [
         {
           "name": "assistant_id",
@@ -5973,21 +8496,8 @@
         }
       ]
     },
-    "test.case-detail": {
+    "analytics.report": {
       "params": [
-        {
-          "name": "scenario_id",
-          "kind": "TyperArgument",
-          "opts": [
-            "scenario_id"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
         {
           "name": "assistant_id",
           "kind": "TyperArgument",
@@ -6002,28 +8512,10 @@
           "is_flag": false
         },
         {
-          "name": "output",
-          "kind": "TyperOption",
-          "opts": [
-            "-o",
-            "--output"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        }
-      ]
-    },
-    "test.delete-case": {
-      "params": [
-        {
-          "name": "scenario_id",
+          "name": "report_id",
           "kind": "TyperArgument",
           "opts": [
-            "scenario_id"
+            "report_id"
           ],
           "secondary_opts": [],
           "required": true,
@@ -6031,7 +8523,11 @@
           "type": "STRING",
           "nargs": 1,
           "is_flag": false
-        },
+        }
+      ]
+    },
+    "analytics.report-save": {
+      "params": [
         {
           "name": "assistant_id",
           "kind": "TyperArgument",
@@ -6046,28 +8542,10 @@
           "is_flag": false
         },
         {
-          "name": "confirm",
-          "kind": "TyperOption",
-          "opts": [
-            "--confirm",
-            "-y"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "False",
-          "type": "BOOL",
-          "nargs": 1,
-          "is_flag": true
-        }
-      ]
-    },
-    "result.read": {
-      "params": [
-        {
-          "name": "result_id",
+          "name": "receipt_id",
           "kind": "TyperArgument",
           "opts": [
-            "result_id"
+            "receipt_id"
           ],
           "secondary_opts": [],
           "required": true,
@@ -6077,1714 +8555,15 @@
           "is_flag": false
         },
         {
-          "name": "path",
+          "name": "file",
           "kind": "TyperOption",
           "opts": [
-            "--path"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "offset",
-          "kind": "TyperOption",
-          "opts": [
-            "--offset"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "0",
-          "type": "<IntRange x>=0>",
-          "nargs": 1,
-          "is_flag": false
-        }
-      ]
-    },
-    "moodle.forum.activity": {
-      "params": [
-        {
-          "name": "all_courses",
-          "kind": "TyperOption",
-          "opts": [
-            "--all-courses"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "False",
-          "type": "BOOL",
-          "nargs": 1,
-          "is_flag": true
-        },
-        {
-          "name": "course",
-          "kind": "TyperOption",
-          "opts": [
-            "--course"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "INT",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "month",
-          "kind": "TyperOption",
-          "opts": [
-            "--month"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "since",
-          "kind": "TyperOption",
-          "opts": [
-            "--since"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "until",
-          "kind": "TyperOption",
-          "opts": [
-            "--until"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "tz",
-          "kind": "TyperOption",
-          "opts": [
-            "--tz"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "UTC",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "max_posts",
-          "kind": "TyperOption",
-          "opts": [
-            "--max-posts"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "200",
-          "type": "<IntRange 1<=x<=200>",
-          "nargs": 1,
-          "is_flag": false
-        }
-      ]
-    },
-    "moodle.news": {
-      "params": [
-        {
-          "name": "all_courses",
-          "kind": "TyperOption",
-          "opts": [
-            "--all-courses"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "False",
-          "type": "BOOL",
-          "nargs": 1,
-          "is_flag": true
-        },
-        {
-          "name": "course",
-          "kind": "TyperOption",
-          "opts": [
-            "--course"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "INT",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "month",
-          "kind": "TyperOption",
-          "opts": [
-            "--month"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "since",
-          "kind": "TyperOption",
-          "opts": [
-            "--since"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "until",
-          "kind": "TyperOption",
-          "opts": [
-            "--until"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "tz",
-          "kind": "TyperOption",
-          "opts": [
-            "--tz"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "UTC",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "max_posts",
-          "kind": "TyperOption",
-          "opts": [
-            "--max-posts"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "200",
-          "type": "<IntRange 1<=x<=200>",
-          "nargs": 1,
-          "is_flag": false
-        }
-      ]
-    },
-    "moodle.runs": {
-      "params": []
-    },
-    "moodle.evidence": {
-      "params": [
-        {
-          "name": "result_id",
-          "kind": "TyperArgument",
-          "opts": [
-            "result_id"
+            "--file"
           ],
           "secondary_opts": [],
           "required": true,
           "default": "None",
           "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "offset",
-          "kind": "TyperOption",
-          "opts": [
-            "--offset"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "0",
-          "type": "<IntRange x>=0>",
-          "nargs": 1,
-          "is_flag": false
-        }
-      ]
-    },
-    "moodle.continue": {
-      "params": [
-        {
-          "name": "result_id",
-          "kind": "TyperArgument",
-          "opts": [
-            "result_id"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        }
-      ]
-    },
-    "moodle.documents.start": {
-      "params": []
-    },
-    "moodle.page.list": {
-      "params": [
-        {
-          "name": "course_id",
-          "kind": "TyperArgument",
-          "opts": [
-            "course_id"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "INT",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "session",
-          "kind": "TyperOption",
-          "opts": [
-            "--session"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        }
-      ]
-    },
-    "moodle.book.list": {
-      "params": [
-        {
-          "name": "course_id",
-          "kind": "TyperArgument",
-          "opts": [
-            "course_id"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "INT",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "session",
-          "kind": "TyperOption",
-          "opts": [
-            "--session"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        }
-      ]
-    },
-    "moodle.course.get": {
-      "params": [
-        {
-          "name": "course_id",
-          "kind": "TyperArgument",
-          "opts": [
-            "course_id"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "INT",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "session",
-          "kind": "TyperOption",
-          "opts": [
-            "--session"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        }
-      ]
-    },
-    "moodle.file.list": {
-      "params": [
-        {
-          "name": "contextid",
-          "kind": "TyperArgument",
-          "opts": [
-            "contextid"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "INT",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "component",
-          "kind": "TyperOption",
-          "opts": [
-            "--component"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "filearea",
-          "kind": "TyperOption",
-          "opts": [
-            "--filearea"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "content",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "filepath",
-          "kind": "TyperOption",
-          "opts": [
-            "--filepath"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "/",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "itemid",
-          "kind": "TyperOption",
-          "opts": [
-            "--itemid"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "0",
-          "type": "INT",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "session",
-          "kind": "TyperOption",
-          "opts": [
-            "--session"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        }
-      ]
-    },
-    "moodle.import.file": {
-      "params": [
-        {
-          "name": "source_ref",
-          "kind": "TyperArgument",
-          "opts": [
-            "source_ref"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "kb_id",
-          "kind": "TyperArgument",
-          "opts": [
-            "kb_id"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "INT",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "to",
-          "kind": "TyperOption",
-          "opts": [
-            "--to"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "single_file",
-          "kind": "TyperOption",
-          "opts": [
-            "--single-file"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "False",
-          "type": "BOOL",
-          "nargs": 1,
-          "is_flag": true
-        },
-        {
-          "name": "chunk_size",
-          "kind": "TyperOption",
-          "opts": [
-            "--chunk-size"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "<IntRange x>=1>",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "chunk_overlap",
-          "kind": "TyperOption",
-          "opts": [
-            "--chunk-overlap"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "<IntRange x>=0>",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "splitter_type",
-          "kind": "TyperOption",
-          "opts": [
-            "--splitter-type"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "session",
-          "kind": "TyperOption",
-          "opts": [
-            "--session"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "confirm",
-          "kind": "TyperOption",
-          "opts": [
-            "--confirm"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        }
-      ]
-    },
-    "moodle.import.page": {
-      "params": [
-        {
-          "name": "source_ref",
-          "kind": "TyperArgument",
-          "opts": [
-            "source_ref"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "kb_id",
-          "kind": "TyperArgument",
-          "opts": [
-            "kb_id"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "INT",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "to",
-          "kind": "TyperOption",
-          "opts": [
-            "--to"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "single_file",
-          "kind": "TyperOption",
-          "opts": [
-            "--single-file"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "False",
-          "type": "BOOL",
-          "nargs": 1,
-          "is_flag": true
-        },
-        {
-          "name": "chunk_size",
-          "kind": "TyperOption",
-          "opts": [
-            "--chunk-size"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "<IntRange x>=1>",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "chunk_overlap",
-          "kind": "TyperOption",
-          "opts": [
-            "--chunk-overlap"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "<IntRange x>=0>",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "splitter_type",
-          "kind": "TyperOption",
-          "opts": [
-            "--splitter-type"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "session",
-          "kind": "TyperOption",
-          "opts": [
-            "--session"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "confirm",
-          "kind": "TyperOption",
-          "opts": [
-            "--confirm"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        }
-      ]
-    },
-    "moodle.import.book": {
-      "params": [
-        {
-          "name": "source_ref",
-          "kind": "TyperArgument",
-          "opts": [
-            "source_ref"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "kb_id",
-          "kind": "TyperArgument",
-          "opts": [
-            "kb_id"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "INT",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "to",
-          "kind": "TyperOption",
-          "opts": [
-            "--to"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "single_file",
-          "kind": "TyperOption",
-          "opts": [
-            "--single-file"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "False",
-          "type": "BOOL",
-          "nargs": 1,
-          "is_flag": true
-        },
-        {
-          "name": "chunk_size",
-          "kind": "TyperOption",
-          "opts": [
-            "--chunk-size"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "<IntRange x>=1>",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "chunk_overlap",
-          "kind": "TyperOption",
-          "opts": [
-            "--chunk-overlap"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "<IntRange x>=0>",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "splitter_type",
-          "kind": "TyperOption",
-          "opts": [
-            "--splitter-type"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "session",
-          "kind": "TyperOption",
-          "opts": [
-            "--session"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "confirm",
-          "kind": "TyperOption",
-          "opts": [
-            "--confirm"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        }
-      ]
-    },
-    "moodle.import.list": {
-      "params": [
-        {
-          "name": "session",
-          "kind": "TyperOption",
-          "opts": [
-            "--session"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        }
-      ]
-    },
-    "moodle.import.check": {
-      "params": [
-        {
-          "name": "import_id",
-          "kind": "TyperArgument",
-          "opts": [
-            "import_id"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "session",
-          "kind": "TyperOption",
-          "opts": [
-            "--session"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "verify_content",
-          "kind": "TyperOption",
-          "opts": [
-            "--verify-content"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "False",
-          "type": "BOOL",
-          "nargs": 1,
-          "is_flag": true
-        }
-      ]
-    },
-    "moodle.import.refresh": {
-      "params": [
-        {
-          "name": "import_id",
-          "kind": "TyperArgument",
-          "opts": [
-            "import_id"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "session",
-          "kind": "TyperOption",
-          "opts": [
-            "--session"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "chunk_size",
-          "kind": "TyperOption",
-          "opts": [
-            "--chunk-size"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "<IntRange x>=1>",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "chunk_overlap",
-          "kind": "TyperOption",
-          "opts": [
-            "--chunk-overlap"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "<IntRange x>=0>",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "splitter_type",
-          "kind": "TyperOption",
-          "opts": [
-            "--splitter-type"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "confirm",
-          "kind": "TyperOption",
-          "opts": [
-            "--confirm"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        }
-      ]
-    },
-    "moodle.import.finish": {
-      "params": [
-        {
-          "name": "import_id",
-          "kind": "TyperArgument",
-          "opts": [
-            "import_id"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "session",
-          "kind": "TyperOption",
-          "opts": [
-            "--session"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "confirm",
-          "kind": "TyperOption",
-          "opts": [
-            "--confirm"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        }
-      ]
-    },
-    "moodle.folder.list": {
-      "params": [
-        {
-          "name": "course_id",
-          "kind": "TyperArgument",
-          "opts": [
-            "course_id"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "INT",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "session",
-          "kind": "TyperOption",
-          "opts": [
-            "--session"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        }
-      ]
-    },
-    "moodle.folder.inspect": {
-      "params": [
-        {
-          "name": "source_ref",
-          "kind": "TyperArgument",
-          "opts": [
-            "source_ref"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "session",
-          "kind": "TyperOption",
-          "opts": [
-            "--session"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "path",
-          "kind": "TyperOption",
-          "opts": [
-            "--path"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "/",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "exclude",
-          "kind": "TyperOption",
-          "opts": [
-            "--exclude"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "[]",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        }
-      ]
-    },
-    "moodle.folder.status": {
-      "params": [
-        {
-          "name": "batch_id",
-          "kind": "TyperArgument",
-          "opts": [
-            "batch_id"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "session",
-          "kind": "TyperOption",
-          "opts": [
-            "--session"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        }
-      ]
-    },
-    "moodle.folder.finish": {
-      "params": [
-        {
-          "name": "batch_id",
-          "kind": "TyperArgument",
-          "opts": [
-            "batch_id"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "session",
-          "kind": "TyperOption",
-          "opts": [
-            "--session"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "confirm",
-          "kind": "TyperOption",
-          "opts": [
-            "--confirm"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        }
-      ]
-    },
-    "moodle.course.contents": {
-      "params": [
-        {
-          "name": "course_id",
-          "kind": "TyperArgument",
-          "opts": [
-            "course_id"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "INT",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "session",
-          "kind": "TyperOption",
-          "opts": [
-            "--session"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        }
-      ]
-    },
-    "moodle.import.folder": {
-      "params": [
-        {
-          "name": "source_ref",
-          "kind": "TyperArgument",
-          "opts": [
-            "source_ref"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "kb_id",
-          "kind": "TyperArgument",
-          "opts": [
-            "kb_id"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "INT",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "to",
-          "kind": "TyperOption",
-          "opts": [
-            "--to"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "new_kb",
-          "kind": "TyperOption",
-          "opts": [
-            "--new-kb"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "description",
-          "kind": "TyperOption",
-          "opts": [
-            "--description"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "session",
-          "kind": "TyperOption",
-          "opts": [
-            "--session"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "path",
-          "kind": "TyperOption",
-          "opts": [
-            "--path"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "/",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "chunk_size",
-          "kind": "TyperOption",
-          "opts": [
-            "--chunk-size"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "<IntRange x>=1>",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "chunk_overlap",
-          "kind": "TyperOption",
-          "opts": [
-            "--chunk-overlap"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "<IntRange x>=0>",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "splitter_type",
-          "kind": "TyperOption",
-          "opts": [
-            "--splitter-type"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "exclude",
-          "kind": "TyperOption",
-          "opts": [
-            "--exclude"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "[]",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "confirm",
-          "kind": "TyperOption",
-          "opts": [
-            "--confirm"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        }
-      ]
-    },
-    "moodle.chart.submissions": {
-      "params": [
-        {
-          "name": "course",
-          "kind": "TyperOption",
-          "opts": [
-            "--course"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "<IntRange x>=1>",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "tz",
-          "kind": "TyperOption",
-          "opts": [
-            "--tz"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "UTC",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "language",
-          "kind": "TyperOption",
-          "opts": [
-            "--language"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "en",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        }
-      ]
-    },
-    "moodle.chart.list": {
-      "params": [
-        {
-          "name": "offset",
-          "kind": "TyperOption",
-          "opts": [
-            "--offset"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "0",
-          "type": "<IntRange x>=0>",
-          "nargs": 1,
-          "is_flag": false
-        }
-      ]
-    },
-    "moodle.chart.read": {
-      "params": [
-        {
-          "name": "chart_id",
-          "kind": "TyperArgument",
-          "opts": [
-            "chart_id"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        }
-      ]
-    },
-    "moodle.file.read": {
-      "params": [
-        {
-          "name": "source_ref",
-          "kind": "TyperArgument",
-          "opts": [
-            "source_ref"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "session",
-          "kind": "TyperOption",
-          "opts": [
-            "--session"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        }
-      ]
-    },
-    "moodle.page.read": {
-      "params": [
-        {
-          "name": "source_ref",
-          "kind": "TyperArgument",
-          "opts": [
-            "source_ref"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "session",
-          "kind": "TyperOption",
-          "opts": [
-            "--session"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        }
-      ]
-    },
-    "moodle.book.read": {
-      "params": [
-        {
-          "name": "source_ref",
-          "kind": "TyperArgument",
-          "opts": [
-            "source_ref"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "session",
-          "kind": "TyperOption",
-          "opts": [
-            "--session"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        }
-      ]
-    },
-    "moodle.read.summary": {
-      "params": [
-        {
-          "name": "read_id",
-          "kind": "TyperArgument",
-          "opts": [
-            "read_id"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "session",
-          "kind": "TyperOption",
-          "opts": [
-            "--session"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "passages",
-          "kind": "TyperOption",
-          "opts": [
-            "--passages"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "pages",
-          "kind": "TyperOption",
-          "opts": [
-            "--pages"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "section",
-          "kind": "TyperOption",
-          "opts": [
-            "--section"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "focus",
-          "kind": "TyperOption",
-          "opts": [
-            "--focus"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        }
-      ]
-    },
-    "moodle.read.ask": {
-      "params": [
-        {
-          "name": "read_id",
-          "kind": "TyperArgument",
-          "opts": [
-            "read_id"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "question",
-          "kind": "TyperArgument",
-          "opts": [
-            "question"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "session",
-          "kind": "TyperOption",
-          "opts": [
-            "--session"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        }
-      ]
-    },
-    "moodle.read.verbatim": {
-      "params": [
-        {
-          "name": "read_id",
-          "kind": "TyperArgument",
-          "opts": [
-            "read_id"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "session",
-          "kind": "TyperOption",
-          "opts": [
-            "--session"
-          ],
-          "secondary_opts": [],
-          "required": true,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "passages",
-          "kind": "TyperOption",
-          "opts": [
-            "--passages"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "pages",
-          "kind": "TyperOption",
-          "opts": [
-            "--pages"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "find",
-          "kind": "TyperOption",
-          "opts": [
-            "--find"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "None",
-          "type": "STRING",
-          "nargs": 1,
-          "is_flag": false
-        },
-        {
-          "name": "offset",
-          "kind": "TyperOption",
-          "opts": [
-            "--offset"
-          ],
-          "secondary_opts": [],
-          "required": false,
-          "default": "0",
-          "type": "<IntRange x>=0>",
           "nargs": 1,
           "is_flag": false
         }
@@ -7792,6 +8571,236 @@
     }
   },
   "shell_contracts": {
+    "library.list": [
+      0,
+      0,
+      ""
+    ],
+    "library.get": [
+      1,
+      1,
+      ""
+    ],
+    "library.create": [
+      1,
+      1,
+      "description"
+    ],
+    "library.share": [
+      1,
+      1,
+      "enable disable"
+    ],
+    "library.delete": [
+      1,
+      1,
+      ""
+    ],
+    "library.items": [
+      1,
+      1,
+      "status limit offset"
+    ],
+    "library.item": [
+      2,
+      2,
+      ""
+    ],
+    "library.figures": [
+      2,
+      2,
+      ""
+    ],
+    "library.describe-figure": [
+      3,
+      3,
+      ""
+    ],
+    "library.update-item": [
+      2,
+      2,
+      "title summary figure description original"
+    ],
+    "library.summarize": [
+      2,
+      2,
+      ""
+    ],
+    "library.delete-item": [
+      2,
+      2,
+      ""
+    ],
+    "library.upload": [
+      2,
+      2,
+      "title"
+    ],
+    "library.import-url": [
+      1,
+      1,
+      "url title depth"
+    ],
+    "library.import-youtube": [
+      1,
+      1,
+      "url language title"
+    ],
+    "kb.documents": [
+      1,
+      1,
+      ""
+    ],
+    "kb.add": [
+      2,
+      102,
+      "all"
+    ],
+    "kb.remove": [
+      2,
+      2,
+      ""
+    ],
+    "kb.passages": [
+      2,
+      2,
+      "limit offset"
+    ],
+    "kb.rebuild": [
+      1,
+      1,
+      "passage_bytes cancel"
+    ],
+    "kb.move": [
+      1,
+      1,
+      ""
+    ],
+    "kb.move-prepare": [
+      1,
+      1,
+      ""
+    ],
+    "assistant.move": [
+      1,
+      1,
+      ""
+    ],
+    "assistant.move-prepare": [
+      1,
+      1,
+      ""
+    ],
+    "assistant.move-switch": [
+      1,
+      1,
+      "accept_missing"
+    ],
+    "assistant.move-back": [
+      1,
+      1,
+      ""
+    ],
+    "plan.prepare": [
+      0,
+      0,
+      "json"
+    ],
+    "plan.extend": [
+      0,
+      0,
+      "json"
+    ],
+    "plan.execute": [
+      0,
+      0,
+      ""
+    ],
+    "plan.status": [
+      0,
+      0,
+      ""
+    ],
+    "plan.finish": [
+      0,
+      0,
+      "resource id tab"
+    ],
+    "plan.cancel": [
+      0,
+      0,
+      ""
+    ],
+    "plan.reconcile": [
+      0,
+      0,
+      ""
+    ],
+    "plan.allow-calls": [
+      1,
+      1,
+      ""
+    ],
+    "report.save": [
+      0,
+      0,
+      "content reviewed json"
+    ],
+    "report.get": [
+      1,
+      1,
+      ""
+    ],
+    "change.list": [
+      0,
+      0,
+      ""
+    ],
+    "change.get": [
+      1,
+      1,
+      ""
+    ],
+    "change.restore": [
+      1,
+      1,
+      ""
+    ],
+    "document.list": [
+      1,
+      2,
+      "course user offset"
+    ],
+    "document.open": [
+      1,
+      1,
+      ""
+    ],
+    "document.read": [
+      1,
+      1,
+      "offset find"
+    ],
+    "notebook.list": [
+      0,
+      0,
+      ""
+    ],
+    "notebook.read": [
+      1,
+      1,
+      "offset"
+    ],
+    "notebook.write": [
+      1,
+      1,
+      "content revision references"
+    ],
+    "result.read": [
+      1,
+      1,
+      "path offset"
+    ],
     "learning-scenario.list": [
       0,
       0,
@@ -7862,20 +8871,10 @@
       0,
       ""
     ],
-    "kb.plugins": [
-      0,
-      0,
-      ""
-    ],
-    "kb.query-plugins": [
-      0,
-      0,
-      ""
-    ],
     "kb.update": [
       1,
       1,
-      "name n description d access_control"
+      "name n description d"
     ],
     "kb.delete": [
       1,
@@ -7891,26 +8890,6 @@
       1,
       1,
       "enable disable"
-    ],
-    "kb.ingest": [
-      1,
-      1,
-      "plugin p url youtube param"
-    ],
-    "job.get": [
-      2,
-      2,
-      ""
-    ],
-    "job.retry": [
-      2,
-      2,
-      ""
-    ],
-    "job.cancel": [
-      2,
-      2,
-      ""
     ],
     "rubric.delete": [
       1,
@@ -7967,6 +8946,21 @@
       1000,
       ""
     ],
+    "test.cases": [
+      1,
+      1,
+      ""
+    ],
+    "test.case-detail": [
+      2,
+      2,
+      ""
+    ],
+    "test.delete-case": [
+      2,
+      2,
+      ""
+    ],
     "test.scenario-detail": [
       2,
       2,
@@ -7987,25 +8981,15 @@
       2,
       "tab"
     ],
-    "kb.jobs": [
-      1,
-      1,
-      ""
-    ],
-    "kb.status": [
-      1,
-      1,
-      ""
-    ],
     "kb.create": [
       1,
       1,
-      "description d access_control"
+      "description d"
     ],
     "kb.query": [
       2,
       2,
-      "plugin p top_k k threshold t"
+      "top_k k"
     ],
     "test.evaluations": [
       1,
@@ -8047,15 +9031,40 @@
       1,
       "message m"
     ],
+    "assistant.preview-filters": [
+      1,
+      1,
+      ""
+    ],
+    "notepad.list": [
+      0,
+      0,
+      "search page per_page"
+    ],
+    "notepad.get": [
+      1,
+      1,
+      "page"
+    ],
+    "notepad.create": [
+      1,
+      1,
+      "pages"
+    ],
+    "notepad.add-page": [
+      1,
+      1,
+      "revision title text"
+    ],
     "assistant.create": [
       1,
       1,
-      "system_prompt s description d prompt_template rag_top_k rag_collections llm connector prompt_processor rag_processor file_reference rubric_id rubric_format vision no_vision image_generation no_image_generation"
+      "system_prompt s description d prompt_template rag_top_k rag_collections model_role llm connector prompt_processor rag_processor temperature rubric_id rubric_format fixed_document no_fixed_document vision no_vision retrieved_images no_retrieved_images random_filter no_random_filter prompt_filters notepad"
     ],
     "assistant.update": [
       1,
       1,
-      "name n system_prompt s description d prompt_template rag_top_k rag_collections llm connector prompt_processor rag_processor file_reference rubric_id rubric_format vision no_vision image_generation no_image_generation"
+      "name n system_prompt s description d prompt_template rag_top_k rag_collections model_role llm connector prompt_processor rag_processor temperature rubric_id rubric_format fixed_document no_fixed_document vision no_vision retrieved_images no_retrieved_images random_filter no_random_filter prompt_filters notepad"
     ],
     "assistant.publish": [
       1,
@@ -8140,7 +9149,7 @@
     "test.run": [
       1,
       1,
-      "bypass b case scenario s timeout"
+      "debug bypass b case scenario s timeout"
     ],
     "test.runs": [
       1,
@@ -8187,6 +9196,21 @@
       0,
       ""
     ],
+    "analytics.analysis-context": [
+      1,
+      1,
+      "start_date end_date dimensions limit scenario"
+    ],
+    "analytics.reports": [
+      1,
+      1,
+      ""
+    ],
+    "analytics.report": [
+      2,
+      2,
+      ""
+    ],
     "analytics.chats": [
       1,
       1,
@@ -8206,71 +9230,29 @@
       1,
       1,
       "period start_date end_date"
-    ],
-    "test.cases": [
-      1,
-      1,
-      ""
-    ],
-    "test.case-detail": [
-      2,
-      2,
-      ""
-    ],
-    "test.delete-case": [
-      2,
-      2,
-      ""
-    ],
-    "result.read": [
-      1,
-      1,
-      "path offset"
-    ],
-    "document.list": [
-      1,
-      2,
-      "course user offset"
-    ],
-    "document.open": [
-      1,
-      1,
-      ""
-    ],
-    "document.read": [
-      1,
-      1,
-      "offset find"
-    ],
-    "notebook.list": [
-      0,
-      0,
-      ""
-    ],
-    "notebook.read": [
-      1,
-      1,
-      "offset"
-    ],
-    "notebook.write": [
-      1,
-      1,
-      "content revision references"
     ]
   },
   "dispositions": {
     "aac.attach": "intentional-filesystem-exclusion: frontend UI required; explicit liteshell boundary error",
+    "aac.changes": "adapter: change.list; same session change journal, read by the LEGATUS execution controller inside its own conversation",
     "aac.chat": "not exposed: outer AAC session/client lifecycle",
     "aac.delete": "not exposed: outer AAC session/client lifecycle",
     "aac.get": "not exposed: outer AAC session/client lifecycle",
     "aac.history": "not exposed: outer AAC session/client lifecycle",
     "aac.message": "not exposed: outer AAC session/client lifecycle",
+    "aac.mode": "not exposed: outer AAC session/client lifecycle",
+    "aac.new-task": "not exposed: outer AAC session/client lifecycle",
+    "aac.report": "adapter: report.get; saved reports of its own conversation, read by the LEGATUS execution controller",
     "aac.sessions": "not exposed: outer AAC session/client lifecycle",
     "aac.skills": "adapter: skill.list; AAC session management stays outside its own shell",
     "aac.start": "not exposed: outer AAC session/client lifecycle",
     "aac.tools": "not exposed: outer AAC session/client lifecycle",
+    "analytics.analysis-context": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
     "analytics.chat-detail": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
     "analytics.chats": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
+    "analytics.report": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
+    "analytics.report-save": "adapter: report.save; same immutable report from the approved plan's analysis receipt; CLI --file JSON input is local filesystem",
+    "analytics.reports": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
     "analytics.stats": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
     "analytics.timeline": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
     "assistant.config": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
@@ -8279,50 +9261,104 @@
     "assistant.export": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
     "assistant.get": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
     "assistant.list": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
+    "assistant.move": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
+    "assistant.move-back": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
+    "assistant.move-prepare": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
+    "assistant.move-switch": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
+    "assistant.preview-filters": "supported: authenticated sample only; no model, conversation or persisted realization",
     "assistant.publish": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
     "assistant.unpublish": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
     "assistant.update": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
     "chat": "adapter: assistant.chat; streaming and persistence defaults differ",
-    "job.cancel": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
-    "job.get": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
-    "job.list": "adapter: kb.jobs",
-    "job.retry": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
-    "job.status": "adapter: kb.status",
-    "job.watch": "not exposed: terminal polling loop; use job read/status operations",
+    "kb.add": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
     "kb.create": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
     "kb.delete": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
     "kb.delete-file": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
+    "kb.documents": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
     "kb.get": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
-    "kb.ingest": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
-    "kb.jobs": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
     "kb.list": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
     "kb.list-shared": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
-    "kb.plugins": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
+    "kb.move": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
+    "kb.move-prepare": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
+    "kb.passages": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
     "kb.query": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
-    "kb.query-plugins": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
+    "kb.rebuild": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
+    "kb.remove": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
     "kb.share": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
-    "kb.status": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
     "kb.update": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
-    "kb.upload": "intentional-filesystem-exclusion: frontend UI required; explicit liteshell boundary error",
-    "library.create": "deferred: library workflow outside dev 0.7 AAC scope",
-    "library.delete": "deferred: library workflow outside dev 0.7 AAC scope",
-    "library.delete-item": "deferred: library workflow outside dev 0.7 AAC scope",
-    "library.export": "deferred: library workflow outside dev 0.7 AAC scope",
-    "library.get": "deferred: library workflow outside dev 0.7 AAC scope",
+    "kb.wait": "not exposed: terminal polling loop; use kb documents",
+    "learning-scenario.create": "supported: authenticated owner-scoped scenario API; inline content; revision-checked edits; confirmation for mutations; selection requires idle session",
+    "learning-scenario.default": "supported: authenticated owner-scoped scenario API; inline content; revision-checked edits; confirmation for mutations; selection requires idle session",
+    "learning-scenario.duplicate": "supported: authenticated owner-scoped scenario API; inline content; revision-checked edits; confirmation for mutations; selection requires idle session",
+    "learning-scenario.get": "supported: authenticated owner-scoped scenario API; inline content; revision-checked edits; confirmation for mutations; selection requires idle session",
+    "learning-scenario.list": "supported: authenticated owner-scoped scenario API; inline content; revision-checked edits; confirmation for mutations; selection requires idle session",
+    "learning-scenario.remove": "supported: authenticated owner-scoped scenario API; inline content; revision-checked edits; confirmation for mutations; selection requires idle session",
+    "learning-scenario.select": "supported: authenticated owner-scoped scenario API; inline content; revision-checked edits; confirmation for mutations; selection requires idle session",
+    "learning-scenario.selected": "supported: authenticated owner-scoped scenario API; inline content; revision-checked edits; confirmation for mutations; selection requires idle session",
+    "learning-scenario.update": "supported: authenticated owner-scoped scenario API; inline content; revision-checked edits; confirmation for mutations; selection requires idle session",
+    "library.create": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
+    "library.delete": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
+    "library.delete-item": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
+    "library.export": "not exposed: read or change in Creator",
+    "library.get": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
     "library.import": "intentional-filesystem-exclusion: frontend UI required; explicit liteshell boundary error",
-    "library.import-config": "deferred: library workflow outside dev 0.7 AAC scope",
-    "library.import-url": "deferred: library workflow outside dev 0.7 AAC scope",
-    "library.import-youtube": "deferred: library workflow outside dev 0.7 AAC scope",
-    "library.item": "deferred: library workflow outside dev 0.7 AAC scope",
-    "library.items": "deferred: library workflow outside dev 0.7 AAC scope",
-    "library.list": "deferred: library workflow outside dev 0.7 AAC scope",
-    "library.plugins": "deferred: library workflow outside dev 0.7 AAC scope",
-    "library.set-import-config": "deferred: library workflow outside dev 0.7 AAC scope",
-    "library.share": "deferred: library workflow outside dev 0.7 AAC scope",
-    "library.upload": "intentional-filesystem-exclusion: frontend UI required; explicit liteshell boundary error",
+    "library.import-config": "not exposed: read or change in Creator",
+    "library.import-url": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
+    "library.import-youtube": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
+    "library.item": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
+    "library.figures": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
+    "library.describe-figure": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
+    "library.update-item": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
+    "library.summarize": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
+    "library.items": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
+    "library.list": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
+    "library.plugins": "not exposed: read or change in Creator",
+    "library.set-import-config": "not exposed: read or change in Creator",
+    "library.share": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
+    "library.upload": "supported: authenticated Creator API; only a file that the user staged with lamb aac attach; confirmation",
     "login": "not exposed: local client identity/connectivity",
     "logout": "not exposed: local client identity/connectivity",
     "model.list": "adapter: assistant.config supplies model inventory; CLI spelling not registered",
+    "moodle.book.list": "supported: shared Moodle document contract and runtime; CLI --session and --confirm are transport fields; AAC provides conversation scope and application approval",
+    "moodle.book.read": "supported: shared Moodle document read contract and runtime (#525); read-only, no approval; CLI --session is a transport field; AAC provides conversation scope",
+    "moodle.chart.list": "supported: shared owner-bound saved-chart task, current course authorization, immutable evidence; no implicit source refresh",
+    "moodle.chart.read": "supported: shared owner-bound saved-chart task, current course authorization, immutable evidence; no implicit source refresh",
+    "moodle.chart.submissions": "supported: shared read-only assignment chart recipe, current instructor access, owner-bound aggregate snapshot and authenticated SVG",
+    "moodle.continue": "supported: shared deterministic Moodle task contract, current instructor access and bounded private evidence; routed through Moodle runtime",
+    "moodle.course.contents": "supported: shared Moodle folder/document contract; --session and --confirm are CLI transport fields",
+    "moodle.course.get": "supported: shared Moodle document contract and runtime; CLI --session and --confirm are transport fields; AAC provides conversation scope and application approval",
+    "moodle.documents.start": "CLI-only transport: create an owned document command session; AAC supplies its existing conversation scope",
+    "moodle.evidence": "supported: shared deterministic Moodle task contract, current instructor access and bounded private evidence; routed through Moodle runtime",
+    "moodle.file.list": "supported: shared Moodle document contract and runtime; CLI --session and --confirm are transport fields; AAC provides conversation scope and application approval",
+    "moodle.file.read": "supported: shared Moodle document read contract and runtime (#525); read-only, no approval; CLI --session is a transport field; AAC provides conversation scope",
+    "moodle.folder.finish": "supported: shared Moodle folder/document contract; --session and --confirm are CLI transport fields",
+    "moodle.folder.inspect": "supported: shared Moodle folder/document contract; --session and --confirm are CLI transport fields",
+    "moodle.folder.list": "supported: shared Moodle folder/document contract; --session and --confirm are CLI transport fields",
+    "moodle.folder.retry": "supported: shared Moodle folder/document contract; --session and --confirm are CLI transport fields",
+    "moodle.folder.status": "supported: shared Moodle folder/document contract; --session and --confirm are CLI transport fields",
+    "moodle.folder.stop": "supported: shared Moodle folder/document contract; --session and --confirm are CLI transport fields",
+    "moodle.forum.activity": "supported: shared deterministic Moodle task contract, current instructor access and bounded private evidence; routed through Moodle runtime",
+    "moodle.import.book": "supported: shared Moodle document contract and runtime. Documents go to a Library. The CLI supplies the session and the approval.",
+    "moodle.import.check": "supported: shared Moodle document contract and runtime; CLI --session and --confirm are transport fields; AAC provides conversation scope and application approval",
+    "moodle.import.course": "supported: shared Moodle document contract and runtime. Documents go to a Library. The CLI supplies the session and the approval.",
+    "moodle.import.file": "supported: shared Moodle document contract and runtime. Documents go to a Library. The CLI supplies the session and the approval.",
+    "moodle.import.finish": "supported: shared Moodle document contract and runtime. Documents go to a Library. The CLI supplies the session and the approval.",
+    "moodle.import.folder": "supported: shared Moodle document contract and runtime. Documents go to a Library. The CLI supplies the session and the approval.",
+    "moodle.import.list": "supported: shared Moodle document contract and runtime; CLI --session and --confirm are transport fields; AAC provides conversation scope and application approval",
+    "moodle.import.page": "supported: shared Moodle document contract and runtime. Documents go to a Library. The CLI supplies the session and the approval.",
+    "moodle.import.refresh": "supported: shared Moodle document contract and runtime. Documents go to a Library. The CLI supplies the session and the approval.",
+    "moodle.import.status": "supported. Read the owned import status after confirming course access. The CLI supplies the session.",
+    "moodle.news": "supported: shared deterministic Moodle task contract, current instructor access and bounded private evidence; routed through Moodle runtime",
+    "moodle.page.list": "supported: shared Moodle document contract and runtime; CLI --session and --confirm are transport fields; AAC provides conversation scope and application approval",
+    "moodle.page.read": "supported: shared Moodle document read contract and runtime (#525); read-only, no approval; CLI --session is a transport field; AAC provides conversation scope",
+    "moodle.read.ask": "supported: shared Moodle document read contract and runtime (#525); read-only, no approval; CLI --session is a transport field; AAC provides conversation scope",
+    "moodle.read.summary": "supported: shared Moodle document read contract and runtime (#525); read-only, no approval; CLI --session is a transport field; AAC provides conversation scope",
+    "moodle.read.verbatim": "supported: shared Moodle document read contract and runtime (#525); read-only, no approval; CLI --session is a transport field; AAC provides conversation scope",
+    "moodle.runs": "supported: shared deterministic Moodle task contract, current instructor access and bounded private evidence; routed through Moodle runtime",
+    "notepad.add-page": "Supported through the Creator API. Reads use the current workspace. Create and append require approval.",
+    "notepad.create": "Supported through the Creator API. Reads use the current workspace. Create and append require approval.",
+    "notepad.get": "Supported through the Creator API. Reads use the current workspace. Create and append require approval.",
+    "notepad.list": "Supported through the Creator API. Reads use the current workspace. Create and append require approval.",
     "org.create": "not exposed: account/organization administration",
     "org.dashboard": "not exposed: account/organization administration",
     "org.delete": "not exposed: account/organization administration",
@@ -8331,6 +9367,7 @@
     "org.list": "not exposed: account/organization administration",
     "org.set-role": "not exposed: account/organization administration",
     "org.update": "not exposed: account/organization administration",
+    "result.read": "supported: authenticated private snapshot readback, bounded JSON pages; no local filesystem",
     "rubric.create": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
     "rubric.delete": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
     "rubric.duplicate": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
@@ -8353,6 +9390,9 @@
     "template.share": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
     "template.update": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
     "test.add": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
+    "test.case-detail": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
+    "test.cases": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
+    "test.delete-case": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
     "test.delete-scenario": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
     "test.evaluate": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
     "test.evaluations": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
@@ -8361,7 +9401,7 @@
     "test.runs": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
     "test.scenario-detail": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
     "test.scenarios": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
-    "user.bulk-import": "intentional-filesystem-exclusion: frontend UI required; explicit liteshell boundary error",
+    "test.update": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
     "user.create": "not exposed: account/organization administration",
     "user.delete": "not exposed: account/organization administration",
     "user.disable": "not exposed: account/organization administration",
@@ -8370,59 +9410,16 @@
     "user.list": "not exposed: account/organization administration",
     "user.reset-password": "not exposed: account/organization administration",
     "user.update": "not exposed: account/organization administration",
-    "whoami": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
-    "test.update": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
-    "learning-scenario.list": "supported: authenticated owner-scoped scenario API; inline content; revision-checked edits; confirmation for mutations; selection requires idle session",
-    "learning-scenario.get": "supported: authenticated owner-scoped scenario API; inline content; revision-checked edits; confirmation for mutations; selection requires idle session",
-    "learning-scenario.create": "supported: authenticated owner-scoped scenario API; inline content; revision-checked edits; confirmation for mutations; selection requires idle session",
-    "learning-scenario.update": "supported: authenticated owner-scoped scenario API; inline content; revision-checked edits; confirmation for mutations; selection requires idle session",
-    "learning-scenario.remove": "supported: authenticated owner-scoped scenario API; inline content; revision-checked edits; confirmation for mutations; selection requires idle session",
-    "learning-scenario.duplicate": "supported: authenticated owner-scoped scenario API; inline content; revision-checked edits; confirmation for mutations; selection requires idle session",
-    "learning-scenario.default": "supported: authenticated owner-scoped scenario API; inline content; revision-checked edits; confirmation for mutations; selection requires idle session",
-    "learning-scenario.selected": "supported: authenticated owner-scoped scenario API; inline content; revision-checked edits; confirmation for mutations; selection requires idle session",
-    "learning-scenario.select": "supported: authenticated owner-scoped scenario API; inline content; revision-checked edits; confirmation for mutations; selection requires idle session",
-    "test.cases": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
-    "test.case-detail": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
-    "test.delete-case": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations",
-    "result.read": "supported: authenticated private snapshot readback, bounded JSON pages; no local filesystem",
-    "moodle.continue": "supported: shared deterministic Moodle task contract, current instructor access and bounded private evidence; routed through Moodle runtime",
-    "moodle.evidence": "supported: shared deterministic Moodle task contract, current instructor access and bounded private evidence; routed through Moodle runtime",
-    "moodle.forum.activity": "supported: shared deterministic Moodle task contract, current instructor access and bounded private evidence; routed through Moodle runtime",
-    "moodle.news": "supported: shared deterministic Moodle task contract, current instructor access and bounded private evidence; routed through Moodle runtime",
-    "moodle.runs": "supported: shared deterministic Moodle task contract, current instructor access and bounded private evidence; routed through Moodle runtime",
-    "moodle.import.refresh": "supported: shared Moodle document contract and runtime; CLI --session and --confirm are transport fields; AAC provides conversation scope and application approval",
-    "moodle.import.book": "supported: shared Moodle document contract and runtime; CLI --session and --confirm are transport fields; AAC provides conversation scope and application approval",
-    "moodle.import.check": "supported: shared Moodle document contract and runtime; CLI --session and --confirm are transport fields; AAC provides conversation scope and application approval",
-    "moodle.documents.start": "CLI-only transport: create an owned document command session; AAC supplies its existing conversation scope",
-    "moodle.book.list": "supported: shared Moodle document contract and runtime; CLI --session and --confirm are transport fields; AAC provides conversation scope and application approval",
-    "moodle.import.list": "supported: shared Moodle document contract and runtime; CLI --session and --confirm are transport fields; AAC provides conversation scope and application approval",
-    "moodle.file.list": "supported: shared Moodle document contract and runtime; CLI --session and --confirm are transport fields; AAC provides conversation scope and application approval",
-    "moodle.import.page": "supported: shared Moodle document contract and runtime; CLI --session and --confirm are transport fields; AAC provides conversation scope and application approval",
-    "moodle.import.file": "supported: shared Moodle document contract and runtime; CLI --session and --confirm are transport fields; AAC provides conversation scope and application approval",
-    "moodle.page.list": "supported: shared Moodle document contract and runtime; CLI --session and --confirm are transport fields; AAC provides conversation scope and application approval",
-    "moodle.import.finish": "supported: shared Moodle document contract and runtime; CLI --session and --confirm are transport fields; AAC provides conversation scope and application approval",
-    "moodle.course.get": "supported: shared Moodle document contract and runtime; CLI --session and --confirm are transport fields; AAC provides conversation scope and application approval",
-    "moodle.folder.list": "supported: shared Moodle folder/document contract; --session and --confirm are CLI transport fields",
-    "moodle.folder.inspect": "supported: shared Moodle folder/document contract; --session and --confirm are CLI transport fields",
-    "moodle.folder.status": "supported: shared Moodle folder/document contract; --session and --confirm are CLI transport fields",
-    "moodle.folder.finish": "supported: shared Moodle folder/document contract; --session and --confirm are CLI transport fields",
-    "moodle.course.contents": "supported: shared Moodle folder/document contract; --session and --confirm are CLI transport fields",
-    "moodle.import.folder": "supported: shared Moodle folder/document contract; --session and --confirm are CLI transport fields",
-    "moodle.chart.submissions": "supported: shared read-only assignment chart recipe, current instructor access, owner-bound aggregate snapshot and authenticated SVG",
-    "moodle.chart.list": "supported: shared owner-bound saved-chart task, current course authorization, immutable evidence; no implicit source refresh",
-    "moodle.chart.read": "supported: shared owner-bound saved-chart task, current course authorization, immutable evidence; no implicit source refresh",
-    "moodle.file.read": "supported: shared Moodle document read contract and runtime (#525); read-only, no approval; CLI --session is a transport field; AAC provides conversation scope",
-    "moodle.page.read": "supported: shared Moodle document read contract and runtime (#525); read-only, no approval; CLI --session is a transport field; AAC provides conversation scope",
-    "moodle.book.read": "supported: shared Moodle document read contract and runtime (#525); read-only, no approval; CLI --session is a transport field; AAC provides conversation scope",
-    "moodle.read.summary": "supported: shared Moodle document read contract and runtime (#525); read-only, no approval; CLI --session is a transport field; AAC provides conversation scope",
-    "moodle.read.ask": "supported: shared Moodle document read contract and runtime (#525); read-only, no approval; CLI --session is a transport field; AAC provides conversation scope",
-    "moodle.read.verbatim": "supported: shared Moodle document read contract and runtime (#525); read-only, no approval; CLI --session is a transport field; AAC provides conversation scope"
+    "whoami": "supported: authenticated Creator API; frontend-safe inline input/output; confirmation for mutations"
   },
   "shell_only": [
     "assistant.chat",
     "assistant.debug",
     "assistant.list-published",
     "assistant.list-shared",
+    "change.get",
+    "change.list",
+    "change.restore",
     "docs.index",
     "docs.read",
     "document.list",
@@ -8435,6 +9432,16 @@
     "notebook.list",
     "notebook.read",
     "notebook.write",
+    "plan.allow-calls",
+    "plan.cancel",
+    "plan.execute",
+    "plan.extend",
+    "plan.finish",
+    "plan.prepare",
+    "plan.reconcile",
+    "plan.status",
+    "report.get",
+    "report.save",
     "session.rename",
     "skill.list",
     "skill.load",
@@ -8461,6 +9468,8 @@
     "moodle.folder.list": "moodle.folder.list",
     "moodle.folder.inspect": "moodle.folder.inspect",
     "moodle.folder.status": "moodle.folder.status",
+    "moodle.folder.stop": "moodle.folder.stop",
+    "moodle.folder.retry": "moodle.folder.retry",
     "moodle.folder.finish": "moodle.folder.finish",
     "moodle.course.contents": "moodle.course.contents",
     "moodle.import.folder": "moodle.import.folder",
@@ -8471,7 +9480,9 @@
     "moodle.book.read": "moodle.book.read",
     "moodle.read.summary": "moodle.read.summary",
     "moodle.read.ask": "moodle.read.ask",
-    "moodle.read.verbatim": "moodle.read.verbatim"
+    "moodle.read.verbatim": "moodle.read.verbatim",
+    "moodle.import.status": "moodle.import.status",
+    "moodle.import.course": "moodle.import.course"
   },
   "cli_only_transport": {
     "moodle.documents.start": "AAC already supplies a conversation-owned document scope"

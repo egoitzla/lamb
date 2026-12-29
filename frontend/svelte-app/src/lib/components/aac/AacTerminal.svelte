@@ -1,8 +1,9 @@
 <script>
     import { base } from '$app/paths';
+    import { apiJson } from '$lib/services/apiClient';
     import { workspaceText } from '$lib/utils/moodleChartWorkspaceText';
     import { locale } from 'svelte-i18n';
-	import { onMount, onDestroy, tick } from 'svelte';
+	import { onMount, onDestroy, tick, untrack } from 'svelte';
 	import { _ } from 'svelte-i18n';
 	import { sidebarBusy, sidebarOpen, startupSessions, openTabs } from '$lib/stores/aacStore.svelte';
 	import { splitCanvasContent, canvasFromMessages } from '$lib/utils/aacCanvas.js';
@@ -10,6 +11,8 @@
 	import { renderMarkdownWithMath } from '$lib/utils/renderMarkdown.js';
     import { agentWelcome } from '$lib/utils/aacWelcome.js';
     import { turnEndText } from '$lib/utils/aacTurnStatus.js';
+    import AacExecution from './AacExecution.svelte';
+    import AacContinuation from './AacContinuation.svelte';
 
 	// Abort any in-flight stream when the component unmounts so the fetch
 	// and getReader() loop stop running in the background (#352, H3).
@@ -28,12 +31,30 @@
 
 	/** @type {boolean} */
 	let loading = $state(false);
-	let historyLoading = $state(resumed && !firstMessage && !skillStartup);
+	// The sidebar keys this terminal by session. Only its initial state applies.
+	let historyLoading = $state(untrack(() => resumed && !firstMessage && !skillStartup));
+	let historyFailed = $state(false);
+	let inputBlocked = $derived(loading || historyLoading || historyFailed);
+	// A failed read must leave the sidebar free to open another conversation.
 	$effect(() => { sidebarBusy.set(loading || historyLoading); });
 
 	/** @type {string} */
-	let statusText = $state('');
-    let lastActivity = $state('');
+	let progress = $state('');
+    let commandInProgress = $state('');
+    /** @type {{ command: string, outcome: string } | null} */
+    let previousTool = $state(null);
+
+    // Keep progress separate from the translated UI. A language change must not restart a turn.
+    let statusText = $derived(progress === 'tool' ? toolActivity(commandInProgress) :
+        progress === 'preparing' ? $_('legatusPanel.preparing') :
+        progress === 'reviewing' ? $_('legatusPanel.reviewing') :
+        progress === 'stopped' ? $_('legatusPanel.stopped') : '');
+    let lastActivity = $derived.by(() => {
+        if (!previousTool) return '';
+        const tool = toolActivity(previousTool.command);
+        if (previousTool.outcome === 'pending') return $_('legatusPanel.needsApproval') + ' ' + tool;
+        return (previousTool.outcome === 'success' ? $_('legatusPanel.completed') : $_('legatusPanel.problem')) + ': ' + tool;
+    });
     let activityStarted = $state(0);
     let activitySeconds = $state(0);
     $effect(() => {
@@ -44,7 +65,8 @@
         return () => clearInterval(timer);
     });
     function beginProgress() {
-        lastActivity = '';
+        previousTool = null;
+        commandInProgress = '';
         doneText = '';
         updateProgress({status: 'thinking'});
     }
@@ -54,12 +76,29 @@
         const last = messages[messages.length - 1];
         doneText = !stopped && last?.role === 'assistant' ? turnEndText(/** @type {any} */ (responsePolicy)?.effective_language, !!approval) : '';
     }
+    /** @type {{effective_language:string,requested_language:string,fallback_applied:boolean}|null} */
     let responsePolicy = $state(null);
     let advancedMode = $state(false);
     let approval = $state(null);
     let editingApproval = $state(null);
     let charts = $state([]);
+    onMount(() => {
+        /** @param {Event} event */
+        const change = (event) => {
+            const id = (/** @type {CustomEvent} */ (event)).detail?.deleted;
+            if (id) charts = charts.map(chart => chart.id === id ? {id, deleted:true} : chart);
+        };
+        window.addEventListener('moodle-charts-changed', change);
+        return () => window.removeEventListener('moodle-charts-changed', change);
+    });
+    /** @type {any} */
+    let execution = $state(null);
+    let recovery = $state('');
+    let previousId = $state('');
     function loadApproval(session) {
+        previousId = session.skill_info?.continuation?.source_id || '';
+        recovery = session.skill_info?.size_recovery || recovery;
+        execution = session.execution || null;
         charts = session.charts || [];
         approval = session.approval || null;
         advancedMode = session.advanced_mode === true;
@@ -78,8 +117,9 @@
             decision === 'approve' ? selected.approve_label : selected.cancel_label);
     }
     function toolActivity(command) {
-        if (advancedMode) return command || 'Using a tool…';
-        const language = responsePolicy?.effective_language || 'en';
+        if (advancedMode) return command || $_('legatusPanel.tool');
+        const language = responsePolicy?.effective_language || $locale || 'en';
+        /** @type {Record<string, string[]>} */
         const terms = {
             en: ['Working with Moodle', 'Working with assistants', 'Working with knowledge bases', 'Using a tool'],
             es: ['Trabajando con Moodle', 'Trabajando con asistentes', 'Trabajando con bases de conocimiento', 'Usando una herramienta'],
@@ -90,8 +130,24 @@
         const text = command || '';
         return labels[text.startsWith('moodle ') ? 0 : /(?:^| )assistant /.test(text) ? 1 : /(?:^| )kb /.test(text) ? 2 : 3] + '…';
     }
+    /** @type {Record<string, string>} */
     const languageNames = {en:'English',es:'Español',ca:'Català',eu:'Euskara'};
+    /** @type {{batch_id: string, current: number, total: number} | null} */
+    let batch = $state(null);
+    let batchError = $state('');
     function updateProgress(event) {
+        if (event.status === 'moodle_batch') {
+            batch = event;
+            commandInProgress = 'moodle import';
+            progress = 'tool';
+            return;
+        }
+        if (['tool_done', 'responding', 'thinking'].includes(event.status)) {
+            batch = null;
+            batchError = '';
+        }
+        if (event.status === 'size_recovery') { recovery = event.recovery; return; }
+        if (event.status === 'execution') { execution = event.execution; return; }
         if (event.status === 'chart') {
             if (!charts.some(c => c.id === event.chart_id)) charts = [...charts, {id:event.chart_id, title:event.title}];
             window.dispatchEvent(new CustomEvent('moodle-charts-changed'));
@@ -109,19 +165,24 @@
         activityStarted = Date.now();
         activitySeconds = 0;
         if (event.status === 'thinking') {
-            statusText = lastActivity ? 'Reviewing the tool result…' : 'Preparing a response…';
+            progress = previousTool ? 'reviewing' : 'preparing';
         } else if (event.status === 'tool') {
-            statusText = toolActivity(event.command);
+            commandInProgress = event.command || '';
+            progress = 'tool';
         } else if (event.status === 'tool_done') {
-            lastActivity = `${event.awaiting_user_confirmation ? 'Awaiting your approval; not executed' : event.success ? 'Tool completed' : 'Tool reported a problem'}: ${toolActivity(event.command)}`;
-            statusText = 'Reviewing the tool result…';
+            previousTool = {
+                command: event.command || '',
+                outcome: event.awaiting_user_confirmation ? 'pending' : event.success ? 'success' : 'failure'
+            };
+            progress = 'reviewing';
         } else if (event.status === 'responding') {
-            statusText = '';
+            progress = '';
         }
         scrollToBottom();
     }
 
-    let sessionTitle = $state('New conversation');
+    let savedTitle = $state('');
+    let sessionTitle = $derived(savedTitle || $_('legatusPanel.newConversation'));
     let stopped = $state(false);
     async function refreshSessionInfo() {
         try {
@@ -129,13 +190,25 @@
             if(!isMounted)return;
             responsePolicy=session.skill_info?.response_language_policy || null;
             loadApproval(session);
-            sessionTitle=session.display_title || session.title || 'New conversation';
+            savedTitle = session.display_title || session.title || '';
             openTabs.update(tabs=>tabs.map(t=>t.id===sessionId?{...t,title:sessionTitle}:t));
         } catch (_) { /* transcript remains usable if metadata refresh fails */ }
     }
-    function stopResponse() {
+    async function stopResponse() {
+        const controller = streamAbort;
+        if (batch) {
+            try {
+                await apiJson('/moodle/batches/' + encodeURIComponent(batch.batch_id) + '/stop', {method: 'POST'});
+            } catch {
+                if (controller === streamAbort) batchError = $_('legatusPanel.stopImportFailed');
+                return;
+            }
+            if (controller !== streamAbort) return;
+            batch = null;
+            batchError = '';
+        }
         stopped=true;
-        statusText='Stopped';
+        progress = 'stopped';
         streamAbort?.abort();
     }
 
@@ -149,21 +222,27 @@
 	/** @type {HTMLTextAreaElement|null} */
 	let inputEl = null;
 
-	/** @type {Object|null} */
+	/** @type {{model?: string, tool_calls?: number, tool_errors?: number, total_tool_time_ms?: number, turns?: number}|null} */
 	let lastStats = $state(null);
 
 	/** @type {boolean} */
 	let showStats = $state(false);
 
 	// Derive the latest canvas from the transcript, never mutate state while rendering.
+	/** @type {string|null} */
 	let dismissedCanvas = $state(null);
+    /** @type {HTMLDialogElement|null} */
     let canvasDialog = $state(null);
-    function expandCanvas() { canvasDialog?.showModal(); canvasDialog?.querySelector("[data-canvas-back]")?.focus(); }
-	let latestCanvas = $derived(canvasFromMessages(messages));
+    function expandCanvas() {
+        canvasDialog?.showModal();
+        const back = canvasDialog?.querySelector("[data-canvas-back]");
+        if (back instanceof HTMLElement) back.focus();
+    }
+	let latestCanvas = $derived(canvasFromMessages(messages, loading));
 	let canvasData = $derived(latestCanvas?.key === dismissedCanvas ? null : latestCanvas);
 
-	function renderAssistantMessage(content) {
-		return renderMarkdown(splitCanvasContent(content).text);
+	function renderAssistantMessage(content, finished) {
+		return renderMarkdown(splitCanvasContent(content, finished).text);
 	}
 
 	onMount(async () => {
@@ -175,90 +254,49 @@
 		if (skillStartup) {
             startupSessions.update(ids => { const next = new Set(ids); next.delete(sessionId); return next; });
 			// New skill session — trigger startup stream immediately
-			await triggerSkillStartup();
+			return streamTurn('[System: Skill startup]');
 		} else if (firstMessage) {
 			messages = [{ role: 'assistant', content: firstMessage }];
 		} else if (resumed) {
-			// Resumed session — load history, hide internal [System:...] messages.
-			// Skip writes if the user navigated away while getSession was in flight
-			// (rapid tab switching destroys this component before resolution). (#352, H5)
-			try {
-				const session = await getSession(sessionId);
-				if (!isMounted) return;
-                responsePolicy=session.skill_info?.response_language_policy || null;
-            loadApproval(session);
-            sessionTitle=session.display_title || session.title || 'New conversation';
-				const conv = (session.conversation || []).filter(
-					m => (m.role === 'user' && !(m.content || '').startsWith('[System:') && !(m.content || '').startsWith('[Application workflow instructions]'))
-					  || (m.role === 'assistant' && m.content && !m.tool_calls)
-				).map(m => ({ role: m.role, content: m.content || '' }));
-				if (conv.length > 0) {
-					messages = conv;
-				} else {
-                    const language = session.skill_info?.response_language_policy?.effective_language || session.skill_info?.ui_language || 'en';
-                    messages = [{ role: 'assistant', content: agentWelcome(language) }];
-				}
-			} catch (e) {
-				if (!isMounted) return;
-				if (e instanceof Error && e.message.startsWith('Session expired')) return;
-				messages = [{ role: 'system', content: `Error loading session: ${e.message}` }];
-			} finally {
-				if (isMounted) historyLoading = false;
-			}
+			return loadConversation();
 		}
-
-		if (!isMounted) return;
-		await tick();
-		scrollToBottom();
-		inputEl?.focus();
+		await focusComposer();
 	});
 
-
-	async function triggerSkillStartup() {
-		loading = true;
-        stopped = false;
-        beginProgress();
-		let streamIdx = messages.length;
-		messages = [...messages, { role: 'assistant', content: '' }];
-		await tick();
-
-		streamAbort?.abort();
-		streamAbort = new AbortController();
+	async function loadConversation() {
+		historyLoading = true;
+		historyFailed = false;
 		try {
-			await sendMessageStream(
-				sessionId,
-				'[System: Skill startup]',
-				(chunk) => {
-					statusText = '';
-					messages[streamIdx] = { ...messages[streamIdx], content: messages[streamIdx].content + chunk };
-					messages = messages;
-					scrollToBottom();
-				},
-				(stats) => { lastStats = stats; statusText = ''; void refreshSessionInfo(); },
-				(err) => { messages[streamIdx] = { role: 'system', content: `Error: ${err}` }; messages = messages; },
-				updateProgress,
-				streamAbort.signal,
-			);
-		} catch (e) {
-			if (isMounted && e?.name !== 'AbortError') {
-				messages[streamIdx] = { role: 'system', content: `Error: ${e.message}` };
-				messages = messages;
-			}
+			const session = await getSession(sessionId);
+			if (!isMounted) return;
+			responsePolicy = session.skill_info?.response_language_policy || null;
+			loadApproval(session);
+			savedTitle = session.display_title || session.title || '';
+			const conv = session.conversation.filter(
+				m => (m.role === 'user' && !m.content.startsWith('[System:') && !m.content.startsWith('[Application workflow instructions]'))
+				  || (m.role === 'assistant' && m.content && !m.tool_calls)
+			).map(m => ({ role: m.role, content: m.content }));
+			const language = responsePolicy?.effective_language || session.skill_info?.ui_language || 'en';
+			messages = conv.length ? conv : [{role: 'assistant', content: agentWelcome(language)}];
+		} catch {
+			if (isMounted) historyFailed = true;
+			return;
 		} finally {
-			// Defensive: guarantee loading flag is cleared even if anything
-			// above throws unexpectedly. (#352, Pattern A)
-			if (isMounted) loading = false;
+			if (isMounted) historyLoading = false;
 		}
-		if (!isMounted) return;
-		finishTurn();
+		await focusComposer();
+	}
+
+	async function focusComposer() {
 		await tick();
+		if (!isMounted) return;
 		scrollToBottom();
 		inputEl?.focus();
 	}
 
 	async function handleSend(decision = null, decisionText = null) {
 		const text = decisionText || inputText.trim();
-		if (!text || loading || historyLoading) return;
+		if (!text || inputBlocked) return;
 
         // DOM click events are not approval decisions.
         if (!decision?.action_id) decision = editingApproval ? {action_id: editingApproval.action_id, decision: 'edit'} : null;
@@ -270,60 +308,71 @@
 
 		messages = [...messages, { role: 'user', content: text }];
 		inputText = '';
+		await streamTurn(text, decision);
+	}
+
+	/** @param {string} text @param {any} [decision] */
+	async function streamTurn(text, decision = null) {
 		loading = true;
-        stopped = false;
-        beginProgress();
+        recovery = '';
+		stopped = false;
+        batch = null;
+        batchError = '';
 		lastStats = null;
-
-		await tick();
-		scrollToBottom();
-
-		// Add empty assistant message that will be filled by streaming
-		let streamIdx = messages.length;
+		beginProgress();
+		const streamIdx = messages.length;
 		messages = [...messages, { role: 'assistant', content: '' }];
-		await tick();
-		scrollToBottom();
-
 		streamAbort?.abort();
-		streamAbort = new AbortController();
+		const controller = new AbortController();
+		streamAbort = controller;
+		const active = () => isMounted && !controller.signal.aborted && streamAbort === controller;
 		try {
+			await tick();
+			// A tab can close (or the user can press Stop) before the UI renders.
+			if (!active()) return;
+			scrollToBottom();
 			await sendMessageStream(
 				sessionId,
 				text,
 				(chunk) => {
-					statusText = '';
+					if (!active()) return;
+					progress = '';
 					messages[streamIdx] = { ...messages[streamIdx], content: messages[streamIdx].content + chunk };
-					messages = messages;
 					scrollToBottom();
 				},
 				(stats) => {
+					if (!active()) return;
 					lastStats = stats;
-                    void refreshSessionInfo();
-					statusText = '';
+					progress = '';
 				},
 				(err) => {
-					statusText = '';
-					messages[streamIdx] = { role: 'system', content: `Error: ${err}` };
-					messages = messages;
+					if (!active()) return;
+					progress = '';
+					messages[streamIdx] = { role: 'system', content: `${$_('legatusPanel.error')}: ${err}` };
 				},
-				updateProgress,
-				streamAbort.signal,
-                decision,
+				(event) => { if (active()) updateProgress(event); },
+				controller.signal,
+				decision,
 			);
 		} catch (e) {
-			if (isMounted && e?.name !== 'AbortError') {
-				messages[streamIdx] = { role: 'system', content: `Error: ${e.message}` };
-				messages = messages;
+			if (active() && !(e instanceof Error && e.name === 'AbortError')) {
+				messages[streamIdx] = { role: 'system', content: `${$_('legatusPanel.error')}: ${e instanceof Error ? e.message : String(e)}` };
 			}
 		} finally {
-			// Defensive: guarantee loading flag is cleared on every exit
-			// path so the send button never gets stuck disabled. (#352, Pattern A)
-			if (isMounted) { await refreshSessionInfo(); loading = false; }
+			try {
+				if (active()) await refreshSessionInfo();
+			} finally {
+				if (isMounted && streamAbort === controller) {
+					streamAbort = null;
+					loading = false;
+				}
+			}
 		}
 
 		if (!isMounted) return;
 		finishTurn();
 		await tick();
+		if (!isMounted) return;
 		scrollToBottom();
 		inputEl?.focus();
 	}
@@ -332,6 +381,7 @@
 		isMounted = false;
 		streamAbort?.abort();
 		streamAbort = null;
+		sidebarBusy.set(false);
 	});
 
 	function handleKeydown(e) {
@@ -381,6 +431,9 @@
 	class:border-gray-300={!darkMode}
 >
 	<!-- Header -->
+    <AacExecution {sessionId} {execution} language={responsePolicy?.effective_language || 'en'} busy={loading || historyLoading}
+        refresh={async () => loadApproval(await getSession(sessionId))}
+        restore={(id) => handleSend(null, `Prepare restoration of change ${id} using lamb change restore ${id}.`)} />
 	<div
 		class="flex items-center justify-between px-3 py-1.5 border-b text-xs"
 		class:border-gray-700={darkMode}
@@ -394,16 +447,16 @@
 				<button
 					onclick={() => showStats = !showStats}
 					class="opacity-40 hover:opacity-80 transition-opacity cursor-pointer"
-					title="Toggle tool details"
+					aria-label={$_('legatusPanel.toggleDetails')} title={$_('legatusPanel.toggleDetails')}
 				>
-					{lastStats.tool_calls || 0} tools, {Math.round(lastStats.total_tool_time_ms || 0)}ms
+					{$_('legatusPanel.calls')}: {lastStats.tool_calls || 0} · {Math.round(lastStats.total_tool_time_ms || 0)} ms
 					{showStats ? '▴' : '▾'}
 				</button>
 			{/if}
 			<button
 				onclick={toggleDarkMode}
 				class="opacity-60 hover:opacity-100 transition-opacity"
-				title="Toggle dark/light mode"
+				aria-label={$_('legatusPanel.toggleTheme')} title={$_('legatusPanel.toggleTheme')}
 			>
 				{darkMode ? '☀️' : '🌙'}
 			</button>
@@ -421,11 +474,11 @@
 			class:bg-gray-50={!darkMode}
 			class:text-gray-500={!darkMode}
 		>
-			<span>Model: <strong class:text-gray-200={darkMode} class:text-gray-700={!darkMode}>{lastStats.model || '?'}</strong></span>
-			<span>Tool calls: <strong class:text-gray-200={darkMode} class:text-gray-700={!darkMode}>{lastStats.tool_calls || 0}</strong></span>
-			<span>Errors: <strong class:text-gray-200={darkMode} class:text-gray-700={!darkMode}>{lastStats.tool_errors || 0}</strong></span>
-			<span>Tool time: <strong class:text-gray-200={darkMode} class:text-gray-700={!darkMode}>{Math.round(lastStats.total_tool_time_ms || 0)}ms</strong></span>
-			<span>Turns: <strong class:text-gray-200={darkMode} class:text-gray-700={!darkMode}>{lastStats.turns || 0}</strong></span>
+			<span>{$_('legatusPanel.model')}: <strong class:text-gray-200={darkMode} class:text-gray-700={!darkMode}>{lastStats.model || '?'}</strong></span>
+			<span>{$_('legatusPanel.calls')}: <strong class:text-gray-200={darkMode} class:text-gray-700={!darkMode}>{lastStats.tool_calls || 0}</strong></span>
+			<span>{$_('legatusPanel.errors')}: <strong class:text-gray-200={darkMode} class:text-gray-700={!darkMode}>{lastStats.tool_errors || 0}</strong></span>
+			<span>{$_('legatusPanel.time')}: <strong class:text-gray-200={darkMode} class:text-gray-700={!darkMode}>{Math.round(lastStats.total_tool_time_ms || 0)}ms</strong></span>
+			<span>{$_('legatusPanel.turns')}: <strong class:text-gray-200={darkMode} class:text-gray-700={!darkMode}>{lastStats.turns || 0}</strong></span>
 		</div>
 	{/if}
 
@@ -434,7 +487,15 @@
 		bind:this={scrollContainer}
 		class="flex-1 overflow-y-auto px-4 py-3 space-y-3"
 	>
-		{#each messages as msg}
+		{#if historyFailed}
+			<div class="space-y-2">
+				<p role="alert">{$_('legatusPanel.loadError')}</p>
+				<button type="button" class="rounded border px-3 py-2" onclick={loadConversation}>
+					{$_('aacSettings.retryHistory')}
+				</button>
+			</div>
+		{/if}
+		{#each messages as msg, index}
 			{#if msg.role === 'user'}
 				<div class="my-3">
 					<hr class="border-t-2" class:border-blue-400={darkMode} class:border-blue-300={!darkMode}>
@@ -446,7 +507,7 @@
 				</div>
 			{:else if msg.role === 'assistant'}
 				<div class="aac-md pl-2 leading-relaxed font-sans text-sm" class:text-green-300={darkMode} class:text-gray-700={!darkMode}>
-					{@html renderAssistantMessage(msg.content)}
+					{@html renderAssistantMessage(msg.content, !(loading && index === messages.length - 1))}
 				</div>
 			{:else if msg.role === 'system'}
 				<div class="pl-2 opacity-50 italic text-xs">
@@ -455,8 +516,12 @@
 			{/if}
 		{/each}
 
+        {#if !loading && !historyLoading && (recovery || previousId)}
+            <AacContinuation {sessionId} {previousId} {recovery} draft={!!inputText || !!editingApproval} />
+        {/if}
+
         {#if approval && !loading && !historyLoading}
-        <section aria-label="Approval" class="approval-controls">
+        <section aria-label={$_('legatusPanel.approval')} class="approval-controls">
             {#if editingApproval}
                 <p role="status">{approval.edit_hint}</p>
             {/if}
@@ -468,15 +533,20 @@
         </section>
         {/if}
         {#each charts as chart}
+        {#if chart.deleted}
+        <p data-deleted-chart={chart.id}>{workspaceText($locale).removed}</p>
+        {:else}
         <a class="chart-link" data-chart-link={chart.id} onclick={() => sidebarOpen.set(false)} href={`${base}/moodle?tab=charts&chart=${encodeURIComponent(chart.id)}`}>{workspaceText($locale).open}: {chart.title} ↗</a>
+        {/if}
         {/each}
         {#if canvasData}
-        <button class="canvas-preview" onclick={expandCanvas}><strong>{canvasData.title || 'Canvas'}</strong><span>Expand canvas</span></button>
+        <button class="canvas-preview" onclick={expandCanvas}><strong>{canvasData.title || $_('legatusPanel.canvas')}</strong><span>{$_('legatusPanel.expand')}</span></button>
         {/if}
-        {#if stopped}<p role="status" class="text-sm">Stopped receiving the response. An action may still finish on the server; check its result before retrying.</p>{/if}
+        {#if stopped}<p role="status" class="text-sm">{$_('legatusPanel.stopNotice')}</p>{/if}
 		{#if loading && statusText}
 			<div class="pl-2 text-xs" class:text-yellow-300={darkMode} class:text-gray-600={!darkMode}>
-                <span role="status" aria-live="polite">{statusText}</span>
+                <span role="status" aria-live="polite">{statusText}{#if batch} {batch.current}/{batch.total}{/if}</span>
+                {#if batchError}<span role="alert">{batchError}</span>{/if}
                 <span aria-hidden="true" class="ml-2 tabular-nums">{activitySeconds}s</span>
                 {#if lastActivity}<div class="mt-1 text-xs">{lastActivity}</div>{/if}
 			</div>
@@ -503,38 +573,38 @@
             bind:this={inputEl}
             bind:value={inputText}
             onkeydown={handleKeydown}
-            disabled={loading || historyLoading}
+            disabled={inputBlocked}
             rows="3"
-            aria-label="Message LAMB LEGATUS"
-            title="Enter to send; Shift+Enter for a new line"
-            placeholder={historyLoading ? 'Loading conversation...' : loading ? 'Waiting for LAMB LEGATUS...' : 'Type a message...'}
+            aria-label={$_('legatusPanel.input')}
+            title={$_('legatusPanel.keyboard')}
+            placeholder={historyFailed ? '' : historyLoading ? $_('legatusPanel.loading') : loading ? $_('legatusPanel.waiting') : $_('legatusPanel.placeholder')}
             class="flex-1 min-w-0 resize-y min-h-[76px] max-h-[240px] bg-transparent outline-none placeholder:opacity-40"
         ></textarea>
         {#if loading}
-        <button onclick={stopResponse} class="px-3 py-2 rounded border border-red-300 text-red-700" aria-label="Stop response">Stop</button>
+        <button onclick={stopResponse} class="px-3 py-2 rounded border border-red-300 text-red-700" aria-label={batch ? $_('legatusPanel.stop') : $_('legatusPanel.stopResponse')}>{$_('legatusPanel.stop')}</button>
         {:else}
 		<button
 			onclick={handleSend}
-			disabled={loading || historyLoading || !inputText.trim()}
+			disabled={inputBlocked || !inputText.trim()}
 			class="px-2 py-0.5 rounded text-xs transition-opacity"
-			class:opacity-60={loading || !inputText.trim()}
-			class:hover:opacity-100={!loading && inputText.trim()}
+			class:opacity-60={inputBlocked || !inputText.trim()}
+			class:hover:opacity-100={!inputBlocked && inputText.trim()}
 			class:bg-green-800={darkMode}
 			class:bg-blue-100={!darkMode}
 		>
-			Send
+			{$_('legatusPanel.send')}
 		</button>
         {/if}
 	</div>
 </div>
 {#if canvasData}
-<dialog bind:this={canvasDialog} class="canvas-dialog" aria-label={canvasData.title || 'Canvas'}>
+<dialog bind:this={canvasDialog} class="canvas-dialog" aria-label={canvasData.title || $_('legatusPanel.canvas')}>
     <div class="canvas-heading">
-        <h2>{canvasData.title || 'Canvas'}</h2>
-        {#if loading}<button onclick={stopResponse}>Stop response</button>{/if}
-        <button onclick={() => canvasDialog.close()} data-canvas-back>Back to conversation</button>
+        <h2>{canvasData.title || $_('legatusPanel.canvas')}</h2>
+        {#if loading}<button onclick={stopResponse}>{$_('legatusPanel.stopResponse')}</button>{/if}
+        <button onclick={() => canvasDialog?.close()} data-canvas-back>{$_('legatusPanel.returnConversation')}</button>
     </div>
-    <p class="canvas-caption">Agent canvas</p>
+    <p class="canvas-caption">{$_('legatusPanel.agentCanvas')}</p>
     <div class="canvas-body aac-md">{@html renderMarkdown(canvasData.content)}</div>
 </dialog>
 {/if}

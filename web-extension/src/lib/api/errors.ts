@@ -19,6 +19,17 @@ export class LambHttpError extends Error {
   }
 }
 
+/** Raised when LAMB asks to slow down (HTTP 429), e.g. after too many imports in a minute. */
+export class RateLimitError extends LambHttpError {
+  constructor(
+    /** Seconds until LAMB takes another request; null if it did not say. */
+    readonly retryAfter: number | null,
+  ) {
+    super(t('errors.rateLimited'), 429);
+    this.name = 'RateLimitError';
+  }
+}
+
 /** Raised when LAMB answers but its knowledge base server is offline or not configured. */
 export class KbServerOfflineError extends Error {
   constructor() {

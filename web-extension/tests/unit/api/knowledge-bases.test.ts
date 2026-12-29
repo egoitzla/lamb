@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { fetchAllAssistants, ragCollectionIds } from '@/lib/api/assistants';
 import { KbServerOfflineError, LambHttpError, SessionExpiredError } from '@/lib/api/errors';
 import {
+  addDocuments,
   fetchIngestionPlugins,
   fetchIngestionStatus,
   fetchKnowledgeBase,
@@ -53,6 +54,11 @@ describe('knowledge base lists', () => {
     },
   );
 
+  it('keeps the bases LAMB lists while the server of the old ones is offline', async () => {
+    mockFetch(200, { knowledge_bases: [{ id: 'a', name: 'x' }], kb_server_available: false });
+    await expect(fetchOwnedKnowledgeBases(SERVER, 'tok')).resolves.toHaveLength(1);
+  });
+
   it('keeps other HTTP errors, with the fallback message', async () => {
     mockFetch(500, {});
     const error = await fetchSharedKnowledgeBases(SERVER, 'tok').catch((e: unknown) => e);
@@ -84,6 +90,27 @@ describe('one knowledge base', () => {
       `${SERVER}/knowledgebases?view=detail&id=kb+1`,
     );
     expect(knowledgeBasesWebUrl(SERVER)).toBe(`${SERVER}/knowledgebases`);
+  });
+});
+
+describe('addDocuments', () => {
+  it('sends the items with their library and returns the base', async () => {
+    const kb = { id: 'kb 1', name: 'x', documents: [{ item_id: 'i', status: 'importing' }] };
+    const fetch = mockFetch(202, kb);
+    await expect(addDocuments(SERVER, 'tok', 'kb 1', 'lib', ['i'])).resolves.toEqual(kb);
+
+    const [url, init] = fetch.mock.calls[0]!;
+    expect(url).toBe(`${SERVER}/creator/knowledgebases/kb/kb%201/documents`);
+    expect(init?.method).toBe('POST');
+    expect(JSON.parse(init?.body as string)).toEqual({ library_id: 'lib', item_ids: ['i'] });
+  });
+
+  it('keeps the server’s reason, e.g. for a base made before LAMB 1.0', async () => {
+    mockFetch(409, { detail: 'This Knowledge Base cannot change.' });
+    await expect(addDocuments(SERVER, 'tok', 'kb', 'lib', ['i'])).rejects.toMatchObject({
+      status: 409,
+      message: 'This Knowledge Base cannot change.',
+    });
   });
 });
 

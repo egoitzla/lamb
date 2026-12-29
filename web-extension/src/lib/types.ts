@@ -55,9 +55,36 @@ export interface LambKnowledgeBase {
   is_shared: boolean;
   /** Name of the owner of a knowledge base shared with the user; null for own ones. */
   shared_by?: string | null;
+  /** Made before LAMB 1.0: it still answers, but takes no more documents. */
+  legacy?: boolean;
 }
 
-/** A document of a knowledge base, as `/creator/knowledgebases/kb/{id}` lists it. */
+/**
+ * How far a document of a knowledge base is: its library is still converting it
+ * (`importing`), waiting or being indexed (`pending`, `processing`), usable (`ready`),
+ * `failed`, or `withdrawn` because the owner of the base cannot open its library any more.
+ */
+export type LambDocumentStatus =
+  | 'importing'
+  | 'pending'
+  | 'processing'
+  | 'ready'
+  | 'failed'
+  | 'withdrawn';
+
+/** A document of a knowledge base: an item of a library. */
+export interface LambKnowledgeBaseDocument {
+  item_id: string;
+  library_id: string;
+  title: string;
+  status: LambDocumentStatus;
+  /** Code of what went wrong (`import_failed`, `no_access`…); null if nothing did. */
+  problem: string | null;
+  /** ISO 8601 in UTC, without the time zone: `2026-12-29T20:21:32.740677`. */
+  added_at: string;
+}
+
+/** A file of a knowledge base made before LAMB 1.0. */
 export interface LambKnowledgeBaseFile {
   id: string | number;
   filename: string;
@@ -65,11 +92,16 @@ export interface LambKnowledgeBaseFile {
   created_at?: number | null;
 }
 
-/** A knowledge base with its documents, from `/creator/knowledgebases/kb/{id}`. */
+/**
+ * A knowledge base with its content, from `/creator/knowledgebases/kb/{id}`: `documents`,
+ * or `files` if it is a `legacy` one.
+ */
 export interface LambKnowledgeBaseDetails {
   id: string;
   name: string;
   description?: string | null;
+  legacy?: boolean;
+  documents?: LambKnowledgeBaseDocument[] | null;
   files?: LambKnowledgeBaseFile[] | null;
 }
 
@@ -100,4 +132,40 @@ export interface LambIngestionStatus {
   total_jobs?: number;
   /** Count per status: `pending`, `processing`, `completed`, `failed`… */
   by_status?: Record<string, number>;
+}
+
+/** A library, as `/creator/libraries` lists it (only the fields the extension uses). */
+export interface LambLibrary {
+  id: string;
+  /** Unique in the organization. */
+  name: string;
+  description: string;
+  is_owner: boolean;
+  is_shared: boolean;
+}
+
+/** One of the ways LAMB imports content, from `/creator/libraries/plugins`. */
+export interface LambImportPlugin {
+  name: string;
+  /** `file`, `url`, `youtube`. */
+  supported_source_types: string[];
+  /** Extensions; empty for those that do not take files. */
+  supported_file_types?: string[] | null;
+}
+
+/** Answer of `/creator/libraries/{id}/upload`. */
+export interface LambImportResult {
+  item_id: string;
+  /** The library had this very file: `item_id` is the one it already had. */
+  already_present: boolean;
+}
+
+/** A document of a library, from `/creator/libraries/{id}/items/{item}`. */
+export interface LambLibraryItem {
+  id: string;
+  title: string;
+  original_filename: string | null;
+  status: 'pending' | 'processing' | 'ready' | 'failed';
+  /** Page it was taken from; null if whoever imported it did not say. */
+  source_url: string | null;
 }

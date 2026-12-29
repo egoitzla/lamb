@@ -15,8 +15,9 @@ import type {
 } from '../types';
 
 /**
- * What these endpoints answer, with status 200 or 503, when LAMB is up but its
- * knowledge base server is not.
+ * What these endpoints answer, with status 200 or 503, when LAMB is up but the server
+ * of its knowledge bases is not. In a list it may come with `knowledge_bases`: since
+ * LAMB 1.0 only the old ones need that server, so the rest are still listed.
  */
 interface KbServerOffline {
   kb_server_available: false;
@@ -26,7 +27,8 @@ function isOffline(payload: unknown): payload is KbServerOffline {
   return (
     typeof payload === 'object' &&
     payload !== null &&
-    (payload as Partial<KbServerOffline>).kb_server_available === false
+    (payload as Partial<KbServerOffline>).kb_server_available === false &&
+    !('knowledge_bases' in payload)
   );
 }
 
@@ -35,7 +37,7 @@ async function kbJson<T>(
   url: string,
   token: string,
   errorMessage: string,
-  request: Pick<LambRequestOptions, 'method' | 'body'> = {},
+  request: Pick<LambRequestOptions, 'method' | 'body' | 'json'> = {},
 ): Promise<T> {
   let payload: T | KbServerOffline;
   try {
@@ -84,6 +86,28 @@ export function fetchKnowledgeBase(
     `${serverUrl}/creator/knowledgebases/kb/${encodeURIComponent(id)}`,
     token,
     t('kb.detailLoadFailed'),
+  );
+}
+
+/**
+ * Adds documents of a library to one of the user's knowledge bases, which indexes them in
+ * the background. There is no need to wait for their import: until it ends they are
+ * `importing`. A document already there stays as it is, and a failed one is tried again.
+ * @param itemIds Items of that library, 200 at most.
+ * @returns The knowledge base with all its documents.
+ */
+export function addDocuments(
+  serverUrl: string,
+  token: string,
+  kbId: string,
+  libraryId: string,
+  itemIds: readonly string[],
+): Promise<LambKnowledgeBaseDetails> {
+  return kbJson<LambKnowledgeBaseDetails>(
+    `${serverUrl}/creator/knowledgebases/kb/${encodeURIComponent(kbId)}/documents`,
+    token,
+    t('kb.addDocumentsFailed'),
+    { method: 'POST', json: { library_id: libraryId, item_ids: itemIds } },
   );
 }
 

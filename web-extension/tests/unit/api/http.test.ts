@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { lambJson, lambRequest } from '@/lib/api/http';
-import { NetworkError, SessionExpiredError } from '@/lib/api/errors';
+import { NetworkError, RateLimitError, SessionExpiredError } from '@/lib/api/errors';
 import { mockFetch } from '../../helpers/fetch';
 
 const URL = 'http://lamb.test/creator/x';
@@ -94,5 +94,24 @@ describe('lambJson (plain JSON endpoints)', () => {
     await expect(lambJson(URL, { token: 'old', errorMessage: 'x' })).rejects.toBeInstanceOf(
       SessionExpiredError,
     );
+  });
+});
+
+describe('too many requests', () => {
+  const failure = () => lambJson(URL, { errorMessage: 'x' }).catch((e: unknown) => e);
+
+  it.each([
+    ['its message', {}, 'Library import limit reached. Retry in 1 seconds.', 1],
+    ['the header, if readable', { 'Retry-After': '30' }, 'Retry in 42 seconds.', 30],
+    ['neither', {}, 'Slow down', null],
+    ['a header with a date', { 'Retry-After': 'Wed, 30 Dec 2026 10:00:00 GMT' }, '', null],
+  ])('takes the wait from %s', async (_case, headers, detail, retryAfter) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify({ detail }), { status: 429, headers })),
+    );
+    const error = await failure();
+    expect(error).toBeInstanceOf(RateLimitError);
+    expect(error).toMatchObject({ status: 429, retryAfter });
   });
 });

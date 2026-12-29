@@ -1,8 +1,10 @@
-import { LambHttpError, NetworkError, SessionExpiredError } from './errors';
+import { LambHttpError, NetworkError, RateLimitError, SessionExpiredError } from './errors';
 
 export interface LambRequestOptions {
   method?: 'GET' | 'POST';
   body?: BodyInit;
+  /** Sent as a JSON body, instead of `body`. */
+  json?: unknown;
   /** Bearer token; a 401 then means the session expired */
   token?: string;
   /** Fallback message when the server gives none */
@@ -42,21 +44,41 @@ export async function lambJson<T>(url: string, options: LambRequestOptions): Pro
   const { response, payload } = await send<T & { detail?: unknown }>(url, options);
   if (!response.ok) {
     const detail = typeof payload.detail === 'string' ? payload.detail : undefined;
+    if (response.status === 429) throw new RateLimitError(secondsToWait(response, detail));
     throw new LambHttpError(detail || options.errorMessage, response.status);
   }
   return payload as T;
 }
 
+/**
+ * How long LAMB asks to wait after a 429. The browser hides `Retry-After` from other
+ * origins unless the server exposes it, and LAMB does not: its message says it too
+ * ("… Retry in 42 seconds.").
+ */
+function secondsToWait(response: Response, detail: string | undefined): number | null {
+  const seconds = response.headers.get('Retry-After') ?? /(\d+) seconds?\b/.exec(detail ?? '')?.[1];
+  return seconds && /^\d+$/.test(seconds) ? Number(seconds) : null;
+}
+
 /** Sends the request and parses its body, mapping transport failures and expired tokens. */
 async function send<T extends object>(
   url: string,
-  { method = 'GET', body, token }: LambRequestOptions,
+  { method = 'GET', body, json, token }: LambRequestOptions,
 ): Promise<{ response: Response; payload: Partial<T> }> {
-  const headers = token ? { Authorization: `Bearer ${token}` } : undefined;
+  const headers: Record<string, string> = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (json !== undefined) {
+    headers['Content-Type'] = 'application/json';
+    body = JSON.stringify(json);
+  }
 
   let response: Response;
   try {
-    response = await fetch(url, { method, body, headers });
+    response = await fetch(url, {
+      method,
+      body,
+      headers: Object.keys(headers).length > 0 ? headers : undefined,
+    });
   } catch {
     throw new NetworkError();
   }

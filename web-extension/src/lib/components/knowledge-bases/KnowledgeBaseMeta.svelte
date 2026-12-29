@@ -5,8 +5,8 @@
   /**
    * Who can see a knowledge base and whether the user's assistants use it. An own one
    * says who can see it; one shared with the user says whose it is, since it is
-   * always visible to the organization. Those made before LAMB 1.0 are marked: they
-   * can only be read.
+   * always visible to the organization. Those on the old KB server are marked:
+   * they can only be read.
    */
   let {
     kb,

@@ -55,7 +55,7 @@ export interface LambKnowledgeBase {
   is_shared: boolean;
   /** Name of the owner of a knowledge base shared with the user; null for own ones. */
   shared_by?: string | null;
-  /** Made before LAMB 1.0: it still answers, but takes no more documents. */
+  /** On the old KB server: it still answers, but takes no more documents. */
   legacy?: boolean;
 }
 
@@ -84,7 +84,7 @@ export interface LambKnowledgeBaseDocument {
   added_at: string;
 }
 
-/** A file of a knowledge base made before LAMB 1.0. */
+/** A file of a knowledge base on the old KB server. */
 export interface LambKnowledgeBaseFile {
   id: string | number;
   filename: string;
@@ -103,28 +103,6 @@ export interface LambKnowledgeBaseDetails {
   legacy?: boolean;
   documents?: LambKnowledgeBaseDocument[] | null;
   files?: LambKnowledgeBaseFile[] | null;
-}
-
-/**
- * An ingestion plugin of the KB server, from `/creator/knowledgebases/ingestion-plugins`
- * (only the fields the extension uses).
- */
-export interface LambIngestionPlugin {
-  /** E.g. `markitdown_ingest`, `simple_ingest`. */
-  name: string;
-  description: string;
-  /** `file-ingest` takes an uploaded file; `remote-ingest` fetches its content itself. */
-  kind: string;
-  /** As the server writes them: `pdf`, `*.md`, `.txt`… See `normalizeFileType`. */
-  supported_file_types?: string[] | null;
-}
-
-/** Answer of `…/kb/{id}/plugin-ingest-file` once the KB server has taken the file. */
-export interface LambIngestResult {
-  status: string;
-  /** Id of the file in the knowledge base, and of its ingestion job. */
-  file_registry_id: number;
-  message?: string | null;
 }
 
 /** A library, as `/creator/libraries` lists it (only the fields the extension uses). */

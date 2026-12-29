@@ -13,12 +13,10 @@ APIs (`tabs`, `scripting`, `storage`, the background service worker), against:
 
 ## Running them
 
-1. Start LAMB from the repository root (only these services are needed; Open WebUI
-   checks the passwords):
-
-   ```bash
-   docker compose -f docker-compose.next.yaml up -d lamb openwebui
-   ```
+1. Start LAMB. To install one, follow the
+   [native installation guide](../../Documentation/installation/native-09.md). The old KB
+   server is not needed. `add-materials.spec.ts` also needs a provider of embeddings in the
+   organization of the account, and uses it for one short PDF per test.
 
 2. Once, in `web-extension/`:
 
@@ -64,6 +62,7 @@ extension Moodle is the active tab, as with the real side panel.
 | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `login.spec.ts`         | First use (welcome → role → login → home), wrong credentials, the session surviving the panel being closed, logout, and a token LAMB no longer accepts                                                |
 | `teacher-check.spec.ts` | Teacher detected with edit mode on; the pill following the page as edit mode is turned off and the role is switched; re-checking when the user switches tab; section pages; pages that are not Moodle |
+| `add-materials.spec.ts` | A PDF of the course going into the library of the course and from there to the knowledge base, answering a question and shown as already added; waiting by itself at LAMB's limit of imports          |
 
 ## Limits
 
@@ -71,5 +70,5 @@ extension Moodle is the active tab, as with the real side panel.
   (`npm run dev:firefox`).
 - **Captured pages.** They are as Moodle served them on the day they were captured.
   Recapture them when Moodle is upgraded (see `tests/fixtures/moodle/README.md`).
-- **Not in CI yet.** They need LAMB and Open WebUI running; the unit and component tests
+- **Not in CI yet.** They need LAMB running; the unit and component tests
   (`npm test`) need nothing.

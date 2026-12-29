@@ -74,18 +74,6 @@ export interface SourceDetector {
   readonly name: string;
   /** Texts of its own for the failures the common ones do not explain well enough. */
   readonly failureMessages?: Partial<Record<FailureReason, MessageKey>>;
-  /**
-   * Ingestion plugins of the KB server for this source, best first. The first one
-   * the server has and that takes the content is used (see `resolvePlugin`).
-   */
-  readonly preferredPlugins: readonly string[];
-  /**
-   * Whether any other plugin that takes the file type may be used when none of
-   * `preferredPlugins` can. True for sources that hand LAMB a file: any plugin that
-   * reads PDF reads this PDF. False for remote sources: those plugins fetch the
-   * content themselves and are not interchangeable.
-   */
-  readonly allowFallback: boolean;
   /** Whether the target is this source. No network: only looks at the target. */
   accepts(target: Target): boolean;
   /**

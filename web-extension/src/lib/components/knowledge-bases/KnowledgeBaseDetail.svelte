@@ -18,8 +18,8 @@
 
   /**
    * One knowledge base: who uses it and how far each of its documents is, and the way
-   * to add materials of a Moodle course to it (only for its owner). Those made before
-   * LAMB 1.0 can only be read.
+   * to add materials of a Moodle course to it (only for its owner). Those on the
+   * old KB server can only be read.
    */
   let {
     session,

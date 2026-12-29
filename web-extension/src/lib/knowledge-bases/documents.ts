@@ -8,7 +8,7 @@ export interface DocumentRow {
   title: string;
   /** When it was added (ms); null if LAMB does not say. */
   addedAt: number | null;
-  /** Null in the knowledge bases made before LAMB 1.0: their content no longer changes. */
+  /** Null in those on the old KB server: their content no longer changes. */
   status: LambDocumentStatus | null;
   /** Why it cannot be used; null while it can or still may. */
   problem: MessageKey | null;

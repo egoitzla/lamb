@@ -102,9 +102,6 @@ export const googleDocsDetector = {
   name: 'Google',
   // Its owner may also have turned downloads off.
   failureMessages: { 'not-available': 'source.google-docs.not-available' },
-  // As for the Office files stored in Moodle.
-  preferredPlugins: ['markitdown_ingest'],
-  allowFallback: true,
 
   accepts(target: Target): boolean {
     return documentOf(target) !== null;

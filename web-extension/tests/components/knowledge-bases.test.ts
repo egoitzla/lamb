@@ -60,7 +60,7 @@ describe('KnowledgeBasesScreen', () => {
     expect(rules).not.toHaveTextContent(t('kb.organization'));
   });
 
-  it('marks the ones made before LAMB 1.0', () => {
+  it('marks the ones on the old KB server', () => {
     renderList(loadedList([LEGACY_KB, OWN_PRIVATE_KB]));
     const [old, current] = rows();
     expect(old).toHaveTextContent(t('kb.legacy'));
@@ -301,7 +301,7 @@ describe('KnowledgeBaseScreen', () => {
     expect(fetch).toHaveBeenCalledOnce();
   });
 
-  it('only shows a base made before LAMB 1.0, and sends to LAMB to copy it', async () => {
+  it('only shows a base on the old KB server, and sends to LAMB to copy it', async () => {
     mockFetch(200, {
       id: LEGACY_KB.id,
       name: LEGACY_KB.name,

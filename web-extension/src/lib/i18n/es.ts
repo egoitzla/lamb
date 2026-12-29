@@ -81,8 +81,6 @@ export const es: Messages = {
   'kb.usedInOne': 'En 1 de tus asistentes',
   'kb.usedIn': 'En {count} de tus asistentes',
   'kb.detailLoadFailed': 'No se ha podido cargar esta base de conocimiento.',
-  'kb.pluginsLoadFailed': 'No se han podido cargar las formas de procesar ficheros de LAMB.',
-  'kb.ingestFailed': 'No se ha podido añadir {filename} a la base de conocimiento.',
   'kb.addDocumentsFailed': 'No se han podido añadir los documentos a la base de conocimiento.',
   'kb.usedBy': 'La usan',
   'kb.notUsed': 'Todavía no la usa ninguno de tus asistentes.',

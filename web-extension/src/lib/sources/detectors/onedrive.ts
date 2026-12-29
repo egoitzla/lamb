@@ -131,9 +131,6 @@ async function request(
 export const oneDriveDetector = {
   kind: 'onedrive',
   name: 'OneDrive',
-  // As for the same files stored in Moodle.
-  preferredPlugins: ['markitdown_ingest', 'simple_ingest'],
-  allowFallback: true,
 
   accepts(target: Target): boolean {
     return target.type === 'link' && parseOneDriveUrl(target.url) !== null;

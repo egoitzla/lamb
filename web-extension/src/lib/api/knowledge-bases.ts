@@ -5,18 +5,12 @@
 import { KbServerOfflineError, LambHttpError } from './errors';
 import { lambJson, type LambRequestOptions } from './http';
 import { t } from '../i18n/index.svelte';
-import type { MoodleProvenance } from '../ingestion/provenance';
-import type {
-  LambIngestionPlugin,
-  LambIngestResult,
-  LambKnowledgeBase,
-  LambKnowledgeBaseDetails,
-} from '../types';
+import type { LambKnowledgeBase, LambKnowledgeBaseDetails } from '../types';
 
 /**
- * What these endpoints answer, with status 200 or 503, when LAMB is up but the server
- * of its knowledge bases is not. In a list it may come with `knowledge_bases`: since
- * LAMB 1.0 only the old ones need that server, so the rest are still listed.
+ * What these endpoints answer, with status 200 or 503, when LAMB is up but its
+ * knowledge bases are not. In a list it may come with `knowledge_bases`: then only the
+ * old KB server is down, which the "legacy" ones need, and the rest are still listed.
  */
 interface KbServerOffline {
   kb_server_available: false;
@@ -36,7 +30,7 @@ async function kbJson<T>(
   url: string,
   token: string,
   errorMessage: string,
-  request: Pick<LambRequestOptions, 'method' | 'body' | 'json'> = {},
+  request: Pick<LambRequestOptions, 'method' | 'json'> = {},
 ): Promise<T> {
   let payload: T | KbServerOffline;
   try {
@@ -108,70 +102,6 @@ export function addDocuments(
     t('kb.addDocumentsFailed'),
     { method: 'POST', json: { library_id: libraryId, item_ids: itemIds } },
   );
-}
-
-/** The ingestion plugins of the KB server, with the file types each one takes. */
-export async function fetchIngestionPlugins(
-  serverUrl: string,
-  token: string,
-): Promise<LambIngestionPlugin[]> {
-  const { plugins } = await kbJson<{ plugins: LambIngestionPlugin[] }>(
-    `${serverUrl}/creator/knowledgebases/ingestion-plugins`,
-    token,
-    t('kb.pluginsLoadFailed'),
-  );
-  return plugins;
-}
-
-/** A file to add to a knowledge base, and where it comes from. */
-export interface IngestFileRequest {
-  file: Blob;
-  filename: string;
-  /** Name of a `file-ingest` plugin, e.g. `markitdown_ingest`. */
-  plugin: string;
-  /** Plugin parameters (`chunk_size`…); the plugin's defaults apply to those left out. */
-  params?: Record<string, string | number | boolean>;
-  /**
-   * Where the content comes from. Required: the KB server keeps it with every chunk,
-   * so answers can link to the Moodle activity and a later update can find the file.
-   */
-  source: { citation: string; provenance: MoodleProvenance };
-}
-
-/**
- * Uploads a file to one of the user's knowledge bases. The KB server takes it and
- * ingests it in the background.
- * Only the owner of a knowledge base can add files to it.
- */
-export async function ingestFile(
-  serverUrl: string,
-  token: string,
-  kbId: string,
-  request: IngestFileRequest,
-): Promise<LambIngestResult> {
-  const body = new FormData();
-  // As a File, so its name travels with it everywhere (not every FormData applies the
-  // third argument of `append`); the KB server takes the file type from that name.
-  body.append('file', new File([request.file], request.filename, { type: request.file.type }));
-  body.append('plugin_name', request.plugin);
-  for (const [key, value] of Object.entries(request.params ?? {})) body.append(key, String(value));
-  body.append('citation', request.source.citation);
-  // The plugins read it as JSON text.
-  body.append('moodle_provenance', JSON.stringify(request.source.provenance));
-
-  const errorMessage = t('kb.ingestFailed', { filename: request.filename });
-  const result = await kbJson<Partial<LambIngestResult>>(
-    `${serverUrl}/creator/knowledgebases/kb/${encodeURIComponent(kbId)}/plugin-ingest-file`,
-    token,
-    errorMessage,
-    { method: 'POST', body },
-  );
-  // LAMB answers 200 with `status: "error"` when the KB server refuses the file, and
-  // without a file id the file cannot be followed: report both as failures.
-  if (result.status === 'error' || typeof result.file_registry_id !== 'number') {
-    throw new Error(result.message || errorMessage);
-  }
-  return result as LambIngestResult;
 }
 
 /** Page of the knowledge base in LAMB's web interface. */

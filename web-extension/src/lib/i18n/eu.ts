@@ -82,8 +82,6 @@ export const eu: Messages = {
   'kb.usedInOne': 'Zure laguntzaile 1ean',
   'kb.usedIn': 'Zure {count} laguntzailetan',
   'kb.detailLoadFailed': 'Ezin izan da ezagutza-base hau kargatu.',
-  'kb.pluginsLoadFailed': 'Ezin izan dira kargatu LAMBek fitxategiak prozesatzeko dituen moduak.',
-  'kb.ingestFailed': 'Ezin izan da {filename} ezagutza-basera gehitu.',
   'kb.addDocumentsFailed': 'Ezin izan dira dokumentuak ezagutza-basera gehitu.',
   'kb.usedBy': 'Erabiltzen dute',
   'kb.notUsed': 'Zure laguntzaileetako batek ere ez du oraindik erabiltzen.',

@@ -44,7 +44,7 @@ export const SHARED_KB: LambKnowledgeBase = {
   shared_by: 'Miren Agirre',
 };
 
-/** Made before LAMB 1.0: it can only be read. */
+/** On the old KB server: it can only be read. */
 export const LEGACY_KB: LambKnowledgeBase = {
   id: '1',
   name: 'apuntes_antiguos',

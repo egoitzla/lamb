@@ -62,9 +62,6 @@ function fileOf(target: Target): DropboxFile | null {
 export const dropboxDetector = {
   kind: 'dropbox',
   name: 'Dropbox',
-  // As for the same files stored in Moodle.
-  preferredPlugins: ['markitdown_ingest', 'simple_ingest'],
-  allowFallback: true,
 
   accepts(target: Target): boolean {
     const file = fileOf(target);

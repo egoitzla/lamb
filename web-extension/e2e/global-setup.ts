@@ -17,8 +17,8 @@ export default async function globalSetup() {
     await fetch(LAMB_URL, { signal: AbortSignal.timeout(5_000) });
   } catch {
     throw new Error(
-      `LAMB does not answer at ${LAMB_URL}. Start it from the repository root with:\n` +
-        '  docker compose -f docker-compose.next.yaml up -d lamb openwebui',
+      `LAMB does not answer at ${LAMB_URL}. Start it first; ` +
+        'to install one, see Documentation/installation/native-09.md.',
     );
   }
 

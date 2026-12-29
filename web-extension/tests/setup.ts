@@ -12,14 +12,12 @@ const [
   { DEFAULT_SERVER_URL },
   { i18n },
   { theme },
-  { clearIngestionPluginCache },
   { clearDocumentOrigins },
 ] = await Promise.all([
   import('@/lib/auth.svelte'),
   import('@/lib/config'),
   import('@/lib/i18n/index.svelte'),
   import('@/lib/theme.svelte'),
-  import('@/lib/ingestion/plugins'),
   import('@/lib/ingestion/activity-documents'),
 ]);
 
@@ -47,7 +45,6 @@ beforeEach(() => {
   auth.notice = null;
   i18n.locale = 'en';
   theme.current = 'light';
-  clearIngestionPluginCache();
   clearDocumentOrigins();
   // Each test starts at no route, as a freshly opened side panel.
   // The router keeps the address in a store shared by all tests: tell it.

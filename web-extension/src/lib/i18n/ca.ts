@@ -81,8 +81,6 @@ export const ca: Messages = {
   'kb.usedInOne': 'En 1 dels teus assistents',
   'kb.usedIn': 'En {count} dels teus assistents',
   'kb.detailLoadFailed': 'No s’ha pogut carregar aquesta base de coneixement.',
-  'kb.pluginsLoadFailed': 'No s’han pogut carregar les maneres de processar fitxers de LAMB.',
-  'kb.ingestFailed': 'No s’ha pogut afegir {filename} a la base de coneixement.',
   'kb.addDocumentsFailed': 'No s’han pogut afegir els documents a la base de coneixement.',
   'kb.usedBy': 'La fan servir',
   'kb.notUsed': 'Encara no la fa servir cap dels teus assistents.',

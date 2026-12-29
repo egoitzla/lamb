@@ -101,7 +101,7 @@ describe('AddMaterialsScreen', () => {
     expect(screen.queryByRole('checkbox', { name: 'Python sarrera' })).not.toBeInTheDocument();
   });
 
-  it('adds nothing to a base made before LAMB 1.0', () => {
+  it('adds nothing to a base on the old KB server', () => {
     setUp();
     render(LEGACY_KB.id);
     expect(screen.getByRole('alert')).toHaveTextContent(t('kb.legacyHelp'));

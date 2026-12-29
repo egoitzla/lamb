@@ -48,15 +48,16 @@ function setUp() {
   mockMoodleFetch((url, init) => {
     if (url.startsWith(SESSION.serverUrl)) {
       const { pathname } = new URL(url);
-      if (pathname.endsWith('/ingestion-plugins')) {
+      if (pathname.endsWith('/libraries/plugins')) {
         return json({
-          plugins: [
-            { name: 'markitdown_ingest', description: '', kind: 'file-ingest', supported_file_types: ['pdf'] },
-          ],
+          plugins: [{ name: 'x', supported_source_types: ['file'], supported_file_types: ['pdf'] }],
         });
       }
-      if (pathname.endsWith('/plugin-ingest-file')) return json({ status: 'processing', file_registry_id: 7 });
-      return json({ id: 'kb-1', name: 'x', files: [] });
+      if (pathname.endsWith('/upload')) return json({ item_id: 'item', already_present: false });
+      if (pathname.endsWith('/libraries')) {
+        return json(init?.method === 'POST' ? { id: 'lib' } : { libraries: [] });
+      }
+      return json({ id: 'kb-1', name: 'x', legacy: false, documents: [] });
     }
     return init?.method === 'HEAD'
       ? { url: PDF_FILE_URL, headers: PDF_HEADERS }

@@ -1,21 +1,23 @@
 /**
  * Adding materials of the Moodle course in the active tab to one knowledge base:
  * which activities can be added, which ones the user picks, and how sending each
- * one goes. Each file is downloaded from its source (Moodle, Google…) and uploaded to
- * LAMB, which ingests it in the background.
+ * one goes. Each file is downloaded from its source (Moodle, Google…), imported into the
+ * library of the course and added from there to the knowledge base. LAMB does the rest in
+ * the background.
  */
-import { SessionExpiredError } from '../api/errors';
-import { fetchKnowledgeBase, ingestFile } from '../api/knowledge-bases';
+import { LambHttpError, SessionExpiredError } from '../api/errors';
+import { addDocuments, fetchKnowledgeBase } from '../api/knowledge-bases';
+import { fetchImportableExtensions, importFile } from '../api/libraries';
 import { forEachLimited } from '../async';
 import { auth } from '../auth.svelte';
 import { readCourseModulesInTab, type CourseModule } from '../moodle/course-modules';
+import { readCourseNameInTab } from '../moodle/course-name';
 import { acquire, detectModule, type Detection } from '../sources/detect';
-import { detectorOfKind } from '../sources/registry';
 import { SourceError, type FailureReason } from '../sources/types';
 import { readActivePageContext } from '../teacher/context';
-import type { LambIngestionPlugin, LambSession } from '../types';
-import { loadIngestionPlugins, resolvePlugin, type PluginResolution } from './plugins';
-import { activitySource } from './provenance';
+import type { LambSession } from '../types';
+import { findAddedActivities, type IsAdded } from './activity-documents';
+import { ensureCourseLibrary, type Course } from './course-library';
 
 /** How many activities are resolved at once, not to flood Moodle with requests. */
 const DETECT_CONCURRENCY = 3;
@@ -26,7 +28,7 @@ export type UploadState =
   | { status: 'waiting' }
   /** Being downloaded from its source and sent to LAMB. */
   | { status: 'uploading' }
-  /** LAMB has it and is ingesting it. */
+  /** LAMB has it and is preparing it. */
   | { status: 'added' }
   /** `reason` for failures of the source; else `message`, LAMB's reason, already translated. */
   | { status: 'failed'; reason: FailureReason | null; message: string | null };
@@ -35,9 +37,9 @@ export interface MaterialItem {
   module: CourseModule;
   /** Null while it is being detected. */
   detection: Detection | null;
-  /** The plugin LAMB would ingest it with; null until it is detected. */
-  plugin: PluginResolution | null;
-  /** A file with the same name is already in the knowledge base. */
+  /** Whether this LAMB can import its file type; null until it is detected. */
+  importable: boolean | null;
+  /** The knowledge base already has the content of this activity. */
   alreadyIn: boolean;
   selected: boolean;
   upload: UploadState;
@@ -48,9 +50,9 @@ export type PageStatus = 'loading' | 'ready' | 'not-a-course' | 'page-unreadable
 /** `choosing` the materials, `adding` them, or `done` (some may have failed). */
 export type Phase = 'choosing' | 'adding' | 'done';
 
-/** Whether an item can be added: it is a source LAMB knows and has a plugin for. */
+/** Whether an item can be added: it is a source the extension knows, of a type LAMB imports. */
 export function canAdd(item: MaterialItem): boolean {
-  return item.detection?.status === 'detected' && item.plugin?.status === 'resolved';
+  return item.detection?.status === 'detected' && item.importable === true;
 }
 
 export class AddMaterials {
@@ -62,8 +64,10 @@ export class AddMaterials {
 
   readonly #session: LambSession;
   readonly #kbId: string;
-  /** Course of the page the items come from: their provenance. */
-  #course: { siteUrl: string; courseId: number } | null = null;
+  /** Course of the page the items come from. */
+  #course: Course | null = null;
+  /** Library of that course, once something has been added. */
+  #libraryId: string | null = null;
   #lastLoad = 0;
 
   constructor(session: LambSession, kbId: string) {
@@ -97,25 +101,31 @@ export class AddMaterials {
     if (!current()) return;
     if (!page.ok) return this.#show(page.reason);
 
-    // Asked for meanwhile: the plugins the server has, and what the base already holds.
-    const plugins = loadIngestionPlugins(this.#session);
-    const existing = fetchKnowledgeBase(serverUrl, token, this.#kbId).then(
-      (kb) => new Set((kb.files ?? []).map((file) => file.filename)),
+    // Asked for meanwhile: the types the server imports, and what the base already holds.
+    const types = fetchImportableExtensions(serverUrl, token);
+    // Awaited later: it must not count as unhandled if the page fails first.
+    types.catch(() => {});
+    const added = fetchKnowledgeBase(serverUrl, token, this.#kbId)
+      .then((kb) => findAddedActivities(this.#session, kb))
       // Only used to flag duplicates: the list works without it.
-      () => new Set<string>(),
-    );
+      .catch((): IsAdded => () => false);
 
+    const { tabId, url, siteUrl, courseId } = page.context;
     let modules: CourseModule[];
+    let name: string | null;
     try {
-      modules = await readCourseModulesInTab(page.context.tabId);
+      [modules, name] = await Promise.all([
+        readCourseModulesInTab(tabId),
+        readCourseNameInTab(tabId, url, courseId),
+      ]);
     } catch {
       if (current()) this.#show('page-unreadable');
       return;
     }
 
-    let available: LambIngestionPlugin[];
+    let importable: Set<string>;
     try {
-      available = await plugins;
+      importable = await types;
     } catch (error) {
       if (!current()) return;
       if (error instanceof SessionExpiredError) return auth.logout(error.message);
@@ -123,22 +133,29 @@ export class AddMaterials {
       this.status = 'error';
       return;
     }
-    const filenames = await existing;
     if (!current()) return;
 
-    this.#course = { siteUrl: page.context.siteUrl, courseId: page.context.courseId };
+    this.#course = { siteUrl, courseId, name };
+    this.#libraryId = null;
     this.#show('ready', modules);
 
+    const flagged: Promise<void>[] = [];
     // Through `this.items`: its entries are the reactive ones.
     await forEachLimited(this.items, DETECT_CONCURRENCY, async (item) => {
       const detection = await detectModule(item.module);
       if (!current()) return;
       item.detection = detection;
       if (detection.status !== 'detected') return;
-      const { kind, file } = detection;
-      item.plugin = resolvePlugin(detectorOfKind(kind), file?.extension ?? null, available);
-      item.alreadyIn = file !== null && filenames.has(file.filename);
+      const { file } = detection;
+      item.importable = file !== null && importable.has(file.extension);
+      // Not awaited here, so a base with many documents does not hold up the list.
+      flagged.push(
+        added.then((isAdded) => {
+          if (current()) item.alreadyIn = isAdded(item.module.viewUrl, file?.filename ?? null);
+        }),
+      );
     });
+    await Promise.all(flagged);
   }
 
   toggle(item: MaterialItem): void {
@@ -181,9 +198,9 @@ export class AddMaterials {
   }
 
   async #send(item: MaterialItem): Promise<void> {
-    const { detection, plugin } = item;
+    const { detection } = item;
     const course = this.#course;
-    if (detection?.status !== 'detected' || plugin?.status !== 'resolved' || !course) return;
+    if (detection?.status !== 'detected' || !canAdd(item) || !course) return;
 
     item.upload = { status: 'uploading' };
     try {
@@ -193,16 +210,15 @@ export class AddMaterials {
         throw new SourceError('unexpected-response');
       }
       const { serverUrl, token } = this.#session;
-      await ingestFile(serverUrl, token, this.#kbId, {
+      // Not before the first file is at hand, not to leave an empty library.
+      this.#libraryId ??= await ensureCourseLibrary(this.#session, course);
+      const { item_id } = await importFile(serverUrl, token, this.#libraryId, {
         file: acquired.blob,
         filename: acquired.filename,
-        plugin: plugin.plugin.name,
-        source: activitySource(course, item.module, {
-          kind: detection.kind,
-          target: detection.target,
-          filename: acquired.filename,
-        }),
+        // The activity, also when the content is outside Moodle: it is where students find it.
+        sourceUrl: item.module.viewUrl,
       });
+      await addDocuments(serverUrl, token, this.#kbId, this.#libraryId, [item_id]);
       item.upload = { status: 'added' };
       item.alreadyIn = true;
     } catch (error) {
@@ -211,6 +227,8 @@ export class AddMaterials {
         await auth.logout(error.message);
         return;
       }
+      // The library may have been deleted meanwhile: look for it again next time.
+      if (error instanceof LambHttpError && error.status === 404) this.#libraryId = null;
       item.upload =
         error instanceof SourceError
           ? { status: 'failed', reason: error.reason, message: null }
@@ -227,7 +245,7 @@ export class AddMaterials {
     this.items = modules.map((module) => ({
       module,
       detection: null,
-      plugin: null,
+      importable: null,
       alreadyIn: false,
       selected: false,
       upload: { status: 'idle' },

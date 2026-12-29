@@ -1,6 +1,7 @@
 import { fetchMe, login } from './api/auth';
 import { SessionExpiredError } from './api/errors';
 import { DEFAULT_SERVER_URL } from './config';
+import { clearDocumentOrigins } from './ingestion/activity-documents';
 import { clearIngestionPluginCache } from './ingestion/plugins';
 import { serverUrlItem, sessionItem } from './storage';
 import type { LambSession } from './types';
@@ -58,6 +59,7 @@ class AuthState {
   async logout(notice: string | null = null): Promise<void> {
     await sessionItem.removeValue();
     clearIngestionPluginCache();
+    clearDocumentOrigins();
     this.session = null;
     this.notice = notice;
     this.status = 'logged-out';

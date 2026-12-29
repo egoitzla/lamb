@@ -16,10 +16,26 @@ import {
 const COURSE_URL = 'https://moodle.example.org/course/view.php?id=5';
 const KB = 'kb-1';
 
-const PLUGINS = [
-  { name: 'markitdown_ingest', description: '', kind: 'file-ingest', supported_file_types: ['pdf'] },
-  { name: 'simple_ingest', description: '', kind: 'file-ingest', supported_file_types: ['txt'] },
-];
+const LIBRARY = {
+  id: 'lib-1',
+  name: 'Python',
+  description: 'https://moodle.example.org/course/view.php?id=5',
+  is_owner: true,
+};
+
+const importers = (...types: string[]) => ({
+  plugins: [{ name: 'x', supported_source_types: ['file'], supported_file_types: types }],
+});
+
+/** A document of the knowledge base, which is the item `id` of the library. */
+const document = (id: string) => ({
+  item_id: id,
+  library_id: 'lib-1',
+  title: id,
+  status: 'ready',
+  problem: null,
+  added_at: '2026-12-29T10:00:00',
+});
 
 const json = (body: unknown, status = 200): MoodleAnswer => ({
   status,
@@ -39,31 +55,52 @@ function loadCourse() {
 }
 
 interface Server {
-  /** What LAMB answers to the upload. */
-  ingest?: MoodleAnswer;
+  /** What LAMB answers to the upload to the library. */
+  upload?: MoodleAnswer;
+  /** What LAMB answers when the document is added to the base. */
+  add?: MoodleAnswer;
   /** What Moodle answers to the download. */
   download?: MoodleAnswer;
-  plugins?: unknown[];
-  files?: { id: number; filename: string }[];
+  /** File types LAMB imports. */
+  types?: string[];
+  libraries?: unknown[];
+  /** Page each document of the knowledge base comes from, by its item id. */
+  sources?: Record<string, string>;
+}
+
+/** What LAMB answers to a request, or null if it is not for LAMB. */
+function lambAnswer(url: string, init: RequestInit | undefined, server: Server) {
+  if (!url.startsWith(SESSION.serverUrl)) return null;
+  const {
+    upload = json({ item_id: 'item-1', already_present: false }),
+    add = json({ id: KB, name: 'x', documents: [document('item-1')] }, 202),
+    types = ['pdf', 'docx'],
+    libraries = [LIBRARY],
+    sources = {},
+  } = server;
+  const { pathname } = new URL(url);
+  const item = /\/items\/(.+)$/.exec(pathname)?.[1];
+  if (item) return json({ id: item, source_url: sources[item], original_filename: 'a.pdf' });
+  if (pathname.endsWith('/libraries/plugins')) return json(importers(...types));
+  if (pathname.endsWith('/upload')) return upload;
+  if (pathname.endsWith('/documents')) return add;
+  if (pathname.endsWith('/libraries')) {
+    return json(init?.method === 'POST' ? { ...LIBRARY, id: 'lib-new' } : { libraries });
+  }
+  if (pathname.endsWith(`/kb/${KB}`)) {
+    return json({ id: KB, name: 'x', legacy: false, documents: Object.keys(sources).map(document) });
+  }
+  return json({ detail: 'Not Found' }, 404);
 }
 
 /** One `fetch` for both sides: LAMB at `SESSION.serverUrl`, Moodle anywhere else. */
-function serve({
-  ingest = json({ status: 'processing', file_registry_id: 7 }),
-  download = { headers: { 'content-type': 'application/pdf' }, body: '%PDF' },
-  plugins = PLUGINS,
-  files = [],
-}: Server = {}) {
-  return mockMoodleFetch((url, init) => {
-    if (url.startsWith(SESSION.serverUrl)) {
-      const { pathname } = new URL(url);
-      if (pathname.endsWith('/ingestion-plugins')) return json({ plugins });
-      if (pathname.endsWith('/plugin-ingest-file')) return ingest;
-      if (pathname.endsWith(`/kb/${KB}`)) return json({ id: KB, name: 'x', files });
-      return json({ detail: 'Not Found' }, 404);
-    }
-    return init?.method === 'HEAD' ? { url: PDF_FILE_URL, headers: PDF_HEADERS } : download;
-  });
+function serve(server: Server = {}) {
+  const { download = { headers: { 'content-type': 'application/pdf' }, body: '%PDF' } } = server;
+  return mockMoodleFetch(
+    (url, init) =>
+      lambAnswer(url, init, server) ??
+      (init?.method === 'HEAD' ? { url: PDF_FILE_URL, headers: PDF_HEADERS } : download),
+  );
 }
 
 async function loaded(server?: Server) {
@@ -74,28 +111,34 @@ async function loaded(server?: Server) {
   return { materials, fetch };
 }
 
-const ingestCalls = (fetch: ReturnType<typeof serve>) =>
-  fetch.mock.calls.filter(([url]) => String(url).endsWith('/plugin-ingest-file'));
+/** The requests that change something in LAMB, in order: `[path, body]`. */
+const sentToLamb = (fetch: ReturnType<typeof serve>) =>
+  fetch.mock.calls
+    .filter(([url, init]) => String(url).startsWith(SESSION.serverUrl) && init?.method === 'POST')
+    .map(([url, init]) => [new URL(String(url)).pathname, init!.body] as const);
 
 describe('AddMaterials', () => {
-  it('lists the course activities, with the plugin LAMB would use for each', async () => {
+  it('lists the course activities, and which ones can be added', async () => {
     const { materials } = await loaded();
     expect(materials.status).toBe('ready');
     const [pdf, forum] = materials.items;
     expect(canAdd(pdf!)).toBe(true);
-    expect(pdf!.plugin).toMatchObject({ status: 'resolved', plugin: { name: 'markitdown_ingest' } });
     expect(canAdd(forum!)).toBe(false);
   });
 
-  it('cannot add a file no plugin of the server takes', async () => {
-    const { materials } = await loaded({ plugins: [PLUGINS[1]] });
-    expect(materials.items[0]!.plugin).toMatchObject({ status: 'unavailable' });
+  it('cannot add a file of a type the server does not import', async () => {
+    const { materials } = await loaded({ types: ['txt'] });
+    expect(materials.items[0]!.importable).toBe(false);
     expect(canAdd(materials.items[0]!)).toBe(false);
   });
 
-  it('flags files the knowledge base already has', async () => {
-    const { materials } = await loaded({ files: [{ id: 1, filename: 'Python sarrera.pdf' }] });
+  it('flags the activities the knowledge base already has', async () => {
+    const { materials } = await loaded({
+      sources: { a: 'https://moodle.example.org/mod/resource/view.php?id=76' },
+    });
     expect(materials.items[0]!.alreadyIn).toBe(true);
+    // It can still be added, e.g. because the teacher has replaced the file.
+    expect(canAdd(materials.items[0]!)).toBe(true);
   });
 
   it('selects only what can be added', async () => {
@@ -108,44 +151,48 @@ describe('AddMaterials', () => {
     expect(materials.selected).toEqual([]);
   });
 
-  it('sends the picked file to the knowledge base with its source', async () => {
+  it('imports the picked file into the library of the course and adds it to the base', async () => {
     const { materials, fetch } = await loaded();
     materials.toggle(materials.items[0]!);
     await materials.add();
 
     expect(materials.phase).toBe('done');
     expect(materials.items[0]!.upload).toEqual({ status: 'added' });
-    const [[url, init]] = ingestCalls(fetch) as [[string, RequestInit]];
-    expect(url).toBe(`${SESSION.serverUrl}/creator/knowledgebases/kb/${KB}/plugin-ingest-file`);
-    const body = init.body as FormData;
-    expect(body.get('plugin_name')).toBe('markitdown_ingest');
-    expect((body.get('file') as File).name).toBe('Python sarrera.pdf');
-    expect(body.get('citation')).toBe('https://moodle.example.org/mod/resource/view.php?id=76');
-    expect(JSON.parse(body.get('moodle_provenance') as string)).toMatchObject({
-      key: 'https://moodle.example.org|5|cm:76',
-      revision: '3',
-    });
+    const [upload, add, ...rest] = sentToLamb(fetch);
+    expect(rest).toEqual([]);
+    expect(upload![0]).toBe('/creator/libraries/lib-1/upload');
+    const form = upload![1] as FormData;
+    expect((form.get('file') as File).name).toBe('Python sarrera.pdf');
+    expect(form.get('source_url')).toBe('https://moodle.example.org/mod/resource/view.php?id=76');
+    expect(add![0]).toBe(`/creator/knowledgebases/kb/${KB}/documents`);
+    expect(JSON.parse(add![1] as string)).toEqual({ library_id: 'lib-1', item_ids: ['item-1'] });
+  });
+
+  it('creates the library of the course the first time', async () => {
+    const { materials, fetch } = await loaded({ libraries: [] });
+    materials.toggle(materials.items[0]!);
+    await materials.add();
+    expect(sentToLamb(fetch).map(([path]) => path)).toEqual([
+      '/creator/libraries',
+      '/creator/libraries/lib-new/upload',
+      `/creator/knowledgebases/kb/${KB}/documents`,
+    ]);
   });
 
   describe('with a Google document', () => {
     const DOC = 'https://docs.google.com/document/d/1abcdefghijklmnopqrstuvwxyz';
 
-    async function loadedWithDoc(exported: MoodleAnswer, files: unknown[] = []) {
+    async function loadedWithDoc(exported: MoodleAnswer) {
       loadPage({
         content: courseSectionHtml([{ cmid: 80, modname: 'url', name: 'Apunteak' }]),
       });
       stubActiveTab(COURSE_URL);
       fakeExecuteScript();
-      const plugins = [{ ...PLUGINS[0], supported_file_types: ['docx'] }];
-      const fetch = mockMoodleFetch((url) => {
-        if (url.startsWith(DOC)) return exported;
-        if (!url.startsWith(SESSION.serverUrl)) return { body: linkPageHtml(`${DOC}/edit`) };
-        if (url.endsWith('/ingestion-plugins')) return json({ plugins });
-        if (url.endsWith('/plugin-ingest-file')) {
-          return json({ status: 'processing', file_registry_id: 7 });
-        }
-        return json({ id: KB, name: 'x', files });
-      });
+      const fetch = mockMoodleFetch((url, init) =>
+        url.startsWith(DOC)
+          ? exported
+          : (lambAnswer(url, init, {}) ?? { body: linkPageHtml(`${DOC}/edit`) }),
+      );
       const materials = new AddMaterials(SESSION, KB);
       await materials.load();
       return { materials, fetch };
@@ -160,20 +207,10 @@ describe('AddMaterials', () => {
       await materials.add();
 
       expect(materials.items[0]!.upload).toEqual({ status: 'added' });
-      const body = ingestCalls(fetch)[0]![1]!.body as FormData;
-      expect((body.get('file') as File).name).toBe('1. gaia.docx');
-      expect(JSON.parse(body.get('moodle_provenance') as string)).toMatchObject({
-        key: 'https://moodle.example.org|5|cm:80',
-        kind: 'google-docs',
-        external_url: `${DOC}/edit`,
-      });
-    });
-
-    it('flags it when the knowledge base already has it', async () => {
-      const { materials } = await loadedWithDoc({ headers: TITLE }, [
-        { id: 1, filename: '1. gaia.docx' },
-      ]);
-      expect(materials.items[0]!.alreadyIn).toBe(true);
+      const form = sentToLamb(fetch)[0]![1] as FormData;
+      expect((form.get('file') as File).name).toBe('1. gaia.docx');
+      // The activity, not the document: it is where students find it.
+      expect(form.get('source_url')).toBe('https://moodle.example.org/mod/url/view.php?id=80');
     });
 
     it('cannot be picked when it is not public', async () => {
@@ -187,22 +224,33 @@ describe('AddMaterials', () => {
     });
   });
 
-  it('keeps LAMB’s reason when it refuses a file, and sends it again on retry', async () => {
-    const { materials, fetch } = await loaded({
-      ingest: json({ detail: 'Only KB owner can ingest files.' }, 403),
-    });
+  it.each([
+    ['the import', { upload: json({ detail: 'Not now.' }, 403) }],
+    ['the base', { add: json({ detail: 'Not now.' }, 403) }],
+  ])('keeps LAMB’s reason when %s refuses a file, and sends it again on retry', async (_, server) => {
+    const { materials } = await loaded(server);
     materials.toggle(materials.items[0]!);
     await materials.add();
     expect(materials.items[0]!.upload).toEqual({
       status: 'failed',
       reason: null,
-      message: 'Only KB owner can ingest files.',
+      message: 'Not now.',
     });
 
-    serve();
+    const fetch = serve();
     await materials.retry(materials.items[0]!);
     expect(materials.items[0]!.upload).toEqual({ status: 'added' });
-    expect(ingestCalls(fetch)).toHaveLength(1);
+    expect(sentToLamb(fetch)).toHaveLength(2);
+  });
+
+  it('looks for the library again on retry if it was deleted meanwhile', async () => {
+    const { materials } = await loaded({ upload: json({ detail: 'Library not found' }, 404) });
+    materials.toggle(materials.items[0]!);
+    await materials.add();
+    const fetch = serve({ libraries: [] });
+    await materials.retry(materials.items[0]!);
+    expect(sentToLamb(fetch)[0]![0]).toBe('/creator/libraries');
+    expect(materials.items[0]!.upload).toEqual({ status: 'added' });
   });
 
   it('says when the Moodle session is over, without sending anything to LAMB', async () => {
@@ -210,13 +258,13 @@ describe('AddMaterials', () => {
     materials.toggle(materials.items[0]!);
     await materials.add();
     expect(materials.items[0]!.upload).toMatchObject({ status: 'failed', reason: 'login-required' });
-    expect(ingestCalls(fetch)).toHaveLength(0);
+    expect(sentToLamb(fetch)).toEqual([]);
   });
 
   it('logs out when the LAMB session expired', async () => {
     auth.session = SESSION;
     auth.status = 'logged-in';
-    const { materials } = await loaded({ ingest: json({ detail: 'Invalid token' }, 401) });
+    const { materials } = await loaded({ upload: json({ detail: 'Invalid token' }, 401) });
     materials.toggle(materials.items[0]!);
     await materials.add();
     expect(auth.status).toBe('logged-out');
@@ -241,12 +289,12 @@ describe('AddMaterials', () => {
     expect(materials.status).toBe('not-a-course');
   });
 
-  it('tells when the server’s plugins cannot be read', async () => {
+  it('tells when the types the server imports cannot be read', async () => {
     loadCourse();
     mockMoodleFetch((url) => (url.startsWith(SESSION.serverUrl) ? json({}, 500) : {}));
     const materials = new AddMaterials(SESSION, KB);
     await materials.load();
     expect(materials.status).toBe('error');
-    expect(materials.error).toBe(t('kb.pluginsLoadFailed'));
+    expect(materials.error).toBe(t('library.typesLoadFailed'));
   });
 });

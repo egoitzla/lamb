@@ -72,7 +72,7 @@
 
   /** What it is (`PDF · 2.4 MB`, `DOCX · Google document`), or why it cannot be added. */
   function describe(item: MaterialItem): { text: string; tone: 'muted' | 'danger' } {
-    const { detection, plugin } = item;
+    const { detection, importable } = item;
     if (!detection) return { text: t('add.detecting'), tone: 'muted' };
     if (detection.status === 'failed') {
       return { text: failureMessage(detection.reason, detection.kind), tone: 'danger' };
@@ -95,7 +95,7 @@
     if (target.type === 'file' && target.size !== null) {
       parts.push(formatSize(target.size, i18n.locale));
     }
-    if (plugin?.status === 'unavailable') parts.push(t('add.noPlugin'));
+    if (importable === false) parts.push(t('add.noPlugin'));
     return { text: parts.join(' · '), tone: 'muted' };
   }
 

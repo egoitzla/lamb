@@ -1,9 +1,11 @@
 /**
  * Adding a PDF of a Moodle course to a knowledge base, end to end: the simulated
  * Moodle serves a course with a PDF, the side panel adds it to a knowledge base of
- * the test account, and the real LAMB ingests it (MarkItDown, embeddings and all).
+ * the test account, and the real LAMB imports it into the library of the course and
+ * prepares it (MarkItDown, embeddings and all).
  *
- * The knowledge base is created through LAMB's API for the test and deleted after it.
+ * The knowledge base is created through LAMB's API for the test. It is deleted after it,
+ * as is what the test adds to the libraries of the account.
  */
 import { readFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
@@ -74,6 +76,16 @@ async function lamb<T>(session: LambSession, path: string, init: RequestInit = {
 let session: LambSession;
 let kbId: string;
 
+type Library = { id: string; name: string; description: string; is_owner: boolean };
+const COURSE_URL = `${MOODLE_URL}${COURSE_PATH}`;
+/** Those the account had before the test, not to delete one that was in use. */
+let librariesBefore: Set<string>;
+
+async function ownLibraries(): Promise<Library[]> {
+  const { libraries } = await lamb<{ libraries: Library[] }>(session, '/creator/libraries');
+  return libraries.filter((library) => library.is_owner);
+}
+
 /**
  * Serves the PDF. Playwright does not intercept the request that follows a redirect,
  * so Moodle's redirect to the file points here instead of to the simulated Moodle.
@@ -103,6 +115,7 @@ test.afterAll(() => new Promise<void>((resolve) => files.close(() => resolve()))
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 test.beforeEach(async ({ logIn, context, moodle }) => {
   session = await logIn();
+  librariesBefore = new Set((await ownLibraries()).map(({ id }) => id));
   const created = await lamb<{ kb_id: string }>(session, '/creator/knowledgebases', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -120,11 +133,16 @@ test.beforeEach(async ({ logIn, context, moodle }) => {
 
 test.afterEach(async () => {
   if (kbId) await lamb(session, `/creator/knowledgebases/kb/${kbId}`, { method: 'DELETE' });
+  for (const { id, description } of librariesBefore ? await ownLibraries() : []) {
+    if (!librariesBefore.has(id) && description === COURSE_URL) {
+      await lamb(session, `/creator/libraries/${id}`, { method: 'DELETE' });
+    }
+  }
 });
 
 test.setTimeout(150_000);
 
-test('adds a PDF of the Moodle course to a knowledge base, and LAMB ingests it', async ({
+test('adds a PDF of the Moodle course to a knowledge base, and LAMB prepares it', async ({
   openSidePanel,
   moodle,
 }) => {
@@ -141,61 +159,40 @@ test('adds a PDF of the Moodle course to a knowledge base, and LAMB ingests it',
   await panel.getByRole('button', { name: 'Add 1 material' }).click();
   await expect(panel.getByText(/LAMB has the materials/)).toBeVisible({ timeout: 30_000 });
 
-  // LAMB has the file, ingests it, and keeps where it comes from with its chunks.
+  // LAMB imports the file and prepares it.
+  type Document = { item_id: string; library_id: string; status: string };
+  const documents = async () =>
+    (await lamb<{ documents: Document[] }>(session, `/creator/knowledgebases/kb/${kbId}`)).documents;
   await expect
-    .poll(
-      async () => {
-        const status = await lamb<{ by_status?: Record<string, number> }>(
-          session,
-          `/creator/knowledgebases/kb/${kbId}/ingestion-status`,
-        );
-        return status.by_status ?? {};
-      },
-      { timeout: 120_000, intervals: [2_000] },
-    )
-    .toMatchObject({ completed: 1 });
+    .poll(async () => (await documents()).map(({ status }) => status), {
+      timeout: 120_000,
+      intervals: [2_000],
+    })
+    .toEqual(['ready']);
 
-  type Chunk = { data?: string; text?: string; metadata?: Record<string, unknown> };
-  // LAMB waits 5 s for the KB server's query, which embeds the question: the first
-  // call to a cold embeddings model can take longer, so a 503 is asked again.
-  let results: Chunk[] = [];
-  await expect
-    .poll(
-      async () => {
-        try {
-          ({ results } = await lamb<{ results: Chunk[] }>(
-            session,
-            `/creator/knowledgebases/kb/${kbId}/query`,
-            {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                query_text: 'Can a Python list be changed?',
-                plugin_name: 'simple_query',
-                plugin_params: { top_k: 3, threshold: 0 },
-              }),
-            },
-          ));
-          return results.length;
-        } catch (error) {
-          if (String(error).includes(': 503 ')) return 0;
-          throw error;
-        }
-      },
-      { timeout: 60_000, intervals: [1_000] },
-    )
-    .toBeGreaterThan(0);
-  const [best] = results;
-  expect(best?.data ?? best?.text).toContain('can be changed');
-  expect(best?.metadata).toMatchObject({
-    citation: `${MOODLE_URL}/mod/resource/view.php?id=${CMID}`,
+  // It is in the library of the course, with the page of its activity.
+  const [document] = await documents();
+  const library = (await ownLibraries()).find(({ id }) => id === document!.library_id);
+  expect(library?.description).toBe(COURSE_URL);
+  const source = `${MOODLE_URL}/mod/resource/view.php?id=${CMID}`;
+  expect(
+    await lamb(session, `/creator/libraries/${library!.id}/items/${document!.item_id}`),
+  ).toMatchObject({ source_url: source, original_filename: 'python-lists.pdf' });
+
+  // Its text answers questions, and links to the activity.
+  const answer = await lamb<unknown>(session, `/creator/knowledgebases/kb/${kbId}/query`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ query_text: 'Can a Python list be changed?', top_k: 3 }),
   });
-  expect(JSON.parse(String(best?.metadata?.moodle_provenance))).toMatchObject({
-    key: `${MOODLE_URL}|10|cm:${CMID}`,
-    revision: '2',
-  });
+  expect(JSON.stringify(answer)).toContain('can be changed');
+  expect(JSON.stringify(answer)).toContain(source);
 
   // Back in the knowledge base, the document is listed.
   await panel.getByRole('button', { name: 'Back to the knowledge base' }).click();
   await expect(panel.getByText('python-lists.pdf')).toBeVisible();
+
+  // And its activity is known to be in it.
+  await panel.getByRole('link', { name: 'Add materials' }).click();
+  await expect(panel.getByText('Already in this knowledge base')).toBeVisible({ timeout: 15_000 });
 });

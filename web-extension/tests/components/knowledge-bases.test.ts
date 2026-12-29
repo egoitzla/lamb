@@ -1,14 +1,21 @@
 import { screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import KnowledgeBaseScreen from '@/lib/components/screens/KnowledgeBaseScreen.svelte';
 import KnowledgeBasesScreen from '@/lib/components/screens/KnowledgeBasesScreen.svelte';
 import { t } from '@/lib/i18n/index.svelte';
 import { usageByKnowledgeBase } from '@/lib/knowledge-bases/filter';
 import { KnowledgeBasesState } from '@/lib/knowledge-bases/state.svelte';
-import type { LambKnowledgeBase } from '@/lib/types';
+import type { LambKnowledgeBase, LambKnowledgeBaseDocument } from '@/lib/types';
 import { mockFetch, mockFetchRoutes } from '../helpers/fetch';
-import { ASSISTANT, OWN_PRIVATE_KB, OWN_SHARED_KB, SESSION, SHARED_KB } from '../helpers/fixtures';
+import {
+  ASSISTANT,
+  LEGACY_KB,
+  OWN_PRIVATE_KB,
+  OWN_SHARED_KB,
+  SESSION,
+  SHARED_KB,
+} from '../helpers/fixtures';
 import { currentPath, renderInSession } from '../helpers/session';
 
 /** A list already loaded with the three fixtures, used by {@link ASSISTANT}. */
@@ -51,6 +58,13 @@ describe('KnowledgeBasesScreen', () => {
     expect(guide).toHaveTextContent(t('kb.usedInOne'));
     expect(rules).toHaveTextContent(t('kb.sharedBy', { name: 'Miren Agirre' }));
     expect(rules).not.toHaveTextContent(t('kb.organization'));
+  });
+
+  it('marks the ones made before LAMB 1.0', () => {
+    renderList(loadedList([LEGACY_KB, OWN_PRIVATE_KB]));
+    const [old, current] = rows();
+    expect(old).toHaveTextContent(t('kb.legacy'));
+    expect(current).not.toHaveTextContent(t('kb.legacy'));
   });
 
   it('filters by owner and by use, and counts what is shown', async () => {
@@ -192,11 +206,34 @@ describe('KnowledgeBaseScreen', () => {
   const DETAILS = {
     id: 'kb-1',
     name: OWN_PRIVATE_KB.name,
-    files: [
-      { id: 1, filename: 'tema1.pdf', created_at: 1_700_000_000 },
-      { id: 2, filename: 'tema2.pdf', created_at: 1_760_000_000 },
+    legacy: false,
+    documents: [
+      document('tema1.pdf', { added_at: '2026-12-01T10:00:00' }),
+      document('tema2.pdf', { added_at: '2026-12-02T10:00:00' }),
     ],
   };
+
+  function document(
+    title: string,
+    changes: Partial<LambKnowledgeBaseDocument> = {},
+  ): LambKnowledgeBaseDocument {
+    return {
+      item_id: title,
+      library_id: 'lib',
+      title,
+      status: 'ready',
+      problem: null,
+      added_at: '2026-12-01T10:00:00',
+      ...changes,
+    };
+  }
+
+  /** The row of a document. */
+  const documentRow = (title: string) => screen.getByText(title).closest('li')!;
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
 
   function renderDetail(
     assistants: (typeof ASSISTANT)[] | null = [ASSISTANT],
@@ -209,14 +246,8 @@ describe('KnowledgeBaseScreen', () => {
     return { user };
   }
 
-  it('shows the documents, newest first, and how the ingestion goes', async () => {
-    mockFetchRoutes({
-      '/creator/knowledgebases/kb/kb-1': { status: 200, body: DETAILS },
-      '/creator/knowledgebases/kb/kb-1/ingestion-status': {
-        status: 200,
-        body: { total_jobs: 4, by_status: { completed: 2, processing: 1, failed: 1 } },
-      },
-    });
+  it('shows the documents, newest first', async () => {
+    mockFetch(200, DETAILS);
     renderDetail();
 
     expect(
@@ -226,8 +257,64 @@ describe('KnowledgeBaseScreen', () => {
     const documents = screen.getAllByText(/tema\d\.pdf/).map((node) => node.textContent);
     expect(documents).toEqual(['tema2.pdf', 'tema1.pdf']);
     expect(screen.getByText(t('kb.documentCount', { count: 2 }))).toBeInTheDocument();
-    expect(screen.getByText(t('kb.processing', { count: 1 }))).toBeInTheDocument();
+  });
+
+  it('says how far each document is, and why one failed', async () => {
+    mockFetch(200, {
+      ...DETAILS,
+      documents: [
+        document('listo.pdf'),
+        document('nuevo.pdf', { status: 'importing' }),
+        document('espera.pdf', { status: 'pending', problem: 'unavailable' }),
+        document('escaneado.pdf', { status: 'failed', problem: 'no_text' }),
+      ],
+    });
+    renderDetail();
+
+    await screen.findByText('listo.pdf');
+    expect(documentRow('listo.pdf')).toHaveTextContent(t('kb.status.ready'));
+    expect(documentRow('nuevo.pdf')).toHaveTextContent(t('kb.status.importing'));
+    expect(documentRow('espera.pdf')).toHaveTextContent(t('kb.status.pending'));
+    expect(documentRow('espera.pdf')).not.toHaveTextContent(t('kb.problem.unavailable'));
+    expect(documentRow('escaneado.pdf')).toHaveTextContent(t('kb.status.failed'));
+    expect(documentRow('escaneado.pdf')).toHaveTextContent(t('kb.problem.no_text'));
+    expect(screen.getByText(t('kb.processing', { count: 2 }))).toBeInTheDocument();
     expect(screen.getByText(t('kb.failed', { count: 1 }))).toBeInTheDocument();
+  });
+
+  it('follows the documents in progress until they are ready, even if a request fails', async () => {
+    vi.useFakeTimers();
+    mockFetch(200, { ...DETAILS, documents: [document('tema1.pdf', { status: 'processing' })] });
+    renderDetail();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(documentRow('tema1.pdf')).toHaveTextContent(t('kb.status.processing'));
+
+    mockFetch(500, {});
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(documentRow('tema1.pdf')).toHaveTextContent(t('kb.status.processing'));
+
+    const fetch = mockFetch(200, { ...DETAILS, documents: [document('tema1.pdf')] });
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(documentRow('tema1.pdf')).toHaveTextContent(t('kb.status.ready'));
+    // Nothing left to follow.
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it('only shows a base made before LAMB 1.0, and sends to LAMB to copy it', async () => {
+    mockFetch(200, {
+      id: LEGACY_KB.id,
+      name: LEGACY_KB.name,
+      legacy: true,
+      files: [{ id: '7', filename: 'viejo.pdf', created_at: 1_700_000_000 }],
+    });
+    renderDetail([], loadedList([LEGACY_KB]), LEGACY_KB.id);
+
+    expect(await screen.findByText('viejo.pdf')).toBeInTheDocument();
+    expect(documentRow('viejo.pdf')).not.toHaveTextContent(t('kb.status.ready'));
+    expect(screen.getByText(t('kb.legacyHelp'))).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: t('kb.addMaterials') })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: t('kb.openInLamb') })).toBeInTheDocument();
   });
 
   it('lists the assistants that use it, without their user prefix', () => {
@@ -266,7 +353,7 @@ describe('KnowledgeBaseScreen', () => {
   });
 
   it('says when it has no documents', async () => {
-    mockFetch(200, { ...DETAILS, files: [] });
+    mockFetch(200, { ...DETAILS, documents: [] });
     renderDetail();
     expect(await screen.findByText(t('kb.noDocuments'))).toBeInTheDocument();
   });

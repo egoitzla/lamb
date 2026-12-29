@@ -29,6 +29,10 @@
   const materials = new AddMaterials(context.session, params.id);
 
   const kb = $derived(list.items.find((item) => item.id === params.id));
+  /** Why nothing can be added to it; null if it can. */
+  const closed = $derived(
+    kb?.legacy ? t('kb.legacyHelp') : kb && !kb.is_owner ? t('add.ownerOnly') : null,
+  );
   const backTo = $derived(paths.knowledgeBase(params.id));
 
   onMount(() => {
@@ -163,11 +167,13 @@
           {t('add.to', { name: knowledgeBaseTitle(kb) })}
         </p>
       {/if}
-      <p class="text-sm leading-normal text-muted">{t('add.intro')}</p>
+      {#if !closed}
+        <p class="text-sm leading-normal text-muted">{t('add.intro')}</p>
+      {/if}
     </div>
 
-    {#if kb && !kb.is_owner}
-      <p class="text-sm text-muted" role="alert">{t('add.ownerOnly')}</p>
+    {#if closed}
+      <p class="text-sm text-muted" role="alert">{closed}</p>
     {:else if materials.status === 'loading'}
       <p class="text-sm text-muted" role="status">{t('add.loading')}</p>
     {:else if materials.status === 'not-a-course'}
@@ -274,7 +280,7 @@
     {/if}
   </main>
 
-  {#if materials.status === 'ready' && materials.items.length > 0 && kb?.is_owner !== false}
+  {#if materials.status === 'ready' && materials.items.length > 0 && !closed}
     <footer class="flex flex-col gap-2.5 border-t border-line px-4 pt-3 pb-4">
       {#if choosing}
         <p class="text-center text-xs text-subtle" role="status">

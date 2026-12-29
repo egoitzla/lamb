@@ -44,6 +44,17 @@ export const SHARED_KB: LambKnowledgeBase = {
   shared_by: 'Miren Agirre',
 };
 
+/** Made before LAMB 1.0: it can only be read. */
+export const LEGACY_KB: LambKnowledgeBase = {
+  id: '1',
+  name: 'apuntes_antiguos',
+  description: 'Apuntes del curso pasado.',
+  is_owner: true,
+  is_shared: false,
+  shared_by: null,
+  legacy: true,
+};
+
 /** An assistant that answers from the private and the shared knowledge base. */
 export const ASSISTANT: LambAssistant = {
   id: 11,

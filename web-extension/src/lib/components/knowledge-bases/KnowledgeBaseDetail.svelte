@@ -2,31 +2,24 @@
   import { onMount } from 'svelte';
   import { assistantDisplayName } from '../../api/assistants';
   import { SessionExpiredError } from '../../api/errors';
-  import {
-    fetchIngestionStatus,
-    fetchKnowledgeBase,
-    knowledgeBaseWebUrl,
-  } from '../../api/knowledge-bases';
+  import { fetchKnowledgeBase, knowledgeBaseWebUrl } from '../../api/knowledge-bases';
   import { auth } from '../../auth.svelte';
   import { i18n, t } from '../../i18n/index.svelte';
+  import { documentRows, isInProgress, type DocumentRow } from '../../knowledge-bases/documents';
   import { knowledgeBaseTitle } from '../../knowledge-bases/filter';
   import { hrefTo, paths } from '../../navigation/paths';
-  import type {
-    LambAssistant,
-    LambIngestionStatus,
-    LambKnowledgeBase,
-    LambKnowledgeBaseFile,
-    LambSession,
-  } from '../../types';
+  import type { LambAssistant, LambKnowledgeBase, LambSession } from '../../types';
   import AccountMenu from '../AccountMenu.svelte';
   import BackButton from '../BackButton.svelte';
-  import KnowledgeBaseMeta from '../knowledge-bases/KnowledgeBaseMeta.svelte';
+  import DocumentStatus from './DocumentStatus.svelte';
+  import KnowledgeBaseMeta from './KnowledgeBaseMeta.svelte';
   import ScreenHeader from '../ScreenHeader.svelte';
   import ThemeToggle from '../ThemeToggle.svelte';
 
   /**
-   * One knowledge base: who uses it and its documents, and the way to add materials
-   * of a Moodle course to it (only for its owner).
+   * One knowledge base: who uses it and how far each of its documents is, and the way
+   * to add materials of a Moodle course to it (only for its owner). Those made before
+   * LAMB 1.0 can only be read.
    */
   let {
     session,
@@ -41,26 +34,23 @@
 
   let status = $state<'loading' | 'ready' | 'error'>('loading');
   let error = $state<string | null>(null);
-  let files = $state.raw<LambKnowledgeBaseFile[]>([]);
-  /** Null if it could not be read: the documents are still shown. */
-  let ingestion = $state.raw<LambIngestionStatus | null>(null);
+  let documents = $state.raw<DocumentRow[]>([]);
 
   const title = $derived(knowledgeBaseTitle(kb));
   const showName = $derived(Boolean(kb.description?.trim()));
-  const byStatus = $derived(ingestion?.by_status ?? {});
-  const processing = $derived((byStatus.pending ?? 0) + (byStatus.processing ?? 0));
-  const failed = $derived(byStatus.failed ?? 0);
+  const processing = $derived(documents.filter(isInProgress).length);
+  const failed = $derived(documents.filter((document) => document.problem).length);
   const dateFormat = $derived(new Intl.DateTimeFormat(i18n.locale, { dateStyle: 'medium' }));
 
-  /** How often the documents are asked again while LAMB is still ingesting some. */
+  /** How often the documents are asked again while LAMB is still preparing some. */
   const POLL_MS = 4000;
   let pollTimer: ReturnType<typeof setTimeout> | undefined;
   /** Set when the screen is left, so an answer still on its way schedules nothing. */
   let left = false;
 
   /**
-   * @param quiet Keep showing the current documents while asking again, and keep them
-   *   if the request fails: used to follow the ingestion.
+   * @param quiet Keep showing the current documents while asking again, and if the
+   *   request fails: used to follow those in progress.
    */
   async function load(quiet = false) {
     clearTimeout(pollTimer);
@@ -69,24 +59,22 @@
       error = null;
     }
     const { serverUrl, token } = session;
-    const ingestionStatus = fetchIngestionStatus(serverUrl, token, kb.id).catch(() => null);
     try {
-      const details = await fetchKnowledgeBase(serverUrl, token, kb.id);
-      // Newest first.
-      files = [...(details.files ?? [])].sort((a, b) => (b.created_at ?? 0) - (a.created_at ?? 0));
-      ingestion = await ingestionStatus;
+      documents = documentRows(await fetchKnowledgeBase(serverUrl, token, kb.id));
       status = 'ready';
-      const pending = (ingestion?.by_status?.pending ?? 0) + (ingestion?.by_status?.processing ?? 0);
-      if (pending > 0 && !left) pollTimer = setTimeout(() => load(true), POLL_MS);
     } catch (reason) {
       if (reason instanceof SessionExpiredError) {
         await auth.logout(reason.message);
         return;
       }
-      if (quiet) return;
-      error = reason instanceof Error ? reason.message : String(reason);
-      status = 'error';
+      if (!quiet) {
+        error = reason instanceof Error ? reason.message : String(reason);
+        status = 'error';
+        return;
+      }
     }
+    // Also after a failed quiet request: the next one may work.
+    if (processing > 0 && !left) pollTimer = setTimeout(() => load(true), POLL_MS);
   }
 
   onMount(() => {
@@ -119,7 +107,11 @@
     </div>
 
     <div class="flex flex-col gap-2">
-      {#if kb.is_owner}
+      {#if kb.legacy}
+        <p class="rounded-xl bg-neutral-bg px-3.5 py-3 text-sm leading-normal text-neutral-fg">
+          {t('kb.legacyHelp')}
+        </p>
+      {:else if kb.is_owner}
         <a
           class="flex h-11 items-center justify-center gap-2 rounded-xl bg-accent text-sm font-semibold text-white hover:bg-accent-hover focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-accent"
           href={hrefTo(paths.addMaterials(kb.id))}
@@ -205,11 +197,11 @@
     <section class="flex flex-col gap-2" aria-labelledby="kb-documents">
       <div class="flex items-baseline justify-between gap-3">
         <h2 id="kb-documents" class="text-[15px] font-semibold text-fg">{t('kb.documents')}</h2>
-        {#if status === 'ready' && files.length > 0}
+        {#if status === 'ready' && documents.length > 0}
           <span class="text-xs text-subtle tabular-nums">
-            {files.length === 1
+            {documents.length === 1
               ? t('kb.documentCountOne')
-              : t('kb.documentCount', { count: files.length })}
+              : t('kb.documentCount', { count: documents.length })}
           </span>
         {/if}
       </div>
@@ -250,14 +242,14 @@
             {/if}
           </p>
         {/if}
-        {#if files.length === 0}
+        {#if documents.length === 0}
           <p class="text-sm text-muted">{t('kb.noDocuments')}</p>
         {:else}
           <ul class="flex flex-col divide-y divide-line rounded-xl border border-line bg-surface">
-            {#each files as file (file.id)}
-              <li class="flex items-center gap-3 px-3.5 py-2.5">
+            {#each documents as document (document.id)}
+              <li class="flex items-start gap-3 px-3.5 py-2.5">
                 <svg
-                  class="shrink-0 text-subtle"
+                  class="mt-0.5 shrink-0 text-subtle"
                   width="18"
                   height="18"
                   viewBox="0 0 24 24"
@@ -271,12 +263,20 @@
                   <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
                   <path d="M14 3v5h5" />
                 </svg>
-                <span class="flex min-w-0 flex-col">
-                  <span class="truncate text-sm text-fg" title={file.filename}>{file.filename}</span>
-                  {#if file.created_at}
-                    <span class="text-xs text-subtle">
-                      {t('kb.addedOn', { date: dateFormat.format(file.created_at * 1000) })}
-                    </span>
+                <span class="flex min-w-0 flex-col gap-0.5">
+                  <span class="truncate text-sm text-fg" title={document.title}>
+                    {document.title}
+                  </span>
+                  <span class="flex flex-wrap items-center gap-x-2 text-xs text-subtle">
+                    {#if document.status}
+                      <DocumentStatus status={document.status} />
+                    {/if}
+                    {#if document.addedAt !== null}
+                      <span>{t('kb.addedOn', { date: dateFormat.format(document.addedAt) })}</span>
+                    {/if}
+                  </span>
+                  {#if document.problem}
+                    <span class="text-xs leading-snug text-danger-fg">{t(document.problem)}</span>
                   {/if}
                 </span>
               </li>

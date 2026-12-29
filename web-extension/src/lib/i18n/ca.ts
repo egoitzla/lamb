@@ -95,6 +95,30 @@ export const ca: Messages = {
   'kb.addedOn': 'Afegit el {date}',
   'kb.processing': '{count} en procés',
   'kb.failed': '{count} amb error',
+  'kb.legacy': 'Versió anterior',
+  'kb.legacyHelp':
+    'Aquesta base es va crear amb una versió anterior de LAMB. Els assistents hi continuen responent, però ja no admet documents nous. Per afegir-ne més, obre-la a LAMB i copia-la a una base nova.',
+  'kb.status.importing': 'S’està important',
+  'kb.status.pending': 'En espera',
+  'kb.status.processing': 'S’està preparant',
+  'kb.status.ready': 'A punt',
+  'kb.status.failed': 'Ha fallat',
+  'kb.status.withdrawn': 'No disponible',
+  'kb.problem.no_access':
+    'La seva biblioteca ja no es comparteix amb qui té aquesta base de coneixement.',
+  'kb.problem.import_failed': 'La seva biblioteca no ha pogut importar aquest document.',
+  'kb.problem.no_text': 'Aquest document no té text.',
+  'kb.problem.not_configured':
+    'La teva organització no té cap proveïdor d’embeddings. Demana a qui l’administra que en configuri un.',
+  'kb.problem.key_refused':
+    'El proveïdor ha rebutjat la clau de l’organització. Avisa qui l’administra.',
+  'kb.problem.model_missing': 'El proveïdor no té aquest model d’embeddings.',
+  'kb.problem.model_changed':
+    'El model d’embeddings ha canviat. Torna a preparar aquesta base de coneixement a LAMB.',
+  'kb.problem.unavailable': 'El proveïdor no ha respost. Torna-ho a provar més tard.',
+  'kb.problem.refused': 'El proveïdor ha rebutjat el text d’aquest document.',
+  'kb.problem.bad_answer': 'El proveïdor ha tornat una resposta que LAMB no pot fer servir.',
+  'kb.problem.other': 'LAMB no ha pogut preparar aquest document.',
   'kb.addMaterials': 'Afegeix materials',
   'kb.openInLamb': 'Obre a LAMB',
   'library.loadFailed': 'No s’han pogut carregar les teves biblioteques de LAMB.',

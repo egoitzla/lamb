@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import AddMaterialsScreen from '@/lib/components/screens/AddMaterialsScreen.svelte';
 import { t } from '@/lib/i18n/index.svelte';
 import { KnowledgeBasesState } from '@/lib/knowledge-bases/state.svelte';
-import { OWN_PRIVATE_KB, SESSION, SHARED_KB } from '../helpers/fixtures';
+import { LEGACY_KB, OWN_PRIVATE_KB, SESSION, SHARED_KB } from '../helpers/fixtures';
 import {
   courseSectionHtml,
   fakeExecuteScript,
@@ -66,7 +66,7 @@ function setUp() {
 
 function render(id = OWN_PRIVATE_KB.id) {
   const list = new KnowledgeBasesState();
-  list.items = [OWN_PRIVATE_KB, SHARED_KB];
+  list.items = [OWN_PRIVATE_KB, SHARED_KB, LEGACY_KB];
   list.status = 'ready';
   const user = userEvent.setup();
   renderInSession(AddMaterialsScreen, { knowledgeBases: list, props: { params: { id } } });
@@ -97,6 +97,14 @@ describe('AddMaterialsScreen', () => {
     setUp();
     render(SHARED_KB.id);
     expect(screen.getByRole('alert')).toHaveTextContent(t('add.ownerOnly'));
+    expect(screen.queryByRole('checkbox', { name: 'Python sarrera' })).not.toBeInTheDocument();
+  });
+
+  it('adds nothing to a base made before LAMB 1.0', () => {
+    setUp();
+    render(LEGACY_KB.id);
+    expect(screen.getByRole('alert')).toHaveTextContent(t('kb.legacyHelp'));
+    expect(screen.queryByText(t('add.intro'))).not.toBeInTheDocument();
     expect(screen.queryByRole('checkbox', { name: 'Python sarrera' })).not.toBeInTheDocument();
   });
 });

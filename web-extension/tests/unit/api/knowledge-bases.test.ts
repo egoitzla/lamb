@@ -4,7 +4,6 @@ import { KbServerOfflineError, LambHttpError, SessionExpiredError } from '@/lib/
 import {
   addDocuments,
   fetchIngestionPlugins,
-  fetchIngestionStatus,
   fetchKnowledgeBase,
   ingestFile,
   fetchOwnedKnowledgeBases,
@@ -75,14 +74,10 @@ describe('knowledge base lists', () => {
 });
 
 describe('one knowledge base', () => {
-  it('encodes the id in the detail and ingestion status URLs', async () => {
+  it('encodes the id in its URL', async () => {
     const fetch = mockFetch(200, { id: 'a b', name: 'x', files: [] });
     await fetchKnowledgeBase(SERVER, 'tok', 'a b');
-    await fetchIngestionStatus(SERVER, 'tok', 'a b');
-    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
-      `${SERVER}/creator/knowledgebases/kb/a%20b`,
-      `${SERVER}/creator/knowledgebases/kb/a%20b/ingestion-status`,
-    ]);
+    expect(fetch.mock.calls[0]?.[0]).toBe(`${SERVER}/creator/knowledgebases/kb/a%20b`);
   });
 
   it('links to its page and to the list in LAMB', () => {

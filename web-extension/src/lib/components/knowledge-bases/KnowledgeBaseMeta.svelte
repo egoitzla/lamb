@@ -5,7 +5,8 @@
   /**
    * Who can see a knowledge base and whether the user's assistants use it. An own one
    * says who can see it; one shared with the user says whose it is, since it is
-   * always visible to the organization.
+   * always visible to the organization. Those made before LAMB 1.0 are marked: they
+   * can only be read.
    */
   let {
     kb,
@@ -66,6 +67,12 @@
       <span class="truncate">
         {kb.shared_by ? t('kb.sharedBy', { name: kb.shared_by }) : t('kb.sharedWithYou')}
       </span>
+    </span>
+  {/if}
+
+  {#if kb.legacy}
+    <span class="rounded-full bg-neutral-bg px-2 py-0.5 font-medium text-neutral-fg">
+      {t('kb.legacy')}
     </span>
   {/if}
 

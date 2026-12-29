@@ -95,6 +95,30 @@ export const es: Messages = {
   'kb.addedOn': 'Añadido el {date}',
   'kb.processing': '{count} procesándose',
   'kb.failed': '{count} con error',
+  'kb.legacy': 'Versión anterior',
+  'kb.legacyHelp':
+    'Esta base se creó con una versión anterior de LAMB. Los asistentes siguen respondiendo con ella, pero ya no admite documentos nuevos. Para añadir más, ábrela en LAMB y cópiala a una base nueva.',
+  'kb.status.importing': 'Importándose',
+  'kb.status.pending': 'En espera',
+  'kb.status.processing': 'Preparándose',
+  'kb.status.ready': 'Listo',
+  'kb.status.failed': 'Ha fallado',
+  'kb.status.withdrawn': 'No disponible',
+  'kb.problem.no_access':
+    'Su biblioteca ya no se comparte con quien tiene esta base de conocimiento.',
+  'kb.problem.import_failed': 'Su biblioteca no pudo importar este documento.',
+  'kb.problem.no_text': 'Este documento no tiene texto.',
+  'kb.problem.not_configured':
+    'Tu organización no tiene un proveedor de embeddings. Pide a quien la administra que configure uno.',
+  'kb.problem.key_refused':
+    'El proveedor ha rechazado la clave de la organización. Avisa a quien la administra.',
+  'kb.problem.model_missing': 'El proveedor no tiene este modelo de embeddings.',
+  'kb.problem.model_changed':
+    'El modelo de embeddings ha cambiado. Vuelve a preparar esta base de conocimiento en LAMB.',
+  'kb.problem.unavailable': 'El proveedor no ha respondido. Inténtalo más tarde.',
+  'kb.problem.refused': 'El proveedor ha rechazado el texto de este documento.',
+  'kb.problem.bad_answer': 'El proveedor ha devuelto una respuesta que LAMB no puede usar.',
+  'kb.problem.other': 'LAMB no ha podido preparar este documento.',
   'kb.addMaterials': 'Añadir materiales',
   'kb.openInLamb': 'Abrir en LAMB',
   'library.loadFailed': 'No se han podido cargar tus bibliotecas de LAMB.',

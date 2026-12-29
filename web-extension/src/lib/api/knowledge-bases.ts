@@ -8,7 +8,6 @@ import { t } from '../i18n/index.svelte';
 import type { MoodleProvenance } from '../ingestion/provenance';
 import type {
   LambIngestionPlugin,
-  LambIngestionStatus,
   LambIngestResult,
   LambKnowledgeBase,
   LambKnowledgeBaseDetails,
@@ -111,19 +110,6 @@ export function addDocuments(
   );
 }
 
-/** How many ingestion jobs of the knowledge base are pending, processing, done or failed. */
-export function fetchIngestionStatus(
-  serverUrl: string,
-  token: string,
-  id: string,
-): Promise<LambIngestionStatus> {
-  return kbJson<LambIngestionStatus>(
-    `${serverUrl}/creator/knowledgebases/kb/${encodeURIComponent(id)}/ingestion-status`,
-    token,
-    t('kb.detailLoadFailed'),
-  );
-}
-
 /** The ingestion plugins of the KB server, with the file types each one takes. */
 export async function fetchIngestionPlugins(
   serverUrl: string,
@@ -154,7 +140,7 @@ export interface IngestFileRequest {
 
 /**
  * Uploads a file to one of the user's knowledge bases. The KB server takes it and
- * ingests it in the background: follow it with {@link fetchIngestionStatus}.
+ * ingests it in the background.
  * Only the owner of a knowledge base can add files to it.
  */
 export async function ingestFile(

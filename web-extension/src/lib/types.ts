@@ -127,13 +127,6 @@ export interface LambIngestResult {
   message?: string | null;
 }
 
-/** Ingestion jobs of a knowledge base by status, from `…/kb/{id}/ingestion-status`. */
-export interface LambIngestionStatus {
-  total_jobs?: number;
-  /** Count per status: `pending`, `processing`, `completed`, `failed`… */
-  by_status?: Record<string, number>;
-}
-
 /** A library, as `/creator/libraries` lists it (only the fields the extension uses). */
 export interface LambLibrary {
   id: string;

@@ -122,7 +122,7 @@ describe('App', () => {
     await user.type(screen.getByRole('searchbox'), 'guia');
     await user.click(await screen.findByRole('link', { name: new RegExp('Guía docente') }));
 
-    await heading(OWN_PRIVATE_KB.description!);
+    await heading(OWN_PRIVATE_KB.name);
     expect(window.location.hash).toBe('#/knowledge-bases/kb-1');
     expect(screen.getByText('Tutor_Python')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: t('header.back') }));
@@ -131,6 +131,33 @@ describe('App', () => {
     expect(screen.getByRole('searchbox')).toHaveValue('guia');
     await user.click(screen.getByRole('button', { name: t('header.back') }));
     await heading(t('home.greeting', { name: 'Ada' }));
+  });
+
+  it('creates a knowledge base and goes on to adding materials to it', async () => {
+    window.location.hash = '#/knowledge-bases';
+    await sessionItem.setValue(SESSION);
+    const ok = (body: unknown) => ({ status: 200, body });
+    mockFetchRoutes({
+      '/creator/me': ok({ success: true, data: USER }),
+      '/creator/knowledgebases': ok({ kb_id: 'kb-9', name: 'Tema 1', status: 'success' }),
+      '/creator/knowledgebases/user': ok({
+        knowledge_bases: [OWN_PRIVATE_KB, { ...OWN_PRIVATE_KB, id: 'kb-9', name: 'Tema 1' }],
+      }),
+      '/creator/knowledgebases/shared': ok({ knowledge_bases: [] }),
+      '/creator/assistant/get_assistants': ok({ assistants: [], total_count: 0 }),
+    });
+    stubNoActiveTab();
+    const user = userEvent.setup();
+    render(App);
+
+    await user.click(await screen.findByRole('link', { name: t('kb.new') }));
+    await heading(t('kb.new'));
+    await user.type(screen.getByLabelText(t('create.name')), 'Tema 1');
+    await user.click(screen.getByRole('button', { name: t('create.submit') }));
+
+    await heading(t('add.title'));
+    expect(window.location.hash).toBe('#/knowledge-bases/kb-9/add');
+    expect(screen.getByText(t('add.to', { name: 'Tema 1' }))).toBeInTheDocument();
   });
 
   it('opens a knowledge base from its address, after a reload', async () => {
@@ -147,7 +174,7 @@ describe('App', () => {
     const user = userEvent.setup();
     render(App);
 
-    await heading(OWN_PRIVATE_KB.description!);
+    await heading(OWN_PRIVATE_KB.name);
     await user.click(screen.getByRole('button', { name: t('header.back') }));
     await heading(t('kb.title'));
   });

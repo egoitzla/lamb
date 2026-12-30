@@ -6,7 +6,7 @@
   import { auth } from '../../auth.svelte';
   import { i18n, t } from '../../i18n/index.svelte';
   import { documentRows, isInProgress, type DocumentRow } from '../../knowledge-bases/documents';
-  import { knowledgeBaseTitle } from '../../knowledge-bases/filter';
+  import { knowledgeBaseSubtitle, knowledgeBaseTitle } from '../../knowledge-bases/filter';
   import { hrefTo, paths } from '../../navigation/paths';
   import type { LambAssistant, LambKnowledgeBase, LambSession } from '../../types';
   import AccountMenu from '../AccountMenu.svelte';
@@ -37,7 +37,7 @@
   let documents = $state.raw<DocumentRow[]>([]);
 
   const title = $derived(knowledgeBaseTitle(kb));
-  const showName = $derived(Boolean(kb.description?.trim()));
+  const subtitle = $derived(knowledgeBaseSubtitle(kb));
   const processing = $derived(documents.filter(isInProgress).length);
   const failed = $derived(documents.filter((document) => document.problem).length);
   const dateFormat = $derived(new Intl.DateTimeFormat(i18n.locale, { dateStyle: 'medium' }));
@@ -100,8 +100,14 @@
   <main class="flex min-h-0 grow flex-col gap-6 overflow-y-auto px-4 pb-6">
     <div class="flex flex-col gap-2">
       <h1 class="text-xl leading-snug font-bold text-fg">{title}</h1>
-      {#if showName}
-        <p class="font-mono text-xs break-all text-subtle">{kb.name}</p>
+      {#if subtitle}
+        <p
+          class={kb.legacy
+            ? 'font-mono text-xs break-all text-subtle'
+            : 'text-sm leading-normal wrap-break-word text-muted'}
+        >
+          {subtitle}
+        </p>
       {/if}
       <KnowledgeBaseMeta {kb} usageCount={assistants?.length ?? null} />
     </div>

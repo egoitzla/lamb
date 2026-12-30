@@ -108,6 +108,26 @@ describe('KnowledgeBasesState', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it('shows a created one at once, and is not undone by a load already under way', async () => {
+    const created = { ...OWN_PRIVATE_KB, id: 'kb-9' };
+    mockLamb();
+    const list = new KnowledgeBasesState();
+    await list.load(SESSION);
+    // Asked before creating it: its answer does not have it.
+    const before = list.load(SESSION, { background: true });
+    mockFetchRoutes({
+      '/creator/knowledgebases/user': ok({ knowledge_bases: [created, OWN_PRIVATE_KB] }),
+      '/creator/knowledgebases/shared': ok({ knowledge_bases: [] }),
+      '/creator/assistant/get_assistants': ok({ assistants: [], total_count: 0 }),
+    });
+    list.addCreated(SESSION, created);
+    expect(list.status).toBe('ready');
+    expect(list.items[0]).toEqual(created);
+    await before;
+    expect(list.items.some((kb) => kb.id === 'kb-9')).toBe(true);
+    await vi.waitFor(() => expect(list.items).toHaveLength(2));
+  });
+
   it('puts the filters back to the defaults', () => {
     const list = new KnowledgeBasesState();
     list.filters = { owner: 'shared', usedOnly: true, query: 'x' };

@@ -42,9 +42,22 @@ export function humanizeName(name: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-/** What the list shows as the title: the description, which teachers write, else the name. */
-export function knowledgeBaseTitle(kb: Pick<LambKnowledgeBase, 'name' | 'description'>): string {
+type TitledKnowledgeBase = Pick<LambKnowledgeBase, 'name' | 'description' | 'legacy'>;
+
+/**
+ * What the list shows as the title: the name the teacher gave it. Those on the old KB
+ * server have a machine name instead, so their description goes first.
+ */
+export function knowledgeBaseTitle(kb: TitledKnowledgeBase): string {
+  if (!kb.legacy) return kb.name.trim();
   return kb.description?.trim() || humanizeName(kb.name);
+}
+
+/** What goes under the title: whichever of name and description is not in it, or null. */
+export function knowledgeBaseSubtitle(kb: TitledKnowledgeBase): string | null {
+  const description = kb.description?.trim();
+  if (!description) return null;
+  return kb.legacy ? kb.name : description;
 }
 
 /** Lowercase, without accents, with `_` and `-` as spaces: `Guía_docente` → `guia docente`. */

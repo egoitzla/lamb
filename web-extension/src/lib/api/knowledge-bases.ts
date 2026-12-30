@@ -83,6 +83,41 @@ export function fetchKnowledgeBase(
 }
 
 /**
+ * Creates an empty knowledge base, which only the user sees until they share it in LAMB.
+ * Rejects when the organization has no provider of embeddings: LAMB creates none without it.
+ */
+export async function createKnowledgeBase(
+  serverUrl: string,
+  token: string,
+  { name, description }: { name: string; description: string },
+): Promise<LambKnowledgeBase> {
+  let created: { kb_id?: string };
+  try {
+    created = await kbJson(`${serverUrl}/creator/knowledgebases`, token, t('kb.createFailed'), {
+      method: 'POST',
+      json: { name, description },
+    });
+  } catch (error) {
+    // The only conflict there is when creating. LAMB explains it in English.
+    if (error instanceof LambHttpError && error.status === 409) {
+      throw new Error(t('kb.problem.not_configured'));
+    }
+    throw error;
+  }
+  // Without its id nothing can be added to it.
+  if (!created.kb_id) throw new Error(t('kb.createFailed'));
+  return {
+    id: created.kb_id,
+    name,
+    description,
+    is_owner: true,
+    is_shared: false,
+    shared_by: null,
+    legacy: false,
+  };
+}
+
+/**
  * Adds documents of a library to one of the user's knowledge bases, which indexes them in
  * the background. There is no need to wait for their import: until it ends they are
  * `importing`. A document already there stays as it is, and a failed one is tried again.
@@ -108,9 +143,4 @@ export function addDocuments(
 export function knowledgeBaseWebUrl(serverUrl: string, id: string): string {
   const params = new URLSearchParams({ view: 'detail', id });
   return `${serverUrl}/knowledgebases?${params}`;
-}
-
-/** LAMB's knowledge base list, where new ones are created. */
-export function knowledgeBasesWebUrl(serverUrl: string): string {
-  return `${serverUrl}/knowledgebases`;
 }

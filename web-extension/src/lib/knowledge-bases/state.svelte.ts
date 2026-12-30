@@ -101,6 +101,15 @@ export class KnowledgeBasesState {
     }
   }
 
+  /**
+   * Shows a knowledge base the user has just created, without waiting for the list to be
+   * asked again. A load under way may not have it, so a new one replaces it.
+   */
+  addCreated(session: LambSession, kb: LambKnowledgeBase): void {
+    this.items = [kb, ...this.items];
+    this.load(session, { background: this.status === 'ready' });
+  }
+
   resetFilters(): void {
     this.filters = { ...DEFAULT_FILTERS };
   }

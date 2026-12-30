@@ -12,6 +12,7 @@ export const paths = {
   // With a session.
   home: '/',
   knowledgeBases: '/knowledge-bases',
+  newKnowledgeBase: '/knowledge-bases/new',
   knowledgeBase: (id: string) => `/knowledge-bases/${encodeURIComponent(id)}`,
   addMaterials: (id: string) => `/knowledge-bases/${encodeURIComponent(id)}/add`,
   courseResources: '/course-resources',

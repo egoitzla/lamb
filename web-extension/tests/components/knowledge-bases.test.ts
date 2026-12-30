@@ -37,16 +37,14 @@ const rows = () => within(screen.getByRole('list', { name: t('kb.title') })).get
 const status = () => screen.getByRole('status');
 
 describe('KnowledgeBasesScreen', () => {
-  it('titles each row with the description, the name under it, ordered by title', () => {
+  it('titles each row with the name, the description under it, ordered by title', () => {
     renderList();
     expect(rows().map((row) => row.querySelector('[title]')?.textContent)).toEqual([
-      'Apuntes python',
-      OWN_PRIVATE_KB.description,
-      SHARED_KB.description,
+      OWN_SHARED_KB.name,
+      OWN_PRIVATE_KB.name,
+      SHARED_KB.name,
     ]);
-    expect(screen.getByText(OWN_PRIVATE_KB.name)).toBeInTheDocument();
-    // Without a description the readable name is the title; the raw name is not repeated.
-    expect(screen.queryByText(OWN_SHARED_KB.name)).not.toBeInTheDocument();
+    expect(screen.getByText(OWN_PRIVATE_KB.description!)).toBeInTheDocument();
     expect(status()).toHaveTextContent(t('kb.count', { count: 3 }));
   });
 
@@ -64,6 +62,8 @@ describe('KnowledgeBasesScreen', () => {
     renderList(loadedList([LEGACY_KB, OWN_PRIVATE_KB]));
     const [old, current] = rows();
     expect(old).toHaveTextContent(t('kb.legacy'));
+    // Theirs is a machine name, so the description is the title.
+    expect(old?.querySelector('[title]')).toHaveTextContent(LEGACY_KB.description!);
     expect(current).not.toHaveTextContent(t('kb.legacy'));
   });
 
@@ -185,12 +185,12 @@ describe('KnowledgeBasesScreen', () => {
     await waitFor(() => expect(rows()).toHaveLength(1));
   });
 
-  it('points a teacher without knowledge bases to LAMB', () => {
+  it('offers a teacher without knowledge bases to create one', () => {
     renderList(loadedList([]));
     expect(screen.getByText(t('kb.firstTitle'))).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: t('kb.createInLamb') })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: t('kb.new') })).toHaveAttribute(
       'href',
-      `${SESSION.serverUrl}/knowledgebases`,
+      '#/knowledge-bases/new',
     );
     expect(screen.queryByRole('searchbox')).not.toBeInTheDocument();
   });
@@ -251,8 +251,9 @@ describe('KnowledgeBaseScreen', () => {
     renderDetail();
 
     expect(
-      screen.getByRole('heading', { level: 1, name: OWN_PRIVATE_KB.description! }),
+      screen.getByRole('heading', { level: 1, name: OWN_PRIVATE_KB.name }),
     ).toBeInTheDocument();
+    expect(screen.getByText(OWN_PRIVATE_KB.description!)).toBeInTheDocument();
     await screen.findByText('tema1.pdf');
     const documents = screen.getAllByText(/tema\d\.pdf/).map((node) => node.textContent);
     expect(documents).toEqual(['tema2.pdf', 'tema1.pdf']);

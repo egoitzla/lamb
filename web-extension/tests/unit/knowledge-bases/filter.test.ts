@@ -4,12 +4,19 @@ import {
   filterKnowledgeBases,
   hasActiveFilters,
   humanizeName,
+  knowledgeBaseSubtitle,
   knowledgeBaseTitle,
   matchesQuery,
   normalizeForSearch,
   usageByKnowledgeBase,
 } from '@/lib/knowledge-bases/filter';
-import { ASSISTANT, OWN_PRIVATE_KB, OWN_SHARED_KB, SHARED_KB } from '../../helpers/fixtures';
+import {
+  ASSISTANT,
+  LEGACY_KB,
+  OWN_PRIVATE_KB,
+  OWN_SHARED_KB,
+  SHARED_KB,
+} from '../../helpers/fixtures';
 
 const ALL = [SHARED_KB, OWN_PRIVATE_KB, OWN_SHARED_KB];
 const titles = (kbs: { name: string; description?: string | null }[]) =>
@@ -26,13 +33,24 @@ describe('humanizeName', () => {
   });
 });
 
-describe('knowledgeBaseTitle', () => {
-  it('is the description when there is one', () => {
-    expect(knowledgeBaseTitle(OWN_PRIVATE_KB)).toBe(OWN_PRIVATE_KB.description);
+describe('knowledgeBaseTitle and knowledgeBaseSubtitle', () => {
+  it('are the name, as written, and the description', () => {
+    const kb = { name: 'Tema_1 · listas', description: ' Apuntes. ' };
+    expect(knowledgeBaseTitle(kb)).toBe('Tema_1 · listas');
+    expect(knowledgeBaseSubtitle(kb)).toBe('Apuntes.');
   });
 
-  it.each([[''], ['   '], [null], [undefined]])('is the readable name with description %j', (d) => {
-    expect(knowledgeBaseTitle({ name: 'apuntes_python', description: d })).toBe('Apuntes python');
+  it('swap places on the old KB server', () => {
+    expect(knowledgeBaseTitle(LEGACY_KB)).toBe(LEGACY_KB.description);
+    expect(knowledgeBaseSubtitle(LEGACY_KB)).toBe(LEGACY_KB.name);
+  });
+
+  it.each([[''], ['   '], [null], [undefined]])('are only the name with description %j', (d) => {
+    const kb = { name: 'apuntes_python', description: d };
+    expect(knowledgeBaseTitle(kb)).toBe('apuntes_python');
+    expect(knowledgeBaseTitle({ ...kb, legacy: true })).toBe('Apuntes python');
+    expect(knowledgeBaseSubtitle(kb)).toBeNull();
+    expect(knowledgeBaseSubtitle({ ...kb, legacy: true })).toBeNull();
   });
 });
 
@@ -89,9 +107,9 @@ describe('filterKnowledgeBases', () => {
 
   it('orders by title', () => {
     expect(titles(filterKnowledgeBases(ALL, DEFAULT_FILTERS, usage, 'es'))).toEqual([
-      'Apuntes python',
-      'Guía docente oficial: competencias y evaluación.',
-      'Normativa de evaluación de la facultad.',
+      OWN_SHARED_KB.name,
+      OWN_PRIVATE_KB.name,
+      SHARED_KB.name,
     ]);
   });
 

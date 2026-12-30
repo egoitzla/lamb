@@ -1,18 +1,17 @@
 <script lang="ts">
-  import { knowledgeBaseTitle } from '../../knowledge-bases/filter';
+  import { knowledgeBaseSubtitle, knowledgeBaseTitle } from '../../knowledge-bases/filter';
   import { hrefTo, paths } from '../../navigation/paths';
   import type { LambKnowledgeBase } from '../../types';
   import KnowledgeBaseMeta from './KnowledgeBaseMeta.svelte';
 
   /**
-   * One knowledge base of the list. Its title is the description, which the teacher
-   * wrote; the machine name LAMB stores goes under it, smaller.
+   * One knowledge base of the list: its name and, under it, its description. On the old
+   * KB server the name is a machine one, so they swap places.
    */
   let { kb, usageCount }: { kb: LambKnowledgeBase; usageCount: number | null } = $props();
 
   const title = $derived(knowledgeBaseTitle(kb));
-  /** The name only adds something when the title is the description. */
-  const showName = $derived(Boolean(kb.description?.trim()));
+  const subtitle = $derived(knowledgeBaseSubtitle(kb));
 </script>
 
 <a
@@ -21,8 +20,13 @@
 >
   <span class="flex min-w-0 grow flex-col gap-1.5">
     <span class="line-clamp-2 text-[15px] leading-snug font-semibold text-fg" {title}>{title}</span>
-    {#if showName}
-      <span class="truncate font-mono text-xs text-subtle" title={kb.name}>{kb.name}</span>
+    {#if subtitle}
+      <span
+        class={['truncate text-subtle', kb.legacy ? 'font-mono text-xs' : 'text-[13px]']}
+        title={subtitle}
+      >
+        {subtitle}
+      </span>
     {/if}
     <KnowledgeBaseMeta {kb} {usageCount} />
   </span>

@@ -1,6 +1,5 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { knowledgeBasesWebUrl } from '../../api/knowledge-bases';
   import { i18n, t } from '../../i18n/index.svelte';
   import type { MessageKey } from '../../i18n/en';
   import {
@@ -8,7 +7,7 @@
     hasActiveFilters,
     type OwnerFilter,
   } from '../../knowledge-bases/filter';
-  import { paths } from '../../navigation/paths';
+  import { hrefTo, paths } from '../../navigation/paths';
   import { getSessionContext } from '../../session/context';
   import type { LambKnowledgeBase } from '../../types';
   import AccountMenu from '../AccountMenu.svelte';
@@ -80,6 +79,29 @@
 <svelte:window onfocus={onreturn} />
 <svelte:document onvisibilitychange={onreturn} />
 
+{#snippet createLink()}
+  <a
+    class="flex h-11 items-center justify-center gap-2 rounded-lg bg-accent px-4 text-[15px] font-semibold text-white shadow-xs hover:bg-accent-hover focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-accent"
+    href={hrefTo(paths.newKnowledgeBase)}
+  >
+    <svg
+      class="shrink-0"
+      width="18"
+      height="18"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="2.2"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M12 5v14M5 12h14" />
+    </svg>
+    {t('kb.new')}
+  </a>
+{/snippet}
+
 <div class="flex h-screen flex-col">
   <ScreenHeader>
     {#snippet start()}
@@ -93,7 +115,9 @@
   </ScreenHeader>
 
   {#if showControls}
-    <div class="flex flex-col gap-3 px-4 pb-1">
+    <div class="flex flex-col gap-3 px-4 pt-1 pb-1">
+      {@render createLink()}
+
       <details class="group rounded-lg text-sm text-muted">
         <summary
           class="flex min-h-9 cursor-pointer list-none items-center gap-2 rounded-lg font-medium text-link hover:underline focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-accent [&::-webkit-details-marker]:hidden"
@@ -269,29 +293,7 @@
         </span>
         <p class="text-[15px] font-semibold text-fg">{t('kb.firstTitle')}</p>
         <p class="max-w-[300px] text-sm leading-normal text-muted">{t('kb.firstText')}</p>
-        <a
-          class="flex h-10 items-center gap-2 rounded-lg bg-accent px-4 text-sm font-semibold text-white hover:bg-accent-hover focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-accent"
-          href={knowledgeBasesWebUrl(session.serverUrl)}
-          target="_blank"
-          rel="noreferrer"
-        >
-          {t('kb.createInLamb')}
-          <svg
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-          >
-            <path d="M14 4h6v6" />
-            <path d="M20 4l-9 9" />
-            <path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />
-          </svg>
-        </a>
+        {@render createLink()}
       </div>
     {:else}
       <p class="pb-2 text-xs text-subtle tabular-nums" role="status">{countLabel}</p>

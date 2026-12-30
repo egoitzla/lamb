@@ -3,10 +3,10 @@ import { fetchAllAssistants, ragCollectionIds } from '@/lib/api/assistants';
 import { KbServerOfflineError, LambHttpError, SessionExpiredError } from '@/lib/api/errors';
 import {
   addDocuments,
+  createKnowledgeBase,
   fetchKnowledgeBase,
   fetchOwnedKnowledgeBases,
   fetchSharedKnowledgeBases,
-  knowledgeBasesWebUrl,
   knowledgeBaseWebUrl,
 } from '@/lib/api/knowledge-bases';
 import { t } from '@/lib/i18n/index.svelte';
@@ -78,11 +78,41 @@ describe('one knowledge base', () => {
     expect(fetch.mock.calls[0]?.[0]).toBe(`${SERVER}/creator/knowledgebases/kb/a%20b`);
   });
 
-  it('links to its page and to the list in LAMB', () => {
+  it('links to its page in LAMB', () => {
     expect(knowledgeBaseWebUrl(SERVER, 'kb 1')).toBe(
       `${SERVER}/knowledgebases?view=detail&id=kb+1`,
     );
-    expect(knowledgeBasesWebUrl(SERVER)).toBe(`${SERVER}/knowledgebases`);
+  });
+});
+
+describe('createKnowledgeBase', () => {
+  const NEW = { name: 'Tema 1', description: 'Listas' };
+
+  it('sends the name and description, and returns it as the user’s, private and empty', async () => {
+    const fetch = mockFetch(200, { kb_id: 'new', name: 'Tema 1', status: 'success' });
+    await expect(createKnowledgeBase(SERVER, 'tok', NEW)).resolves.toMatchObject({
+      ...NEW,
+      id: 'new',
+      is_owner: true,
+      is_shared: false,
+      legacy: false,
+    });
+    const [url, init] = fetch.mock.calls[0]!;
+    expect(url).toBe(`${SERVER}/creator/knowledgebases`);
+    expect(init?.method).toBe('POST');
+    expect(JSON.parse(init?.body as string)).toEqual(NEW);
+  });
+
+  it('explains that the organization has no provider of embeddings', async () => {
+    mockFetch(409, { detail: 'Your organization has no provider for embeddings.' });
+    await expect(createKnowledgeBase(SERVER, 'tok', NEW)).rejects.toThrow(
+      t('kb.problem.not_configured'),
+    );
+  });
+
+  it('fails if LAMB does not say its id', async () => {
+    mockFetch(200, { status: 'success' });
+    await expect(createKnowledgeBase(SERVER, 'tok', NEW)).rejects.toThrow(t('kb.createFailed'));
   });
 });
 

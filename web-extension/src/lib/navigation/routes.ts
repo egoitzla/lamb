@@ -5,6 +5,7 @@
  */
 import AddMaterialsScreen from '../components/screens/AddMaterialsScreen.svelte';
 import CourseResourcesScreen from '../components/screens/CourseResourcesScreen.svelte';
+import CreateKnowledgeBaseScreen from '../components/screens/CreateKnowledgeBaseScreen.svelte';
 import PublicStart from '../components/navigation/PublicStart.svelte';
 import Redirect from '../components/navigation/Redirect.svelte';
 import HomeScreen from '../components/screens/HomeScreen.svelte';
@@ -27,6 +28,8 @@ export const publicRoutes = {
 export const sessionRoutes = {
   [paths.home]: HomeScreen,
   [paths.knowledgeBases]: KnowledgeBasesScreen,
+  // Before `:id`, which would take `new` for one.
+  [paths.newKnowledgeBase]: CreateKnowledgeBaseScreen,
   [`${paths.knowledgeBases}/:id`]: KnowledgeBaseScreen,
   [`${paths.knowledgeBases}/:id/add`]: AddMaterialsScreen,
   [paths.courseResources]: CourseResourcesScreen,

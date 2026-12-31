@@ -66,6 +66,7 @@ export const ca: Messages = {
   'chat.stop': 'Atura la resposta',
   'chat.thinking': 'Pensant…',
   'chat.stopped': 'Resposta aturada.',
+  'chat.sources': 'Fonts',
   'chat.you': 'Tu:',
   'chat.copy': 'Copia la resposta',
   'chat.copied': 'Copiada',

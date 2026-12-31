@@ -66,6 +66,7 @@ export const eu: Messages = {
   'chat.stop': 'Gelditu erantzuna',
   'chat.thinking': 'Pentsatzen…',
   'chat.stopped': 'Erantzuna geldituta.',
+  'chat.sources': 'Iturriak',
   'chat.you': 'Zu:',
   'chat.copy': 'Kopiatu erantzuna',
   'chat.copied': 'Kopiatuta',

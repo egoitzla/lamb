@@ -1,6 +1,7 @@
 /**
  * LAMB Creator Interface chat endpoints: a conversation with one assistant, kept by LAMB.
  */
+import { placeSources } from '../chat/sources'; // DEBUG (temporary)
 import { t } from '../i18n/index.svelte';
 import { NetworkError } from './errors';
 import { lambJson, lambStream } from './http';
@@ -86,7 +87,8 @@ export async function* streamReply(
     const data = line.slice('data:'.length).trim();
     if (data === '[DONE]') {
       console.log('[chat] [DONE], full text:\n' + text); // DEBUG (temporary)
-      console.log('[chat] cited sources', citedSources(text)); // DEBUG (temporary)
+      const { places, summary } = placeSources(text); // DEBUG (temporary)
+      console.log('[chat] cited sources', { cited: places.flat(), documents: summary }); // DEBUG (temporary)
       return;
     }
     let event: Completion;
@@ -104,43 +106,6 @@ export async function* streamReply(
     if (choice?.finish_reason) finished = true;
   }
   if (!finished) throw new Error(t('chat.interrupted'));
-}
-
-/**
- * DEBUG (temporary): the sources a reply cites. LAMB does not send them apart, so they are
- * read from its text: its links, the file names it mentions and the lines like
- * "Fuente: Tema 2". Each one once.
- */
-function citedSources(text: string): { title: string; url: string | null }[] {
-  const found = new Map<string, string | null>();
-  const add = (title: string, url: string | null = null) => {
-    const name = title.replace(/[*`]/g, '').trim();
-    if (name && !found.has(name)) found.set(name, url);
-  };
-
-  const rest = text.replace(
-    /(?<!!)\[([^\]]+)\]\((https?:\/\/[^\s)]+)[^)]*\)/g,
-    (_link, title: string, url: string) => {
-      add(title, url);
-      return '';
-    },
-  );
-  const file = String.raw`\.(?:pdf|docx?|pptx?|xlsx?|odt|odp|ods|txt|md|html?|csv|epub|ipynb)`;
-  // Between marks a name may have spaces; on its own it ends at the first one.
-  const marked = new RegExp(String.raw`(\*\*|\x60|«|“|")([^*\x60«»“”"\n]+?${file})(?:\*\*|\x60|»|”|")`, 'gi');
-  const plain = rest.replace(marked, (_match, _mark, name: string) => {
-    add(name);
-    return '';
-  });
-  for (const [name] of plain.matchAll(new RegExp(String.raw`[\p{L}\p{N}_][\p{L}\p{N}_.\-]*${file}(?![\p{L}\p{N}])`, 'giu'))) {
-    add(name);
-  }
-  for (const [, line] of plain.matchAll(
-    /^[\s>*_-]*(?:fuentes?|sources?|iturriak?|fonts?)[*_]*:[*_]*[ \t]*([\p{L}\p{N}].*)$/gimu,
-  )) {
-    if (![...found.keys()].some((name) => line!.includes(name))) add(line!);
-  }
-  return [...found].map(([title, url]) => ({ title, url }));
 }
 
 /** The parts used of OpenAI's completions, whole (`message`) or in pieces (`delta`). */

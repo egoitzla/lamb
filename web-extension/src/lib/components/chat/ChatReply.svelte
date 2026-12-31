@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { renderMarkdown } from '../../chat/markdown';
+  import { renderReply } from '../../chat/markdown';
   import type { ChatMessage } from '../../chat/state.svelte';
   import { t } from '../../i18n/index.svelte';
   import LambLogo from '../LambLogo.svelte';
@@ -20,7 +20,7 @@
     onretry?: () => void;
   } = $props();
 
-  const html = $derived(renderMarkdown(message.content));
+  const html = $derived(renderReply(message.content, t('chat.sources'), { writing }));
 
   let copied = $state(false);
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -51,7 +51,7 @@
 
   {#if message.content}
     <div class={['markdown', writing && 'writing']}>
-      <!-- eslint-disable-next-line svelte/no-at-html-tags -- sanitized by renderMarkdown -->
+      <!-- eslint-disable-next-line svelte/no-at-html-tags -- sanitized by renderReply -->
       {@html html}
     </div>
   {:else if writing}
@@ -154,7 +154,7 @@
   .markdown :global(li > :is(ul, ol)) {
     margin-top: 4px;
   }
-  .markdown :global(a[href]) {
+  .markdown :global(a[href]:not(.source)) {
     color: var(--color-link);
     font-weight: 500;
     text-decoration: underline;
@@ -201,6 +201,62 @@
   .markdown :global(th) {
     background: var(--color-disabled-bg);
     font-weight: 600;
+  }
+  .markdown :global(.sources) {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    max-width: 100%;
+    vertical-align: middle;
+  }
+  /* On a line of its own, a little apart from the text above. */
+  .markdown :global(br + .sources) {
+    margin-top: 6px;
+  }
+  .markdown :global(.summary) {
+    display: flex;
+    align-items: center;
+  }
+  .markdown :global(.summary-title) {
+    color: var(--color-subtle);
+    font-size: 12px;
+    font-weight: 500;
+  }
+  .markdown :global(.source) {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 100%;
+    height: 28px;
+    padding: 0 10px;
+    border: 1px solid var(--color-line);
+    border-radius: 999px;
+    color: var(--color-muted);
+    font-size: 12px;
+    font-weight: 500;
+    text-decoration: none;
+    white-space: nowrap;
+  }
+  .markdown :global(a.source) {
+    color: var(--color-link);
+  }
+  .markdown :global(a.source:hover) {
+    background: var(--color-surface-hover);
+  }
+  .markdown :global(.source svg) {
+    flex-shrink: 0;
+  }
+  .markdown :global(.source-title) {
+    overflow: hidden;
+    min-width: 0;
+    text-overflow: ellipsis;
+  }
+  .markdown :global(.source-detail) {
+    overflow: hidden;
+    flex-shrink: 0;
+    max-width: 50%;
+    color: var(--color-subtle);
+    text-overflow: ellipsis;
   }
   /* The cursor, after the last words written. */
   .writing > :global(:last-child:not(pre, ul, ol, table, hr))::after,

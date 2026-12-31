@@ -270,6 +270,20 @@ describe('the conversation', () => {
     expect(await screen.findByRole('button', { name: t('chat.copied') })).toBeInTheDocument();
   });
 
+  it('shows the cited sources as labels', async () => {
+    const content = 'It is so.\n\nFuentes: [Tema 2](https://moodle.example.org/2), notes.pdf, 1–4';
+    mockLambChat([TUTOR], () => Response.json({ choices: [{ message: { content } }] }));
+    const { user } = renderChat();
+    await user.type(await box(), 'Why?{Enter}');
+    const sources = within(await screen.findByRole('group', { name: t('chat.sources') }));
+    expect(sources.getByRole('link', { name: 'Tema 2' })).toHaveAttribute(
+      'href',
+      'https://moodle.example.org/2',
+    );
+    expect(sources.getByTitle('notes.pdf · 1–4')).toBeInTheDocument();
+    expect(screen.queryByText(/Fuentes/)).not.toBeInTheDocument();
+  });
+
   it('logs out when the session has ended', async () => {
     const logout = vi.spyOn(auth, 'logout').mockResolvedValue();
     mockLambChat([TUTOR], () => new Response('{}', { status: 401 }));

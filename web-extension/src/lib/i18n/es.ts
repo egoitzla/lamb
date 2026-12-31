@@ -66,6 +66,7 @@ export const es: Messages = {
   'chat.stop': 'Parar la respuesta',
   'chat.thinking': 'Pensando…',
   'chat.stopped': 'Respuesta detenida.',
+  'chat.sources': 'Fuentes',
   'chat.you': 'Tú:',
   'chat.copy': 'Copiar respuesta',
   'chat.copied': 'Copiada',

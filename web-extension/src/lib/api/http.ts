@@ -7,6 +7,8 @@ export interface LambRequestOptions {
   json?: unknown;
   /** Bearer token; a 401 then means the session expired */
   token?: string;
+  /** Cancels the request, and the reading of its answer. */
+  signal?: AbortSignal;
   /** Fallback message when the server gives none */
   errorMessage: string;
 }
@@ -42,12 +44,29 @@ export async function lambRequest<T>(url: string, options: LambRequestOptions): 
  */
 export async function lambJson<T>(url: string, options: LambRequestOptions): Promise<T> {
   const { response, payload } = await send<T & { detail?: unknown }>(url, options);
-  if (!response.ok) {
-    const detail = typeof payload.detail === 'string' ? payload.detail : undefined;
-    if (response.status === 429) throw new RateLimitError(secondsToWait(response, detail));
-    throw new LambHttpError(detail || options.errorMessage, response.status);
-  }
+  if (!response.ok) throw httpError(response, payload, options);
   return payload as T;
+}
+
+/**
+ * Calls an endpoint whose answer is read as it arrives (e.g. a chat's reply).
+ * @returns The response, with its body still to be read.
+ */
+export async function lambStream(url: string, options: LambRequestOptions): Promise<Response> {
+  const response = await request(url, options);
+  if (!response.ok) throw httpError(response, await readJson(response), options);
+  return response;
+}
+
+/** The error for an answer with an HTTP error status. */
+function httpError(
+  response: Response,
+  payload: { detail?: unknown },
+  { errorMessage }: LambRequestOptions,
+): LambHttpError {
+  const detail = typeof payload.detail === 'string' ? payload.detail : undefined;
+  if (response.status === 429) return new RateLimitError(secondsToWait(response, detail));
+  return new LambHttpError(detail || errorMessage, response.status);
 }
 
 /**
@@ -60,11 +79,20 @@ function secondsToWait(response: Response, detail: string | undefined): number |
   return seconds && /^\d+$/.test(seconds) ? Number(seconds) : null;
 }
 
-/** Sends the request and parses its body, mapping transport failures and expired tokens. */
+/** Sends the request and parses its body. */
 async function send<T extends object>(
   url: string,
-  { method = 'GET', body, json, token }: LambRequestOptions,
+  options: LambRequestOptions,
 ): Promise<{ response: Response; payload: Partial<T> }> {
+  const response = await request(url, options);
+  return { response, payload: await readJson<T>(response) };
+}
+
+/** Sends the request, mapping transport failures and expired tokens. */
+async function request(
+  url: string,
+  { method = 'GET', body, json, token, signal }: LambRequestOptions,
+): Promise<Response> {
   const headers: Record<string, string> = {};
   if (token) headers.Authorization = `Bearer ${token}`;
   if (json !== undefined) {
@@ -78,14 +106,14 @@ async function send<T extends object>(
       method,
       body,
       headers: Object.keys(headers).length > 0 ? headers : undefined,
+      signal,
     });
   } catch {
     throw new NetworkError();
   }
 
   if (token && response.status === 401) throw new SessionExpiredError();
-
-  return { response, payload: await readJson<T>(response) };
+  return response;
 }
 
 /** Parses a JSON body, tolerating empty or non-JSON responses. */

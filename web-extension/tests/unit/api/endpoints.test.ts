@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { assistantDisplayName, fetchAssistants } from '@/lib/api/assistants';
+import { assistantDisplayName, assistantTitle, fetchAssistants } from '@/lib/api/assistants';
 import { fetchMe, login } from '@/lib/api/auth';
 import { t } from '@/lib/i18n/index.svelte';
 import { mockFetch } from '../../helpers/fetch';
@@ -67,5 +67,11 @@ describe('assistantDisplayName', () => {
     ['_x', '_x'],
   ])('shows %j as %j', (name, expected) => {
     expect(assistantDisplayName(name)).toBe(expected);
+  });
+});
+
+describe('assistantTitle', () => {
+  it('shows the spaces LAMB stores as underscores', () => {
+    expect(assistantTitle('7_Tutor_de_Programación_I')).toBe('Tutor de Programación I');
   });
 });

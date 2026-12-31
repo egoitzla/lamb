@@ -1,0 +1,217 @@
+<script lang="ts">
+  import { renderMarkdown } from '../../chat/markdown';
+  import type { ChatMessage } from '../../chat/state.svelte';
+  import { t } from '../../i18n/index.svelte';
+  import LambLogo from '../LambLogo.svelte';
+
+  /** A reply of the assistant. */
+  let {
+    message,
+    name,
+    writing = false,
+    onretry,
+  }: {
+    message: ChatMessage;
+    /** Of the assistant. */
+    name: string;
+    /** Whether it is still being written. */
+    writing?: boolean;
+    /** Asks for another reply; without it, there is no such button. */
+    onretry?: () => void;
+  } = $props();
+
+  const html = $derived(renderMarkdown(message.content));
+
+  let copied = $state(false);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  $effect(() => () => clearTimeout(timer));
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(message.content);
+    } catch {
+      // The button simply does not turn into a tick.
+      return;
+    }
+    copied = true;
+    clearTimeout(timer);
+    timer = setTimeout(() => (copied = false), 2000);
+  }
+
+  const actionClass =
+    'flex size-8 items-center justify-center rounded-lg hover:bg-surface-hover hover:text-fg-soft focus-visible:outline-3 focus-visible:outline-accent';
+</script>
+
+<article class="flex flex-col gap-2.5 text-sm leading-relaxed text-fg" aria-busy={writing}>
+  <h2 class="flex items-center gap-2 text-[13px] font-semibold text-fg-soft">
+    <LambLogo class="size-5.5" alt="" />
+    <span class="min-w-0 truncate">{name}</span>
+  </h2>
+
+  {#if message.content}
+    <div class={['markdown', writing && 'writing']}>
+      <!-- eslint-disable-next-line svelte/no-at-html-tags -- sanitized by renderMarkdown -->
+      {@html html}
+    </div>
+  {:else if writing}
+    <p class="flex items-center gap-1 text-[13px] text-subtle">
+      <span class="motion-safe:animate-pulse">{t('chat.thinking')}</span>
+    </p>
+  {/if}
+
+  {#if message.stopped}
+    <p class="text-[13px] text-subtle">{t('chat.stopped')}</p>
+  {/if}
+
+  {#if !writing && (message.content || onretry)}
+    <div class="-ml-2 flex text-subtle">
+      {#if message.content}
+        <button
+          class={actionClass}
+          type="button"
+          aria-label={copied ? t('chat.copied') : t('chat.copy')}
+          title={copied ? t('chat.copied') : t('chat.copy')}
+          onclick={copy}
+        >
+          <svg
+            width="17"
+            height="17"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            {#if copied}
+              <path d="M5 12l5 5 9-10" />
+            {:else}
+              <rect x="9" y="9" width="11" height="11" rx="2" />
+              <path d="M5 15H4V5a1 1 0 0 1 1-1h10v1" />
+            {/if}
+          </svg>
+        </button>
+      {/if}
+      {#if onretry}
+        <button
+          class={actionClass}
+          type="button"
+          aria-label={t('chat.repeat')}
+          title={t('chat.repeat')}
+          onclick={onretry}
+        >
+          <svg
+            width="17"
+            height="17"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M20 11a8 8 0 1 0-2 6" />
+            <path d="M20 5v6h-6" />
+          </svg>
+        </button>
+      {/if}
+    </div>
+  {/if}
+</article>
+
+<style>
+  /* The HTML comes from the reply, so its elements are styled from here. */
+  .markdown {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    overflow-wrap: anywhere;
+  }
+  .markdown :global(:is(h1, h2, h3, h4, h5, h6)) {
+    margin-top: 4px;
+    font-size: 15px;
+    font-weight: 700;
+    line-height: 1.35;
+  }
+  .markdown :global(strong) {
+    font-weight: 600;
+  }
+  .markdown :global(:is(ul, ol)) {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding-left: 20px;
+  }
+  .markdown :global(ul) {
+    list-style: disc;
+  }
+  .markdown :global(ol) {
+    list-style: decimal;
+  }
+  .markdown :global(li > :is(ul, ol)) {
+    margin-top: 4px;
+  }
+  .markdown :global(a[href]) {
+    color: var(--color-link);
+    font-weight: 500;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+  .markdown :global(:is(code, pre)) {
+    font-family: ui-monospace, Menlo, monospace;
+    font-size: 13px;
+  }
+  .markdown :global(:not(pre) > code) {
+    padding: 1px 5px;
+    border-radius: 5px;
+    background: var(--color-neutral-bg);
+  }
+  .markdown :global(pre) {
+    overflow-x: auto;
+    padding: 12px 14px;
+    border: 1px solid var(--color-line);
+    border-radius: 10px;
+    background: var(--color-disabled-bg);
+    overflow-wrap: normal;
+  }
+  .markdown :global(blockquote) {
+    padding-left: 12px;
+    border-left: 3px solid var(--color-line-strong);
+    color: var(--color-muted);
+  }
+  .markdown :global(hr) {
+    border-color: var(--color-line);
+  }
+  .markdown :global(table) {
+    display: block;
+    overflow-x: auto;
+    border-collapse: collapse;
+    font-size: 13px;
+    overflow-wrap: normal;
+  }
+  .markdown :global(:is(th, td)) {
+    padding: 6px 10px;
+    border: 1px solid var(--color-line);
+    text-align: left;
+    vertical-align: top;
+  }
+  .markdown :global(th) {
+    background: var(--color-disabled-bg);
+    font-weight: 600;
+  }
+  /* The cursor, after the last words written. */
+  .writing > :global(:last-child:not(pre, ul, ol, table, hr))::after,
+  .writing > :global(:is(ul, ol):last-child > li:last-child)::after {
+    content: '';
+    display: inline-block;
+    width: 8px;
+    height: 15px;
+    margin-left: 3px;
+    border-radius: 2px;
+    background: var(--color-accent);
+    vertical-align: -2px;
+  }
+</style>

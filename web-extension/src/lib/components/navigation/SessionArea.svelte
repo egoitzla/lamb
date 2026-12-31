@@ -1,5 +1,7 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import Router from 'svelte-spa-router';
+  import { ChatState } from '../../chat/state.svelte';
   import { KnowledgeBasesState } from '../../knowledge-bases/state.svelte';
   import { sessionRoutes } from '../../navigation/routes';
   import { setSessionContext } from '../../session/context';
@@ -13,6 +15,9 @@
   let { session }: { session: LambSession } = $props();
 
   const knowledgeBases = new KnowledgeBasesState();
+  const chat = new ChatState();
+  // A reply still being written must not go on after logging out.
+  onDestroy(() => chat.stop());
 
   setSessionContext({
     // A getter, so the screens see the profile refreshed by `auth.init()`.
@@ -20,6 +25,7 @@
       return session;
     },
     knowledgeBases,
+    chat,
   });
 </script>
 

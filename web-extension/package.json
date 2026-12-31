@@ -32,6 +32,7 @@
     "@wxt-dev/module-svelte": "^2.0.4",
     "dotenv": "^17.4.2",
     "happy-dom": "^21.0.4",
+    "jsdom": "^31.3.0",
     "svelte": "^5.53.7",
     "svelte-check": "^4.4.4",
     "svelte-spa-router": "^5.1.1",
@@ -41,5 +42,9 @@
     "vitest": "^5.1.2",
     "web-ext": "^10.5.0",
     "wxt": "^0.21.3"
+  },
+  "dependencies": {
+    "dompurify": "^3.5.3",
+    "marked": "^18.4.5"
   }
 }

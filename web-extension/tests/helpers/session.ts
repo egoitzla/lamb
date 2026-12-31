@@ -1,5 +1,6 @@
 import { render } from '@testing-library/svelte';
 import type { Component } from 'svelte';
+import { ChatState } from '@/lib/chat/state.svelte';
 import { KnowledgeBasesState } from '@/lib/knowledge-bases/state.svelte';
 import type { LambSession } from '@/lib/types';
 import { SESSION } from './fixtures';
@@ -12,10 +13,16 @@ export function renderInSession<Props extends Record<string, unknown>>(
     props = {} as Props,
     session = SESSION,
     knowledgeBases = new KnowledgeBasesState(),
-  }: { props?: Props; session?: LambSession; knowledgeBases?: KnowledgeBasesState } = {},
+    chat = new ChatState(),
+  }: {
+    props?: Props;
+    session?: LambSession;
+    knowledgeBases?: KnowledgeBasesState;
+    chat?: ChatState;
+  } = {},
 ) {
   return render(SessionHarness, {
-    props: { screen, session, knowledgeBases, screenProps: props },
+    props: { screen, session, knowledgeBases, chat, screenProps: props },
   } as never);
 }
 

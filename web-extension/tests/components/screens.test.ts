@@ -97,6 +97,14 @@ describe('HomeScreen', () => {
     );
   });
 
+  it('links to the chat', () => {
+    renderHome(USER.name);
+    expect(screen.getByRole('link', { name: new RegExp(t('home.chatTitle')) })).toHaveAttribute(
+      'href',
+      '#/chat',
+    );
+  });
+
   it('shows the assistants as coming soon, and not as a button', () => {
     renderHome(USER.name);
     const assistants = screen.getByText(t('home.assistantsTitle')).closest('[aria-disabled]');

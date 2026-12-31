@@ -34,3 +34,8 @@ export const localeItem = storage.defineItem<Locale | null>('local:locale', {
 export const themeItem = storage.defineItem<Theme | null>('local:theme', {
   fallback: null,
 });
+
+/** Id of the assistant last picked in the chat. */
+export const chatAssistantItem = storage.defineItem<number | null>('local:chatAssistant', {
+  fallback: null,
+});

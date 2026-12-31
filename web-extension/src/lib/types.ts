@@ -27,6 +27,8 @@ export interface LambAssistant {
   /** Published assistants can be added to Moodle as LTI activities. */
   published: boolean;
   published_at: number | null;
+  /** False when it is switched off: LAMB then refuses to chat with it. */
+  enabled?: boolean;
   /** Unix timestamps in seconds */
   created_at?: number | null;
   updated_at?: number | null;

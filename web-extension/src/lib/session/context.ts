@@ -1,4 +1,5 @@
 import { createContext } from 'svelte';
+import type { ChatState } from '../chat/state.svelte';
 import type { KnowledgeBasesState } from '../knowledge-bases/state.svelte';
 import type { LambSession } from '../types';
 
@@ -12,6 +13,8 @@ export interface SessionContext {
   readonly session: LambSession;
   /** The knowledge base list, so its filters survive going to one and back. */
   readonly knowledgeBases: KnowledgeBasesState;
+  /** The open conversation, so it survives going to another screen and back. */
+  readonly chat: ChatState;
 }
 
 export const [getSessionContext, setSessionContext] = createContext<SessionContext>();

@@ -28,6 +28,11 @@ export function assistantDisplayName(name: string): string {
   return name.replace(/^\d+_/, '');
 }
 
+/** The name as a title: LAMB stores the spaces of assistant names as underscores. */
+export function assistantTitle(name: string): string {
+  return assistantDisplayName(name).replace(/_+/g, ' ').trim();
+}
+
 /** Every assistant of the token's owner, asked for in pages of the largest size allowed. */
 export async function fetchAllAssistants(
   serverUrl: string,
@@ -47,4 +52,17 @@ export function ragCollectionIds(assistant: LambAssistant): string[] {
     .split(',')
     .map((id) => id.trim())
     .filter(Boolean);
+}
+
+/**
+ * The assistants the token's owner can offer in the chat: theirs that are published and
+ * not switched off. Those shared with them are left out, as LAMB does not tell which of
+ * them are published.
+ */
+export async function fetchPublishedAssistants(
+  serverUrl: string,
+  token: string,
+): Promise<LambAssistant[]> {
+  const assistants = await fetchAllAssistants(serverUrl, token);
+  return assistants.filter(({ published, enabled }) => published && enabled !== false);
 }

@@ -4,6 +4,7 @@
  * the areas is up to the login state (see App.svelte), not to navigation.
  */
 import AddMaterialsScreen from '../components/screens/AddMaterialsScreen.svelte';
+import ChatScreen from '../components/screens/ChatScreen.svelte';
 import CourseResourcesScreen from '../components/screens/CourseResourcesScreen.svelte';
 import CreateKnowledgeBaseScreen from '../components/screens/CreateKnowledgeBaseScreen.svelte';
 import PublicStart from '../components/navigation/PublicStart.svelte';
@@ -33,6 +34,7 @@ export const sessionRoutes = {
   [`${paths.knowledgeBases}/:id`]: KnowledgeBaseScreen,
   [`${paths.knowledgeBases}/:id/add`]: AddMaterialsScreen,
   [paths.courseResources]: CourseResourcesScreen,
+  [paths.chat]: ChatScreen,
   // Anything else, e.g. `/login` right after logging in.
   '*': wrap({ component: Redirect, props: { to: paths.home } }),
 };

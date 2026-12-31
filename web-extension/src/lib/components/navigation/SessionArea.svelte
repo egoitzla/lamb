@@ -17,7 +17,7 @@
   const knowledgeBases = new KnowledgeBasesState();
   const chat = new ChatState();
   // A reply still being written must not go on after logging out.
-  onDestroy(() => chat.stop());
+  onDestroy(() => chat.dispose());
 
   setSessionContext({
     // A getter, so the screens see the profile refreshed by `auth.init()`.

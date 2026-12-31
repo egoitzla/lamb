@@ -4,6 +4,7 @@
  */
 import { LAMB_URL } from './env';
 import { expect, test, type LambSession } from './fixtures';
+import { textPdf } from './pdf';
 
 const stamp = Date.now();
 let session: LambSession;
@@ -19,20 +20,24 @@ async function lamb(path: string, method = 'GET', body?: unknown) {
   return response.json();
 }
 
-async function createAssistant(name: string, published: boolean): Promise<number> {
+async function createAssistant(
+  name: string,
+  published: boolean,
+  collections = '',
+): Promise<number> {
   const defaults = await lamb('/assistant/defaults');
   const { assistant_id } = await lamb('/assistant/create_assistant', 'POST', {
     name,
     description: 'E2E test',
     system_prompt: 'You are a test. Answer in one short sentence.',
-    prompt_template: '{user_input}',
+    prompt_template: '{context} {user_input}',
     RAG_Top_k: 3,
-    RAG_collections: '',
+    RAG_collections: collections,
     metadata: JSON.stringify({
       prompt_processor: 'simple_augment',
       connector: defaults.connector,
       llm: defaults.llm,
-      rag_processor: 'no_rag',
+      rag_processor: collections ? 'context_aware_rag' : 'no_rag',
     }),
   });
   assistantIds.push(assistant_id);
@@ -85,4 +90,70 @@ test('chats with a published assistant, in one conversation of LAMB', async ({ o
     'user',
     'assistant',
   ]);
+});
+
+test('opens the file of a cited source at its page', async ({ openSidePanel, context }) => {
+  test.setTimeout(60_000);
+  const pdf = textPdf(['Python lists', 'A Python list keeps its items in order.']);
+  const { id: libraryId } = await lamb('/libraries', 'POST', {
+    name: `e2e_sources_${stamp}`,
+    description: 'E2E test',
+  });
+  let kbId: string | undefined;
+  try {
+    const body = new FormData();
+    body.append('file', new Blob([new Uint8Array(pdf)], { type: 'application/pdf' }), '1_Python 2526.pdf');
+    const uploaded = await fetch(`${LAMB_URL}/creator/libraries/${libraryId}/upload`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${session.token}` },
+      body,
+    });
+    const { item_id } = await uploaded.json();
+    const created = await lamb('/knowledgebases', 'POST', {
+      name: `e2e_sources_${stamp}`,
+      description: 'E2E test',
+    });
+    kbId = created.kb_id as string;
+    await lamb(`/knowledgebases/kb/${kbId}/documents`, 'POST', {
+      library_id: libraryId,
+      item_ids: [item_id],
+    });
+    await expect
+      .poll(async () => (await lamb(`/libraries/${libraryId}/items/${item_id}`)).status, {
+        timeout: 40_000,
+      })
+      .toBe('ready');
+    await createAssistant(`e2e_sources_${stamp}`, true, kbId);
+
+    // What the model writes changes each time: here it is fixed. The rest is the real LAMB.
+    await context.route('**/chat/completions', (route) =>
+      route.fulfill({
+        headers: { 'Access-Control-Allow-Origin': '*' },
+        json: { choices: [{ message: { content: 'It is so. [1_Python 2526.pdf, pp. 1–4]' } }] },
+      }),
+    );
+    const panel = await openSidePanel();
+    await panel.goto(`${panel.url()}#/chat`);
+    await panel.getByRole('button', { name: /^Change assistant/ }).click();
+    await panel.getByRole('textbox', { name: 'Search assistants' }).fill(`sources ${stamp}`);
+    await panel.getByRole('listitem').getByRole('button').click();
+    await panel.getByRole('textbox', { name: 'Write a message' }).fill('Why?');
+    await panel.getByRole('button', { name: 'Send' }).click();
+
+    const [tab] = await Promise.all([
+      context.waitForEvent('page'),
+      panel.getByRole('button', { name: '1_Python 2526.pdf pp. 1–4' }).click(),
+    ]);
+    await expect.poll(() => tab.url()).toMatch(/^blob:chrome-extension:.*#page=1$/);
+    // The very file that was uploaded, taken as a PDF.
+    const file = await panel.evaluate(async (url) => {
+      const blob = await (await fetch(url)).blob();
+      return { type: blob.type, size: blob.size };
+    }, tab.url().split('#')[0]!);
+    expect(file).toEqual({ type: 'application/pdf', size: pdf.length });
+    await expect(panel.getByRole('alert')).toHaveCount(0);
+  } finally {
+    if (kbId) await lamb(`/knowledgebases/kb/${kbId}`, 'DELETE');
+    await lamb(`/libraries/${libraryId}`, 'DELETE');
+  }
 });

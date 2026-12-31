@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { on } from 'svelte/events';
   import { renderReply } from '../../chat/markdown';
   import type { ChatMessage } from '../../chat/state.svelte';
   import { t } from '../../i18n/index.svelte';
@@ -10,6 +11,7 @@
     name,
     writing = false,
     onretry,
+    onopen,
   }: {
     message: ChatMessage;
     /** Of the assistant. */
@@ -18,9 +20,29 @@
     writing?: boolean;
     /** Asks for another reply; without it, there is no such button. */
     onretry?: () => void;
+    /**
+     * Opens a cited document, and resolves to why it could not; without it, those that
+     * have no link are only text.
+     */
+    onopen?: (title: string, detail: string | null) => Promise<string | null>;
   } = $props();
 
-  const html = $derived(renderReply(message.content, t('chat.sources'), { writing }));
+  const html = $derived(renderReply(message.content, t('chat.sources'), { writing, openable: !!onopen }));
+
+  let openError = $state<string | null>(null);
+
+  /** The labels of the sources are part of the HTML, so their clicks are taken here. */
+  async function onclick(event: Event) {
+    const button = (event.target as Element).closest<HTMLButtonElement>('button.source');
+    if (!button || button.disabled || !onopen) return;
+    openError = null;
+    button.disabled = true;
+    try {
+      openError = await onopen(button.dataset.title!, button.dataset.detail ?? null);
+    } finally {
+      button.disabled = false;
+    }
+  }
 
   let copied = $state(false);
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -50,7 +72,10 @@
   </h2>
 
   {#if message.content}
-    <div class={['markdown', writing && 'writing']}>
+    <div
+      class={['markdown', writing && 'writing']}
+      {@attach (element) => on(element, 'click', onclick)}
+    >
       <!-- eslint-disable-next-line svelte/no-at-html-tags -- sanitized by renderReply -->
       {@html html}
     </div>
@@ -58,6 +83,10 @@
     <p class="flex items-center gap-1 text-[13px] text-subtle">
       <span class="motion-safe:animate-pulse">{t('chat.thinking')}</span>
     </p>
+  {/if}
+
+  {#if openError}
+    <p class="text-[13px] text-danger-fg" role="alert">{openError}</p>
   {/if}
 
   {#if message.stopped}
@@ -237,10 +266,18 @@
     text-decoration: none;
     white-space: nowrap;
   }
-  .markdown :global(a.source) {
+  .markdown :global(:is(a, button).source) {
     color: var(--color-link);
+    cursor: pointer;
   }
-  .markdown :global(a.source:hover) {
+  .markdown :global(button.source:disabled) {
+    cursor: progress;
+    opacity: 0.6;
+  }
+  .markdown :global(:is(a, button).source:focus-visible) {
+    outline: 3px solid var(--color-accent);
+  }
+  .markdown :global(:is(a, button).source:hover) {
     background: var(--color-surface-hover);
   }
   .markdown :global(.source svg) {

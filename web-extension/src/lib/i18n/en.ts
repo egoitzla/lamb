@@ -69,6 +69,8 @@ export const en = {
   'chat.thinking': 'Thinking…',
   'chat.stopped': 'Reply stopped.',
   'chat.sources': 'Sources',
+  'chat.sourceNotFound': '“{name}” is not among the documents of this assistant.',
+  'chat.sourceFailed': 'The document could not be opened.',
   'chat.you': 'You:',
   'chat.copy': 'Copy reply',
   'chat.copied': 'Copied',

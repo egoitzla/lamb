@@ -3,6 +3,7 @@ import { createChat, streamReply, type ChatTurn } from '../api/chat';
 import { LambHttpError, SessionExpiredError } from '../api/errors';
 import { auth } from '../auth.svelte';
 import { t } from '../i18n/index.svelte';
+import { CitedDocuments } from './documents';
 import { chatAssistantItem } from '../storage';
 import type { LambAssistant, LambSession } from '../types';
 
@@ -36,6 +37,7 @@ export class ChatState {
   /** Of the reply under way. */
   #controller: AbortController | null = null;
   #lastLoad = 0;
+  #documents = new CitedDocuments();
 
   /**
    * Asks for the published assistants. Those already shown stay meanwhile, so coming back
@@ -95,6 +97,35 @@ export class ChatState {
     while (this.messages.at(-1)?.role === 'assistant') this.messages.pop();
     if (this.messages.length === 0) return;
     await this.#reply(session, this.assistant.id);
+  }
+
+  /**
+   * Opens a document the assistant cites, looked for in its knowledge bases.
+   * @returns Why it could not be opened; null if it was.
+   */
+  async openSource(
+    session: LambSession,
+    title: string,
+    detail: string | null,
+  ): Promise<string | null> {
+    if (!this.assistant) return null;
+    try {
+      await this.#documents.open(session, this.assistant, title, detail);
+      return null;
+    } catch (error) {
+      if (error instanceof SessionExpiredError) {
+        await auth.logout(error.message);
+        return null;
+      }
+      if (error instanceof LambHttpError && error.status !== 429) return t('chat.sourceFailed');
+      return error instanceof Error ? error.message : String(error);
+    }
+  }
+
+  /** Call when the session ends. */
+  dispose(): void {
+    this.stop();
+    this.#documents.dispose();
   }
 
   /** Stops the reply under way, keeping what it has so far. */

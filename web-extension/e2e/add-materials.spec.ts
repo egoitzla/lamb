@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import type { Page } from '@playwright/test';
 import { LAMB_URL, MOODLE_URL } from './env';
 import { expect, test, type LambSession } from './fixtures';
+import { textPdf } from './pdf';
 
 const COURSE_PATH = '/course/view.php?id=10';
 const CMID = 501;
@@ -21,30 +22,6 @@ const ACTIVITY = 'Python lists';
 const FILE_PATH = '/pluginfile.php/207/mod_resource/content/2/python-lists.pdf';
 /** A sentence of the PDF, to find it again in the knowledge base. */
 const SENTENCE = 'A Python list keeps its items in order and can be changed after it is created.';
-
-/** A one-page PDF with `lines` of text, enough for MarkItDown to read. */
-function textPdf(lines: string[]): Buffer {
-  const escape = (text: string) => text.replace(/[\\()]/g, (c) => `\\${c}`);
-  const content = `BT /F1 12 Tf 72 720 Td 16 TL ${lines.map((l) => `(${escape(l)}) '`).join(' ')} ET`;
-  const objects = [
-    '<< /Type /Catalog /Pages 2 0 R >>',
-    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
-    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
-    `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
-  ];
-  let pdf = '%PDF-1.4\n';
-  const offsets = objects.map((object, i) => {
-    const offset = pdf.length;
-    pdf += `${i + 1} 0 obj\n${object}\nendobj\n`;
-    return offset;
-  });
-  const xref = pdf.length;
-  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
-  pdf += offsets.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('');
-  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
-  return Buffer.from(pdf, 'latin1');
-}
 
 /** The captured course page, with a PDF resource and a forum in its main region. */
 function coursePage(): string {

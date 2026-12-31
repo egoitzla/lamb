@@ -5,7 +5,8 @@
  * a knowledge base in two steps: it is imported into a library ({@link importFile})
  * and the resulting item is added to the base (`addDocuments` in `knowledge-bases.ts`).
  */
-import { lambJson } from './http';
+import { NetworkError } from './errors';
+import { lambJson, lambStream } from './http';
 import { t } from '../i18n/index.svelte';
 import type {
   LambImportPlugin,
@@ -109,4 +110,37 @@ export function fetchLibraryItem(
     `${serverUrl}/creator/libraries/${encodeURIComponent(libraryId)}/items/${encodeURIComponent(itemId)}`,
     { token, errorMessage: t('library.itemLoadFailed') },
   );
+}
+
+/** The documents of a library, without where they come from. */
+export async function fetchLibraryItems(
+  serverUrl: string,
+  token: string,
+  libraryId: string,
+): Promise<Pick<LambLibraryItem, 'id' | 'title' | 'original_filename'>[]> {
+  const items: Pick<LambLibraryItem, 'id' | 'title' | 'original_filename'>[] = [];
+  for (;;) {
+    const page = await lambJson<{ items: typeof items; total: number }>(
+      `${serverUrl}/creator/libraries/${encodeURIComponent(libraryId)}/items?limit=100&offset=${items.length}`,
+      { token, errorMessage: t('library.itemLoadFailed') },
+    );
+    items.push(...page.items);
+    if (page.items.length === 0 || items.length >= page.total) return items;
+  }
+}
+
+/** The file a document was imported from, by its `original` permalink. */
+export async function fetchOriginalFile(
+  serverUrl: string,
+  token: string,
+  permalink: string,
+): Promise<Blob> {
+  const path = permalink.split('/').map(encodeURIComponent).join('/');
+  const response = await lambStream(`${serverUrl}${path}`, {
+    token,
+    errorMessage: t('library.itemLoadFailed'),
+  });
+  return response.blob().catch(() => {
+    throw new NetworkError();
+  });
 }

@@ -141,4 +141,9 @@ export interface LambLibraryItem {
   status: 'pending' | 'processing' | 'ready' | 'failed';
   /** Page it was taken from; null if whoever imported it did not say. */
   source_url: string | null;
+  /** Null until it is imported. */
+  metadata?: {
+    /** Paths in the LAMB server, not encoded. Web pages and videos have no `original`. */
+    permalinks?: { original?: string | null };
+  } | null;
 }

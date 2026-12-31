@@ -24,12 +24,14 @@ const FILE_ICON =
  * A reply as HTML, with the sources it cites as labels where it cites them, and all its
  * documents at the end.
  * @param sourcesLabel What the labels are, for screen readers.
+ * @param options.openable Labels without an address are buttons, for the caller to open
+ *   the document in their `data-title` and `data-detail`.
  * @param options.writing It is not finished, so neither are its documents.
  */
 export function renderReply(
   text: string,
   sourcesLabel: string,
-  { writing = false }: { writing?: boolean } = {},
+  { writing = false, openable = false }: { writing?: boolean; openable?: boolean } = {},
 ): string {
   const { body, places, summary } = placeSources(text);
   const container = toElement(body);
@@ -43,13 +45,13 @@ export function renderReply(
     if (parts.length === 1) continue;
     node.replaceWith(
       ...parts.map((part, index) =>
-        index % 2 === 0 ? part : sourceLabels(places[Number(part)] ?? [], sourcesLabel),
+        index % 2 === 0 ? part : sourceLabels(places[Number(part)] ?? [], sourcesLabel, openable),
       ),
     );
   }
 
   if (!writing && summary.length > 0) {
-    const footer = sourceLabels(summary, sourcesLabel);
+    const footer = sourceLabels(summary, sourcesLabel, openable);
     footer.classList.add('summary');
     // Seen too, so they are not taken for the sources of the last paragraph alone.
     footer.prepend(textSpan('summary-title', `${sourcesLabel}:`));
@@ -84,18 +86,22 @@ function openInTab(link: HTMLAnchorElement): void {
 }
 
 /** Built with the DOM, so what the reply says is only ever text. */
-function sourceLabels(sources: CitedSource[], label: string): HTMLElement {
+function sourceLabels(sources: CitedSource[], label: string, openable: boolean): HTMLElement {
   const group = document.createElement('span');
   group.className = 'sources';
   group.setAttribute('role', 'group');
   group.setAttribute('aria-label', label);
   for (const { title, url, detail } of sources) {
-    const source = document.createElement(url ? 'a' : 'span');
+    const source = document.createElement(url ? 'a' : openable ? 'button' : 'span');
     source.className = 'source';
     source.title = detail ? `${title} · ${detail}` : title;
     if (url) {
       source.setAttribute('href', url);
       openInTab(source as HTMLAnchorElement);
+    } else if (openable) {
+      source.setAttribute('type', 'button');
+      source.dataset.title = title;
+      if (detail) source.dataset.detail = detail;
     }
     source.innerHTML = FILE_ICON;
     source.append(textSpan('source-title', title));

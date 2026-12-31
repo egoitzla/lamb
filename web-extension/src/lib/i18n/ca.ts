@@ -67,6 +67,8 @@ export const ca: Messages = {
   'chat.thinking': 'Pensant…',
   'chat.stopped': 'Resposta aturada.',
   'chat.sources': 'Fonts',
+  'chat.sourceNotFound': '«{name}» no és entre els documents d’aquest assistent.',
+  'chat.sourceFailed': 'No s’ha pogut obrir el document.',
   'chat.you': 'Tu:',
   'chat.copy': 'Copia la resposta',
   'chat.copied': 'Copiada',

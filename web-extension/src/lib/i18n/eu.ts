@@ -67,6 +67,8 @@ export const eu: Messages = {
   'chat.thinking': 'Pentsatzen…',
   'chat.stopped': 'Erantzuna geldituta.',
   'chat.sources': 'Iturriak',
+  'chat.sourceNotFound': '«{name}» ez dago laguntzaile honen dokumentuen artean.',
+  'chat.sourceFailed': 'Ezin izan da dokumentua ireki.',
   'chat.you': 'Zu:',
   'chat.copy': 'Kopiatu erantzuna',
   'chat.copied': 'Kopiatuta',

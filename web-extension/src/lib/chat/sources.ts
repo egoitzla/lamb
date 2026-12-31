@@ -39,7 +39,7 @@ const HEADER = new RegExp(
 const IN_BRACKETS = new RegExp(
   String.raw`(?<code>\x60+)[^\x60\n]+\k<code>` +
     String.raw`|[ \t]*(?<mark>\*\*|__|\*|_)?(?:` +
-    String.raw`(?<!\])\([*_]*(?<roundWord>${WORD}[*_]*:)?(?<round>(?:\[[^\]\n]*\]\([^)\n]*\)|[^()\n])*)\)` +
+    String.raw`(?<!\])\([*_]*(?<roundWord>${WORD}[*_]*:)?(?<round>(?:\[[^\]\n]*\]\([^)\n]*\)|\(\d+\)|[^()\n])*)\)` +
     String.raw`|[[【][*_]*(?<squareWord>${WORD}[*_]*:)?(?<square>[^[\]【】\n]*)[\]】](?!\()` +
     String.raw`)\k<mark>`,
   'giu',
@@ -49,17 +49,23 @@ const LIST_ITEM = /^\s*(?:[-*+•]|\d+[.)])\s+(.*)$/;
 const DOCUMENT = 'pdf|docx?|pptx?|odt|odp|epub';
 const ANY_FILE = `${DOCUMENT}|xlsx?|ods|txt|md|html?|csv|ipynb`;
 
+/** On its own along a text, a name ends at the first space. */
+const PLAIN_NAME = String.raw`[\p{L}\p{N}_][\p{L}\p{N}_.\-]*`;
+/** In a citation there is only the name, so it may have spaces: "Unit 2 (1).pdf". */
+const SPACED_NAME =
+  String.raw`(?<![\p{L}\p{N}_])(?!(?:eta|and|y|e|i)\s)[\p{L}\p{N}_](?:\(\d+\)|[^\n,;:*\x60«»“”"()[\]])*?`;
+
 /** A name that ends in one of `extensions`; between marks it may have spaces. */
-const fileName = (extensions: string) =>
+const fileName = (extensions: string, plain: string) =>
   String.raw`(?:\*\*|\x60|[«“"])(?<marked>[^*\x60«»“”"\n]+?\.(?:${extensions}))(?:\*\*|\x60|[»”"])` +
-  String.raw`|(?<plain>[\p{L}\p{N}_][\p{L}\p{N}_.\-]*\.(?:${extensions}))(?![\p{L}\p{N}])`;
+  String.raw`|(?<plain>${plain}\.(?:${extensions}))(?![\p{L}\p{N}])`;
 
 const LINK = String.raw`(?<!!)\[(?<title>[^\]]+)\]\((?<url>https?:\/\/[^\s)]+)[^)]*\)`;
 const REFERENCE = new RegExp(
-  String.raw`${LINK}|(?<address>https?:\/\/[^\s)>\]]*[^\s)>\].,;])|${fileName(ANY_FILE)}`,
+  String.raw`${LINK}|(?<address>https?:\/\/[^\s)>\]]*[^\s)>\].,;])|${fileName(ANY_FILE, SPACED_NAME)}`,
   'giu',
 );
-const MENTION = new RegExp(`${LINK}|${fileName(DOCUMENT)}`, 'giu');
+const MENTION = new RegExp(`${LINK}|${fileName(DOCUMENT, PLAIN_NAME)}`, 'giu');
 
 const IS_DOCUMENT = new RegExp(String.raw`\.(?:${DOCUMENT})$`, 'i');
 
@@ -107,9 +113,11 @@ function placeCitations(text: string, place: Place): string {
   const cite = (entry: string, announced = true): string | null => {
     const sources = entry.search(REFERENCE) >= 0 ? parseEntry(entry) : null;
     if (!sources) return null;
-    // Without "Fuente:", a link or a file such as `notes.txt` may be only an example.
-    if (!announced && !sources.every(({ title, detail }) => detail || IS_DOCUMENT.test(title)))
-      return null;
+    // Without "Fuente:", a link or a file such as `notes.txt` may be only an example, and
+    // several words, a remark.
+    const isCitation = ({ title, detail }: CitedSource) =>
+      detail || (IS_DOCUMENT.test(title) && !/\s/.test(title));
+    if (!announced && !sources.every(isCitation)) return null;
     return place(sources);
   };
 

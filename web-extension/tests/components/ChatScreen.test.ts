@@ -284,6 +284,22 @@ describe('the conversation', () => {
     expect(screen.queryByText(/Fuentes/)).not.toBeInTheDocument();
   });
 
+  it('opens a cited document, and says why if it cannot', async () => {
+    const content = 'It is so [notes.pdf, pp. 4–7].';
+    mockLambChat([TUTOR], () => Response.json({ choices: [{ message: { content } }] }));
+    const { user, chat } = renderChat();
+    const openSource = vi.spyOn(chat, 'openSource').mockResolvedValueOnce('Not there');
+    await user.type(await box(), 'Why?{Enter}');
+    const label = await screen.findByRole('button', { name: 'notes.pdf pp. 4–7' });
+    await user.click(label);
+    expect(openSource).toHaveBeenCalledWith(SESSION, 'notes.pdf', 'pp. 4–7');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Not there');
+    openSource.mockResolvedValueOnce(null);
+    await user.click(label);
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+    expect(label).toBeEnabled();
+  });
+
   it('logs out when the session has ended', async () => {
     const logout = vi.spyOn(auth, 'logout').mockResolvedValue();
     mockLambChat([TUTOR], () => new Response('{}', { status: 401 }));

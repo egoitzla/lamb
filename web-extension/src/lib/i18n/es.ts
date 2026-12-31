@@ -67,6 +67,8 @@ export const es: Messages = {
   'chat.thinking': 'Pensando…',
   'chat.stopped': 'Respuesta detenida.',
   'chat.sources': 'Fuentes',
+  'chat.sourceNotFound': '«{name}» no está entre los documentos de este asistente.',
+  'chat.sourceFailed': 'No se ha podido abrir el documento.',
   'chat.you': 'Tú:',
   'chat.copy': 'Copiar respuesta',
   'chat.copied': 'Copiada',

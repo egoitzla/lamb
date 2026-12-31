@@ -85,7 +85,16 @@ describe('citations along the text', () => {
     });
   });
 
+  it('can name files with spaces', () => {
+    const text = 'Uno [1_Python 2526.pdf, pp. 1–4]. Dos (Fuente: Tema 2 (1).pdf y Tema 3.pdf). Fin.';
+    expect(place(text).places).toEqual([
+      [source('1_Python 2526.pdf', null, 'pp. 1–4')],
+      [source('Tema 2 (1).pdf'), source('Tema 3.pdf')],
+    ]);
+  });
+
   it.each([
+    'Está en el libro (mira el archivo libro.txt).',
     'Uno (fuente: elaboración propia). Dos.',
     'Fuente: 12 V\n\nDos.',
     '```\n(Fuente: a.pdf)\n```\n\nDos.',

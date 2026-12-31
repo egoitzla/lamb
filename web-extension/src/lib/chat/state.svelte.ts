@@ -4,6 +4,7 @@ import { LambHttpError, SessionExpiredError } from '../api/errors';
 import { auth } from '../auth.svelte';
 import { t } from '../i18n/index.svelte';
 import { CitedDocuments } from './documents';
+import type { CitedSource } from './sources';
 import { chatAssistantItem } from '../storage';
 import type { LambAssistant, LambSession } from '../types';
 
@@ -103,14 +104,10 @@ export class ChatState {
    * Opens a document the assistant cites, looked for in its knowledge bases.
    * @returns Why it could not be opened; null if it was.
    */
-  async openSource(
-    session: LambSession,
-    title: string,
-    detail: string | null,
-  ): Promise<string | null> {
+  async openSource(session: LambSession, source: CitedSource): Promise<string | null> {
     if (!this.assistant) return null;
     try {
-      await this.#documents.open(session, this.assistant, title, detail);
+      await this.#documents.open(session, this.assistant, source);
       return null;
     } catch (error) {
       if (error instanceof SessionExpiredError) {

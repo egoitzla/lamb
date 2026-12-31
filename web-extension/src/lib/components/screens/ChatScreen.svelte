@@ -125,7 +125,7 @@
               {name}
               writing={chat.replying && index === last}
               onopen={ragCollectionIds(chat.assistant).length > 0
-                ? (title, detail) => chat.openSource(session, title, detail)
+                ? (source) => chat.openSource(session, source)
                 : undefined}
               onretry={!chat.replying && !chat.error && index === last ? retry : undefined}
             />

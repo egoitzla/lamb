@@ -292,12 +292,16 @@ describe('the conversation', () => {
     await user.type(await box(), 'Why?{Enter}');
     const label = await screen.findByRole('button', { name: 'notes.pdf pp. 4–7' });
     await user.click(label);
-    expect(openSource).toHaveBeenCalledWith(SESSION, 'notes.pdf', 'pp. 4–7');
+    expect(openSource).toHaveBeenCalledWith(SESSION, {
+      title: 'notes.pdf',
+      detail: 'pp. 4–7',
+      url: null,
+    });
     expect(await screen.findByRole('alert')).toHaveTextContent('Not there');
     openSource.mockResolvedValueOnce(null);
     await user.click(label);
     await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
-    expect(label).toBeEnabled();
+    expect(label).not.toHaveAttribute('aria-busy');
   });
 
   it('logs out when the session has ended', async () => {

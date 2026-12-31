@@ -1,5 +1,5 @@
 /**
- * Opens the documents a reply cites. A citation only has the name the model wrote, so the
+ * Opens the documents a reply cites. A citation has the name the model wrote, so the
  * document is looked for by name in the knowledge bases of the assistant.
  */
 import { ragCollectionIds } from '../api/assistants';
@@ -7,61 +7,86 @@ import { SessionExpiredError } from '../api/errors';
 import { fetchKnowledgeBase } from '../api/knowledge-bases';
 import { fetchLibraryItem, fetchLibraryItems, fetchOriginalFile } from '../api/libraries';
 import { t } from '../i18n/index.svelte';
+import type { CitedSource } from './sources';
 import type { LambAssistant, LambKnowledgeBaseDocument, LambSession } from '../types';
 
-/** What to do with a cited document: open an address, or save a file. */
-type Opened = { url: string; filename: string | null };
+/** What to do with a document: open an address, or save a file if it has a `filename`. */
+interface Opened {
+  url: string;
+  filename: string | null;
+  /** Whether the address leads to a PDF, which can be opened at a page. */
+  isPdf: boolean;
+}
 
 export class CitedDocuments {
-  /** The files already downloaded, by the id of their document. */
-  #files = new Map<string, Opened>();
+  /** Those already looked for, by the id of the document. */
+  #opened = new Map<string, Opened>();
 
   /**
-   * Opens the document called `title` in a new tab: a PDF at the page of `detail`
-   * ("pp. 4–7"). Files the browser does not show are downloaded.
+   * Opens a cited document in a new tab, a PDF at its page. The extension is used along
+   * with Moodle, so it opens the activity the document was taken from; if LAMB does not
+   * know it, the copy LAMB keeps. Copies the browser does not show are downloaded.
    */
   async open(
     session: LambSession,
     assistant: LambAssistant,
-    title: string,
-    detail: string | null,
+    source: CitedSource,
   ): Promise<void> {
-    const document = await findDocument(session, assistant, title);
-    if (!document) throw new Error(t('chat.sourceNotFound', { name: title }));
-    const { url, filename } =
-      this.#files.get(document.item_id) ?? (await this.#fetch(session, document));
-    if (filename) return save(url, filename);
-    const page = firstPage(detail);
-    await browser.tabs.create({ url: page && url.startsWith('blob:') ? `${url}#page=${page}` : url });
+    let opened: Opened;
+    try {
+      const document = await findDocument(session, assistant, source.title);
+      if (!document) throw new Error(t('chat.sourceNotFound', { name: source.title }));
+      opened =
+        this.#opened.get(document.item_id) ?? (await this.#prepare(session, document));
+    } catch (error) {
+      // The link the reply gives, if any, is better than nothing.
+      if (!source.url || error instanceof SessionExpiredError) throw error;
+      opened = { url: source.url, filename: null, isPdf: false };
+    }
+    if (opened.filename) return save(opened.url, opened.filename);
+    const page = opened.isPdf ? firstPage(source.detail) : null;
+    await browser.tabs.create({ url: page ? atPage(opened.url, page) : opened.url });
   }
 
   /** Frees the files. Tabs that show one keep it until they are reloaded. */
   dispose(): void {
-    for (const { url } of this.#files.values()) if (url.startsWith('blob:')) URL.revokeObjectURL(url);
-    this.#files.clear();
+    for (const { url } of this.#opened.values()) if (url.startsWith('blob:')) URL.revokeObjectURL(url);
+    this.#opened.clear();
   }
 
-  async #fetch(
+  async #prepare(
     { serverUrl, token }: LambSession,
     { library_id, item_id }: LambKnowledgeBaseDocument,
   ): Promise<Opened> {
     const item = await fetchLibraryItem(serverUrl, token, library_id, item_id);
-    const original = item.metadata?.permalinks?.original;
-    // Web pages and videos are where they were taken from, without a file.
-    if (!original) {
-      if (!/^https?:/i.test(item.source_url ?? '')) throw new Error(t('chat.sourceFailed'));
-      return { url: item.source_url!, filename: null };
-    }
-    const file = await fetchOriginalFile(serverUrl, token, original);
     const name = item.original_filename ?? item.title;
-    const type = shownAs(name);
-    const opened = {
-      url: URL.createObjectURL(new Blob([file], { type: type ?? 'application/octet-stream' })),
-      filename: type ? null : name,
-    };
-    this.#files.set(item_id, opened);
+    const isPdf = /\.pdf$/i.test(name);
+    let opened: Opened;
+    if (/^https?:/i.test(item.source_url ?? '')) {
+      opened = { url: item.source_url!, filename: null, isPdf };
+    } else {
+      const original = item.metadata?.permalinks?.original;
+      if (!original) throw new Error(t('chat.sourceFailed'));
+      const file = await fetchOriginalFile(serverUrl, token, original);
+      const type = shownAs(name);
+      const blob = new Blob([file], { type: type ?? 'application/octet-stream' });
+      opened = { url: URL.createObjectURL(blob), filename: type ? null : name, isPdf };
+    }
+    this.#opened.set(item_id, opened);
     return opened;
   }
+}
+
+/**
+ * The address of a PDF at one of its pages. Moodle may show a file inside a page of its
+ * own, where the number is lost: `redirect` makes it go to the file, and the browser
+ * keeps the number on the way.
+ */
+function atPage(address: string, page: number): string {
+  const url = new URL(address);
+  if (url.pathname.endsWith('/mod/resource/view.php')) url.searchParams.set('redirect', '1');
+  if (!url.hash) url.hash = `page=${page}`;
+  return url.href;
 }
 
 /**

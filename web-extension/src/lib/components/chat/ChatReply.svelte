@@ -1,6 +1,7 @@
 <script lang="ts">
   import { on } from 'svelte/events';
   import { renderReply } from '../../chat/markdown';
+  import type { CitedSource } from '../../chat/sources';
   import type { ChatMessage } from '../../chat/state.svelte';
   import { t } from '../../i18n/index.svelte';
   import LambLogo from '../LambLogo.svelte';
@@ -21,10 +22,10 @@
     /** Asks for another reply; without it, there is no such button. */
     onretry?: () => void;
     /**
-     * Opens a cited document, and resolves to why it could not; without it, those that
-     * have no link are only text.
+     * Opens a cited document, and resolves to why it could not; without it, only those
+     * with a link can be opened.
      */
-    onopen?: (title: string, detail: string | null) => Promise<string | null>;
+    onopen?: (source: CitedSource) => Promise<string | null>;
   } = $props();
 
   const html = $derived(renderReply(message.content, t('chat.sources'), { writing, openable: !!onopen }));
@@ -33,14 +34,18 @@
 
   /** The labels of the sources are part of the HTML, so their clicks are taken here. */
   async function onclick(event: Event) {
-    const button = (event.target as Element).closest<HTMLButtonElement>('button.source');
-    if (!button || button.disabled || !onopen) return;
+    const label = (event.target as Element).closest<HTMLElement>('.source[data-title]');
+    if (!label || !onopen) return;
+    // One with a link too: it is only used if the document is not found.
+    event.preventDefault();
+    if (label.ariaBusy) return;
     openError = null;
-    button.disabled = true;
+    label.ariaBusy = 'true';
     try {
-      openError = await onopen(button.dataset.title!, button.dataset.detail ?? null);
+      const { title, detail = null } = label.dataset;
+      openError = await onopen({ title: title!, detail, url: label.getAttribute('href') });
     } finally {
-      button.disabled = false;
+      label.ariaBusy = null;
     }
   }
 
@@ -270,7 +275,7 @@
     color: var(--color-link);
     cursor: pointer;
   }
-  .markdown :global(button.source:disabled) {
+  .markdown :global(.source[aria-busy]) {
     cursor: progress;
     opacity: 0.6;
   }

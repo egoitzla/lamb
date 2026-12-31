@@ -51,10 +51,41 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe('CitedDocuments', () => {
-  const open = (title: string, detail: string | null = null, documents = new CitedDocuments()) =>
-    documents.open(SESSION, ASSISTANT, title, detail);
+  const open = (
+    title: string,
+    detail: string | null = null,
+    documents = new CitedDocuments(),
+    url: string | null = null,
+  ) => documents.open(SESSION, ASSISTANT, { title, detail, url });
 
-  it('opens a PDF at its page, found by the name of its file', async () => {
+  /** The PDF, taken from `source_url`. */
+  const from = (source_url: string) => ({
+    '/creator/libraries/lib/items/i1': () => Response.json({ ...PDF, source_url, metadata: {} }),
+  });
+  const MOODLE = 'https://moodle.example.org/mod/resource/view.php?id=7';
+
+  it('opens the activity of Moodle when it is known, at the page of the PDF', async () => {
+    const fetch = mockLamb(from(MOODLE));
+    await open('Apuntes', 'pp. 4–7');
+    await open('Apuntes');
+    expect(tabs()).toEqual([`${MOODLE}&redirect=1#page=4`, MOODLE]);
+    expect(fetch.mock.calls.some(([url]) => String(url).includes('/original/'))).toBe(false);
+  });
+
+  it('leaves the address of other activities as it is but for the page', async () => {
+    mockLamb(from('https://moodle.example.org/mod/folder/view.php?id=8'));
+    await open('Apuntes', 'p. 2');
+    expect(tabs()).toEqual(['https://moodle.example.org/mod/folder/view.php?id=8#page=2']);
+  });
+
+  it('uses the link of the reply only if the document is not found', async () => {
+    mockLamb(from(MOODLE));
+    await open('Apuntes', null, undefined, 'https://made-up.example.org');
+    await open('Tema 9', 'p. 3', undefined, 'https://moodle.example.org/9');
+    expect(tabs()).toEqual([MOODLE, 'https://moodle.example.org/9']);
+  });
+
+  it('without it, opens the copy of LAMB at its page, found by the name of its file', async () => {
     const fetch = mockLamb();
     await open('1_python_2526#.pdf', 'pp. 4–7');
     expect(tabs()).toEqual(['blob:x/1#page=4']);

@@ -24,8 +24,8 @@ const FILE_ICON =
  * A reply as HTML, with the sources it cites as labels where it cites them, and all its
  * documents at the end.
  * @param sourcesLabel What the labels are, for screen readers.
- * @param options.openable Labels without an address are buttons, for the caller to open
- *   the document in their `data-title` and `data-detail`.
+ * @param options.openable The caller opens the document of a label, in its `data-title`
+ *   and `data-detail`; those without a link are then buttons.
  * @param options.writing It is not finished, so neither are its documents.
  */
 export function renderReply(
@@ -100,6 +100,8 @@ function sourceLabels(sources: CitedSource[], label: string, openable: boolean):
       openInTab(source as HTMLAnchorElement);
     } else if (openable) {
       source.setAttribute('type', 'button');
+    }
+    if (openable) {
       source.dataset.title = title;
       if (detail) source.dataset.detail = detail;
     }

@@ -2,6 +2,9 @@
  * Chatting with a published assistant from the side panel, in the real LAMB and with the
  * model of its organization. The assistants and chats are deleted afterwards.
  */
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import type { BrowserContext, Page } from '@playwright/test';
 import { LAMB_URL } from './env';
 import { expect, test, type LambSession } from './fixtures';
 import { textPdf } from './pdf';
@@ -92,17 +95,25 @@ test('chats with a published assistant, in one conversation of LAMB', async ({ o
   ]);
 });
 
-test('opens the file of a cited source at its page', async ({ openSidePanel, context }) => {
-  test.setTimeout(60_000);
-  const pdf = textPdf(['Python lists', 'A Python list keeps its items in order.']);
+const pdf = textPdf(['Python lists', 'A Python list keeps its items in order.']);
+
+/** An assistant that cites a PDF, `sourceUrl` being the page LAMB is told it comes from. */
+async function openCitedPdf(
+  { openSidePanel, context }: { openSidePanel: () => Promise<Page>; context: BrowserContext },
+  sourceUrl: string | null,
+  check: (tab: Page, panel: Page) => Promise<void>,
+): Promise<void> {
+  // LAMB keeps the name of a published assistant taken, even once it is deleted.
+  const name = `e2e_sources_${Date.now()}`;
   const { id: libraryId } = await lamb('/libraries', 'POST', {
-    name: `e2e_sources_${stamp}`,
+    name: name,
     description: 'E2E test',
   });
   let kbId: string | undefined;
   try {
     const body = new FormData();
     body.append('file', new Blob([new Uint8Array(pdf)], { type: 'application/pdf' }), '1_Python 2526.pdf');
+    if (sourceUrl) body.append('source_url', sourceUrl);
     const uploaded = await fetch(`${LAMB_URL}/creator/libraries/${libraryId}/upload`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${session.token}` },
@@ -110,7 +121,7 @@ test('opens the file of a cited source at its page', async ({ openSidePanel, con
     });
     const { item_id } = await uploaded.json();
     const created = await lamb('/knowledgebases', 'POST', {
-      name: `e2e_sources_${stamp}`,
+      name: name,
       description: 'E2E test',
     });
     kbId = created.kb_id as string;
@@ -123,7 +134,7 @@ test('opens the file of a cited source at its page', async ({ openSidePanel, con
         timeout: 40_000,
       })
       .toBe('ready');
-    await createAssistant(`e2e_sources_${stamp}`, true, kbId);
+    await createAssistant(name, true, kbId);
 
     // What the model writes changes each time: here it is fixed. The rest is the real LAMB.
     await context.route('**/chat/completions', (route) =>
@@ -135,7 +146,7 @@ test('opens the file of a cited source at its page', async ({ openSidePanel, con
     const panel = await openSidePanel();
     await panel.goto(`${panel.url()}#/chat`);
     await panel.getByRole('button', { name: /^Change assistant/ }).click();
-    await panel.getByRole('textbox', { name: 'Search assistants' }).fill(`sources ${stamp}`);
+    await panel.getByRole('textbox', { name: 'Search assistants' }).fill(name.replaceAll('_', ' ').slice(4));
     await panel.getByRole('listitem').getByRole('button').click();
     await panel.getByRole('textbox', { name: 'Write a message' }).fill('Why?');
     await panel.getByRole('button', { name: 'Send' }).click();
@@ -144,6 +155,45 @@ test('opens the file of a cited source at its page', async ({ openSidePanel, con
       context.waitForEvent('page'),
       panel.getByRole('button', { name: '1_Python 2526.pdf pp. 1–4' }).click(),
     ]);
+    await check(tab, panel);
+    await expect(panel.getByRole('alert')).toHaveCount(0);
+  } finally {
+    if (kbId) await lamb(`/knowledgebases/kb/${kbId}`, 'DELETE');
+    await lamb(`/libraries/${libraryId}`, 'DELETE');
+  }
+}
+
+test('opens a cited PDF in Moodle, at its page', async ({ openSidePanel, context }) => {
+  test.setTimeout(60_000);
+  // As Moodle: the activity shows the file in a page of its own unless `redirect` is asked for.
+  const moodle = createServer((request, response) => {
+    const url = new URL(request.url!, 'http://localhost');
+    if (url.pathname === '/pluginfile.php/7/python.pdf') {
+      response.writeHead(200, { 'Content-Type': 'application/pdf' }).end(pdf);
+    } else if (url.searchParams.get('id') === '7' && url.searchParams.get('redirect') === '1') {
+      response.writeHead(303, { Location: '/pluginfile.php/7/python.pdf' }).end();
+    } else {
+      response.writeHead(404).end();
+    }
+  });
+  await new Promise<void>((resolve) => moodle.listen(0, '127.0.0.1', resolve));
+  const site = `http://127.0.0.1:${(moodle.address() as AddressInfo).port}`;
+  try {
+    await openCitedPdf({ openSidePanel, context }, `${site}/mod/resource/view.php?id=7`, (tab) =>
+      expect.poll(() => tab.url()).toBe(`${site}/pluginfile.php/7/python.pdf#page=1`),
+    );
+  } finally {
+    moodle.closeAllConnections();
+    await new Promise((resolve) => moodle.close(resolve));
+  }
+});
+
+test('opens the copy of LAMB when the PDF does not come from Moodle', async ({
+  openSidePanel,
+  context,
+}) => {
+  test.setTimeout(60_000);
+  await openCitedPdf({ openSidePanel, context }, null, async (tab, panel) => {
     await expect.poll(() => tab.url()).toMatch(/^blob:chrome-extension:.*#page=1$/);
     // The very file that was uploaded, taken as a PDF.
     const file = await panel.evaluate(async (url) => {
@@ -151,9 +201,5 @@ test('opens the file of a cited source at its page', async ({ openSidePanel, con
       return { type: blob.type, size: blob.size };
     }, tab.url().split('#')[0]!);
     expect(file).toEqual({ type: 'application/pdf', size: pdf.length });
-    await expect(panel.getByRole('alert')).toHaveCount(0);
-  } finally {
-    if (kbId) await lamb(`/knowledgebases/kb/${kbId}`, 'DELETE');
-    await lamb(`/libraries/${libraryId}`, 'DELETE');
-  }
+  });
 });
